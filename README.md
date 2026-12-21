@@ -6,6 +6,16 @@ Works with mouse, keyboard and controller.
 
 ![The OpenClient library: a grid of game covers with a search box, filters and button hints](docs/screenshot.png)
 
+## Download
+
+Every change is built automatically and published as a pre-release on the [Releases page](https://github.com/karst/OpenClient/releases). Take the top one:
+
+- **Windows:** the file ending in `-setup.exe` installs it. The one ending in `-portable.exe` runs without installing.
+- **Linux and Steam Deck:** the `.AppImage` runs on most systems. Make it executable first: right-click > Properties > Permissions, or `chmod +x OpenClient*.AppImage`. There's also a `.deb` for Debian and Ubuntu.
+- **macOS:** the `.dmg` is for Apple Silicon.
+
+These are test builds and they aren't signed, so Windows and macOS show a warning the first time.
+
 ## Run it from source
 
 You need [Node.js](https://nodejs.org) 22 or newer, [Rust](https://rustup.rs), and the
