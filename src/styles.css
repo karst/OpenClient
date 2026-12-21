@@ -1,0 +1,45 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Figtree Variable", system-ui, sans-serif;
+  --color-bg: #0b1017;
+  --color-panel: #171d26;
+  --color-raised: #232c38;
+  --color-line: #2e3947;
+  --color-ink: #eef3f8;
+  --color-dim: #9aa9ba;
+  --color-accent: #1a9fff;
+  --color-play: #4fa82e;
+  --color-warn: #f0b83c;
+  --color-bad: #ff7a6b;
+}
+
+html, body, #root { height: 100%; }
+body { background: var(--color-bg); color: var(--color-ink); overflow: hidden; user-select: none; cursor: default; }
+/* While a controller is in use, hide the mouse pointer. */
+body.pad, body.pad * { cursor: none !important; }
+input, textarea, pre { user-select: text; }
+
+/* Everything you can move to with a D-pad has data-f. One focus look for all of it. */
+[data-f] { outline: 2px solid transparent; outline-offset: 2px; scroll-margin: 90px 24px; transition: background-color .12s, outline-color .12s; }
+[data-f]:focus { outline-color: #fff; }
+
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; padding: .55rem 1.1rem; border-radius: 4px;
+  background: var(--color-raised); font-weight: 600; font-size: .95rem; white-space: nowrap; }
+.btn:focus { background: #e9eff6; color: #10161e; }
+.btn[aria-disabled="true"] { opacity: .55; }
+.btn.main { background: var(--color-accent); color: #041425; }
+.btn.play { background: var(--color-play); color: #fff; }
+.btn.main:focus, .btn.play:focus { filter: brightness(1.18); }
+.btn.play:focus { color: #fff; background: var(--color-play); }
+.btn.main:focus { color: #041425; background: var(--color-accent); }
+
+.field { width: 100%; padding: .55rem .8rem; border-radius: 4px; background: #0e141c; border: 1px solid var(--color-line); }
+.field::placeholder { color: #7f8ea0; }
+
+.card { position: relative; display: block; width: 100%; aspect-ratio: 2 / 3; overflow: hidden; background: var(--color-panel);
+  box-shadow: 0 6px 16px rgb(0 0 0 / .45); transition: transform .14s ease-out, outline-color .12s; }
+.card:focus { transform: scale(1.05); outline-width: 3px; z-index: 2; }
+.scroll { overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--color-line) transparent; }
+
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } .card:focus { transform: none; } }

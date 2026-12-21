@@ -1,0 +1,400 @@
+//! Talks to GitHub: understands repo links, reads manifests and releases,
+//! and works out which release file belongs to this computer.
+
+use crate::model::*;
+use regex::{Regex, RegexBuilder};
+use reqwest::{Client, StatusCode};
+use serde::Deserialize;
+
+type R<T> = Result<T, String>;
+
+/// Debug builds may point at a fake GitHub for tests. Release builds always use the real one.
+fn base(var: &str, real: &str) -> String {
+    if cfg!(debug_assertions) {
+        if let Ok(v) = std::env::var(var) {
+            return v;
+        }
+    }
+    real.into()
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RepoRef {
+    pub owner: String,
+    pub name: String,
+    pub git_ref: Option<String>,
+}
+
+impl RepoRef {
+    /// Accepts "owner/repo", "owner/repo@tag" and the GitHub links people copy from a browser.
+    pub fn parse(input: &str) -> R<Self> {
+        let bad = || "That doesn't look like a GitHub repo. Use owner/repo or a github.com link.".to_string();
+        let s = input.trim();
+        let low = s.to_lowercase();
+        let mut path = s;
+        for p in ["https://github.com/", "http://github.com/", "https://www.github.com/", "github.com/", "git@github.com:"] {
+            if low.starts_with(p) {
+                path = &s[p.len()..];
+                break;
+            }
+        }
+        if path.contains("://") {
+            return Err(bad());
+        }
+        let path = path.split(['?', '#']).next().unwrap_or("").trim_matches('/');
+        let mut parts = path.splitn(4, '/');
+        let owner = parts.next().unwrap_or("").to_string();
+        let mut name = parts.next().ok_or_else(bad)?.to_string();
+        let mut git_ref = match (parts.next(), parts.next()) {
+            (Some("tree"), Some(r)) => Some(r.to_string()),
+            (Some("releases"), Some(r)) => r.strip_prefix("tag/").map(str::to_string),
+            _ => None,
+        };
+        if let Some((n, r)) = name.clone().split_once('@') {
+            name = n.into();
+            // A branch may contain slashes, so take everything after the "@".
+            git_ref = path.split_once('@').map(|x| x.1.to_string()).or(Some(r.into()));
+        }
+        let name = name.strip_suffix(".git").unwrap_or(&name).to_string();
+        let ok = |s: &str| !s.is_empty() && s != "." && s != ".." && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+        let ok_ref = git_ref.as_deref().is_none_or(|r| {
+            !r.is_empty() && !r.contains("..") && r.chars().all(|c| c.is_ascii_alphanumeric() || "-_./+".contains(c))
+        });
+        if !ok(&owner) || !ok(&name) || !ok_ref {
+            return Err(bad());
+        }
+        Ok(Self { owner, name, git_ref })
+    }
+
+    pub fn id(&self) -> String {
+        format!("{}--{}", slug(&self.owner), slug(&self.name))
+    }
+    pub fn full(&self) -> String {
+        format!("{}/{}", self.owner, self.name)
+    }
+}
+
+/// Ids become folder names, so only keep characters that are safe on every system.
+pub fn slug(s: &str) -> String {
+    s.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect()
+}
+
+pub struct GitHub<'a> {
+    pub http: &'a Client,
+    pub token: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ApiRelease {
+    tag_name: String,
+    html_url: String,
+    #[serde(default)]
+    draft: bool,
+    assets: Vec<ApiAsset>,
+}
+#[derive(Deserialize)]
+struct ApiAsset {
+    name: String,
+    browser_download_url: String,
+    size: u64,
+    digest: Option<String>,
+}
+
+impl From<ApiRelease> for Release {
+    fn from(r: ApiRelease) -> Self {
+        Release {
+            tag: r.tag_name,
+            page: r.html_url,
+            assets: r.assets.into_iter()
+                .map(|a| Asset { name: a.name, url: a.browser_download_url, size: a.size, digest: a.digest })
+                .collect(),
+        }
+    }
+}
+
+impl GitHub<'_> {
+    async fn api<T: serde::de::DeserializeOwned>(&self, path: &str) -> R<Option<T>> {
+        let mut req = self.http
+            .get(format!("{}{path}", base("OPENCLIENT_GITHUB_API", "https://api.github.com")))
+            .header("Accept", "application/vnd.github+json")
+            .timeout(std::time::Duration::from_secs(20));
+        if let Some(t) = &self.token {
+            req = req.bearer_auth(t);
+        }
+        let res = req.send().await.map_err(net)?;
+        match res.status() {
+            StatusCode::NOT_FOUND => Ok(None),
+            StatusCode::UNAUTHORIZED => Err("GitHub rejected your token. Check it in the Gear menu.".into()),
+            StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS => Err(
+                "GitHub's hourly limit is used up (60 checks without a token). Try again later, or add a GitHub token in the Gear menu.".into(),
+            ),
+            s if !s.is_success() => Err(format!("GitHub answered with error {s}.")),
+            _ => res.json().await.map(Some).map_err(net),
+        }
+    }
+
+    /// The newest release (or the pinned one). None = the repo has no releases.
+    pub async fn release(&self, repo: &str, tag: Option<&str>) -> R<Option<Release>> {
+        if let Some(t) = tag {
+            return Ok(self.api::<ApiRelease>(&format!("/repos/{repo}/releases/tags/{t}")).await?.map(Into::into));
+        }
+        if let Some(r) = self.api::<ApiRelease>(&format!("/repos/{repo}/releases/latest")).await? {
+            return Ok(Some(r.into()));
+        }
+        // "latest" skips pre-releases. Some projects only ever publish those.
+        let all = self.api::<Vec<ApiRelease>>(&format!("/repos/{repo}/releases?per_page=5")).await?;
+        match all {
+            None => Err(format!("GitHub can't find {repo}. Is the link right, and the repo public?")),
+            Some(v) => Ok(v.into_iter().find(|r| !r.draft).map(Into::into)),
+        }
+    }
+
+    /// Reads one file from the repo. None = the file isn't there.
+    pub async fn file(&self, r: &RepoRef, path: &str) -> R<Option<String>> {
+        let url = format!("{}/{}/{}/{path}",
+            base("OPENCLIENT_GITHUB_RAW", "https://raw.githubusercontent.com"), r.full(), r.git_ref.as_deref().unwrap_or("HEAD"));
+        let res = self.http.get(url).timeout(std::time::Duration::from_secs(20)).send().await.map_err(net)?;
+        if res.status() == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        let text = res.error_for_status().map_err(net)?.text().await.map_err(net)?;
+        if text.len() > 2_000_000 {
+            return Err(format!("{path} is too large."));
+        }
+        Ok(Some(text))
+    }
+
+    pub async fn manifest(&self, r: &RepoRef) -> R<Option<Manifest>> {
+        let Some(text) = self.file(r, "openclient-repo.json").await? else { return Ok(None) };
+        parse_manifest(&text).map(Some)
+    }
+}
+
+pub fn net(e: reqwest::Error) -> String {
+    if e.is_connect() || e.is_timeout() {
+        "Can't reach the internet, or the server isn't answering.".into()
+    } else {
+        format!("Network problem: {}", e.without_url())
+    }
+}
+
+pub fn parse_manifest(text: &str) -> R<Manifest> {
+    let m: Manifest = serde_json::from_str(text).map_err(|e| format!("openclient-repo.json has a mistake: {e}"))?;
+    if m.schema_version != 1 {
+        return Err(format!("This repo needs a newer OpenClient (schema version {}).", m.schema_version));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for e in &m.entries {
+        if e.id.is_empty() || !seen.insert(slug(&e.id)) {
+            return Err(format!("openclient-repo.json: entry id \"{}\" is empty or used twice.", e.id));
+        }
+        if !["app", "integration", "module"].contains(&e.kind.as_str()) {
+            return Err(format!("openclient-repo.json: unknown kind \"{}\".", e.kind));
+        }
+        if let Some(s) = &e.source {
+            if s.kind != "github_release" {
+                return Err(format!("openclient-repo.json: unknown source type \"{}\".", s.kind));
+            }
+            RepoRef::parse(&s.repo)?;
+            for p in s.asset_match.values() {
+                matcher(p)?;
+            }
+        }
+        if let Some(d) = &e.module {
+            if d.entry.is_empty() || d.entry.starts_with('/') || d.entry.contains("..") || d.entry.contains([':', '?', '#', '\\']) {
+                return Err("openclient-repo.json: \"entry\" must be a file inside the repo.".into());
+            }
+            for p in &d.permissions {
+                crate::rpc::check_permission_name(p, d)?;
+            }
+            if d.scripts.iter().any(|s| !s.url.starts_with("https://")) {
+                return Err("openclient-repo.json: script links must use https.".into());
+            }
+        }
+    }
+    Ok(m)
+}
+
+fn matcher(pattern: &str) -> R<Regex> {
+    RegexBuilder::new(pattern).case_insensitive(true).size_limit(1 << 20).build()
+        .map_err(|_| format!("\"{pattern}\" is not a valid file pattern."))
+}
+
+pub fn supported(name: &str) -> bool {
+    let n = name.to_lowercase();
+    [".zip", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".appimage"].iter().any(|x| n.ends_with(x))
+        || (n.ends_with(".exe") && !["setup", "install"].iter().any(|x| n.contains(x)))
+}
+
+/// How well a file fits this computer. 0 = not usable here.
+pub fn score(name: &str, os: &str, arch: &str) -> i32 {
+    let n = name.to_lowercase();
+    if !supported(&n) || ["symbols", "debug", "source", "-src", "pdb"].iter().any(|j| n.contains(j)) {
+        return 0;
+    }
+    // Compare whole words, so that "darwin" isn't mistaken for "win".
+    let words: Vec<&str> = n.split(|c: char| !c.is_ascii_alphanumeric()).collect();
+    let has = |xs: &[&str]| words.iter().any(|w| xs.iter().any(|x| w.starts_with(x)));
+    let win = has(&["win"]) || n.ends_with(".exe");
+    let mac = has(&["mac", "osx", "darwin"]);
+    let linux = has(&["linux", "ubuntu", "steamdeck", "steamos"]) || n.ends_with(".appimage");
+    let fits = match os { "windows" => win, "macos" => mac, _ => linux };
+    if (win || mac || linux) && !fits {
+        return 0;
+    }
+    let mut s = if fits { 20 } else { 1 };
+
+    let arm = ["arm64", "aarch64"].iter().any(|x| n.contains(x));
+    let other_arm = !arm && has(&["arm", "armv7", "armhf"]);
+    let x64 = ["x64", "amd64", "x86_64", "x86-64", "win64", "linux64"].iter().any(|x| n.contains(x));
+    let x86 = !x64 && has(&["x86", "i386", "i686", "win32", "linux32"]);
+    if other_arm {
+        return 0;
+    }
+    if arch == "aarch64" {
+        if arm { s += 6 } else if x64 || x86 {
+            if os == "linux" { return 0 }
+            s -= 2; // Windows and macOS can translate x86 programs
+        }
+    } else if arm { return 0 } else if x64 { s += 6 } else if x86 { s -= 3 }
+
+    if n.contains("universal") { s += 4 }
+    if n.ends_with(".appimage") { s += 3 }
+    if n.contains("portable") { s += 2 }
+    s.max(1)
+}
+
+pub fn suggest(assets: &[Asset]) -> Option<&Asset> {
+    let mut best: Option<(&Asset, i32)> = None;
+    for a in assets {
+        let s = score(&a.name, OS, std::env::consts::ARCH);
+        if s > best.map_or(0, |b| b.1) {
+            best = Some((a, s));
+        }
+    }
+    best.map(|b| b.0)
+}
+
+/// The file to install for a box: the saved pattern decides, otherwise we guess.
+pub fn choose<'a>(assets: &'a [Asset], pattern: Option<&str>) -> Option<&'a Asset> {
+    match pattern {
+        None => suggest(assets),
+        Some(p) => {
+            let re = matcher(p).ok()?;
+            let hits: Vec<&Asset> = assets.iter().filter(|a| supported(&a.name) && re.is_match(&a.name)).collect();
+            // A loose pattern such as "AppImage" can match several CPUs: take the best fit.
+            hits.iter().copied().max_by_key(|a| score(&a.name, OS, std::env::consts::ARCH))
+        }
+    }
+}
+
+/// Turns the file the user picked into a pattern that also matches the next version:
+/// "Game-1.2.3-linux.zip" (tag v1.2.3) -> "^Game-.*-linux\.zip$"
+pub fn pattern_for(asset: &str, tag: &str) -> String {
+    let marker = "\u{1}";
+    let bare = tag.trim_start_matches(['v', 'V']);
+    let mut s = asset.to_string();
+    if bare.chars().any(|c| c.is_ascii_digit()) && bare.len() > 1 {
+        s = s.replace(tag, marker).replace(bare, marker);
+    }
+    let s = Regex::new(r"v?\d+(\.\d+)+").unwrap().replace_all(&s, marker).to_string();
+    format!("^{}$", regex::escape(&s).replace(marker, ".*"))
+}
+
+fn numbers(v: &str) -> Option<Vec<u64>> {
+    let v = v.trim_start_matches(['v', 'V']);
+    let out: Result<Vec<u64>, _> = v.split('.').map(str::parse).collect();
+    let mut out = out.ok()?;
+    while out.last() == Some(&0) { out.pop(); } // 1.2.0 equals 1.2
+    Some(out)
+}
+
+pub fn has_update(b: &AppBox) -> bool {
+    let (Some(i), Some(l)) = (&b.installed, &b.latest) else { return false };
+    let Some(asset) = choose(&l.assets, b.asset_match.as_deref()) else { return false };
+    if b.skipped.as_deref() == Some(l.tag.as_str()) {
+        return false;
+    }
+    if i.version == l.tag {
+        // Rolling tags like "nightly" keep their name, so compare the file itself.
+        return asset.digest.as_deref().and_then(|d| d.strip_prefix("sha256:")).is_some_and(|d| !d.eq_ignore_ascii_case(&i.sha256));
+    }
+    // Plain text would say 1.10 < 1.9, so compare numbers whenever both tags are numbers.
+    match (numbers(&i.version), numbers(&l.tag)) {
+        (Some(a), Some(b2)) if b.pinned_tag.is_none() => b2 > a,
+        _ => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn a(n: &str) -> Asset {
+        Asset { name: n.into(), url: String::new(), size: 1, digest: None }
+    }
+
+    #[test]
+    fn reads_repo_links() {
+        for s in ["PrismLauncher/PrismLauncher", "https://github.com/PrismLauncher/PrismLauncher", "github.com/PrismLauncher/PrismLauncher.git",
+                  " https://github.com/PrismLauncher/PrismLauncher/releases ", "https://github.com/PrismLauncher/PrismLauncher?tab=readme"] {
+            let r = RepoRef::parse(s).unwrap();
+            assert_eq!((r.full().as_str(), r.git_ref), ("PrismLauncher/PrismLauncher", None), "{s}");
+        }
+        assert_eq!(RepoRef::parse("a/b@feature/x").unwrap().git_ref.as_deref(), Some("feature/x"));
+        assert_eq!(RepoRef::parse("https://github.com/a/b/tree/dev/one").unwrap().git_ref.as_deref(), Some("dev/one"));
+        assert_eq!(RepoRef::parse("https://github.com/a/b/releases/tag/v1").unwrap().git_ref.as_deref(), Some("v1"));
+        for s in ["", "abc", "https://gitlab.com/a/b", "../..", "a/..", "a/b@../../x", "a b/c"] {
+            assert!(RepoRef::parse(s).is_err(), "{s}");
+        }
+    }
+
+    #[test]
+    fn picks_the_right_file() {
+        let names = ["App-1.0-Windows-x64.zip", "App-1.0-Windows-arm64.zip", "App-1.0-darwin-universal.zip",
+                     "App-1.0-linux-x86_64.AppImage", "App-1.0-linux-aarch64.AppImage", "App-1.0-linux-x86_64.tar.gz",
+                     "App-1.0-Windows-Setup.exe", "App-1.0-source.tar.gz", "App-1.0-linux-x86_64.AppImage.zsync"];
+        let best = |os, arch| names.iter().max_by_key(|n| score(n, os, arch)).unwrap().to_string();
+        assert_eq!(best("windows", "x86_64"), names[0]);
+        assert_eq!(best("windows", "aarch64"), names[1]);
+        assert_eq!(best("macos", "aarch64"), names[2]);
+        assert_eq!(best("linux", "x86_64"), names[3]);
+        assert_eq!(best("linux", "aarch64"), names[4]);
+        assert_eq!(score(names[2], "windows", "x86_64"), 0);
+    }
+
+    #[test]
+    fn pattern_survives_a_new_version() {
+        let p = pattern_for("Game-1.2.3-linux-x86_64.zip", "v1.2.3");
+        let next = [a("Game-1.3.0-linux-x86_64.zip"), a("Game-1.3.0-win-x64.zip")];
+        assert_eq!(choose(&next, Some(&p)).unwrap().name, next[0].name);
+        assert_eq!(pattern_for("tool.zip", "v2"), "^tool\\.zip$");
+    }
+
+    #[test]
+    fn compares_versions() {
+        let b = |i: &str, l: &str, digest: Option<&str>| AppBox {
+            installed: Some(Installed { version: i.into(), asset: String::new(), sha256: "aa".into(), verified: true, executable: None }),
+            latest: Some(Release { tag: l.into(), page: String::new(), assets: vec![Asset { digest: digest.map(Into::into), ..a("x.zip") }] }),
+            asset_match: Some("zip".into()),
+            ..Default::default()
+        };
+        assert!(has_update(&b("v1.9.0", "v1.10.0", None)));
+        assert!(!has_update(&b("v1.10", "v1.9", None)));
+        assert!(!has_update(&b("1.2", "v1.2.0", None)));
+        assert!(has_update(&b("nightly-1", "nightly-2", None)));
+        assert!(has_update(&b("nightly", "nightly", Some("sha256:bb"))));
+        assert!(!has_update(&b("nightly", "nightly", Some("sha256:AA"))));
+        let gone_back = |l: &str| AppBox { skipped: Some("v2".into()), ..b("v1", l, None) };
+        assert!(!has_update(&gone_back("v2")) && has_update(&gone_back("v3")));
+    }
+
+    #[test]
+    fn rejects_bad_manifests() {
+        let m = |entry: &str, perm: &str| format!(r#"{{"schema_version":1,"id":"x","name":"X","entries":[{{"id":"a","kind":"module","name":"A","module":{{"entry":"{entry}","permissions":["{perm}"]}}}}]}}"#);
+        assert!(parse_manifest(&m("ui/index.js", "process:spawn")).is_ok());
+        assert!(parse_manifest(&m("../../x.js", "process:spawn")).is_err());
+        assert!(parse_manifest(&m("ui/index.js", "fs:everything")).is_err());
+        assert!(parse_manifest(r#"{"schema_version":2,"id":"x","name":"X","entries":[]}"#).is_err());
+    }
+}

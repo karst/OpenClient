@@ -1,0 +1,66 @@
+import { useEffect, useState } from "react";
+import { api, type Box, type Settings } from "../api";
+import { fields } from "../modules/ui";
+import { attempt, toast } from "../state/store";
+import { Btn, Choice, Confirm, Row, size, TextField, Toggle } from "./ui";
+
+export function SettingsTab({ box }: { box: Box }) {
+  const s = box.settings;
+  const [opt, setOpt] = useState<Awaited<ReturnType<typeof api.launchOptions>> | null>(null), [ask, setAsk] = useState<"rollback" | "uninstall" | null>(null);
+  useEffect(() => { attempt(api.launchOptions(box.id)).then((o) => o && setOpt(o)); }, [box.id, box.installed?.version]);
+  const save = (patch: Partial<Settings>) => attempt(api.edit(box.id, { settings: { ...s, ...patch } }));
+  const saveEnv = (text: string) => {
+    const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
+    if (lines.some((l) => l.indexOf("=") < 1)) return toast("Environment variables look like NAME=value, one per line.", true);
+    save({ env: Object.fromEntries(lines.map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)])) });
+  };
+  const usable = box.latest?.assets.filter((a) => /\.(zip|tar\.gz|tgz|tar\.xz|txz|appimage|exe)$/i.test(a.name)) ?? [];
+  if (!box.source) return <p className="text-dim">This box has nothing to install, so there is nothing to set up here.</p>;
+  return (
+    <>
+      <Row title="Update automatically" hint="Installs new versions after each check"><Toggle label="Update automatically" on={s.auto_update} onChange={(auto_update) => save({ auto_update })} /></Row>
+      <Row title="Download file" hint="OpenClient looks for the same kind of file in every new release">
+        <Choice title="Which file should be downloaded?" value={box.file ?? ""} options={usable.map((a) => ({ id: a.name, name: `${a.name} (${size(a.size)})` }))} onPick={(f) => attempt(api.chooseFile(box.id, f))} />
+      </Row>
+      <Row title="Program" hint="What starts when you press Launch">
+        <Choice title="Which program should start?" value={s.executable ?? box.installed?.executable ?? ""} options={(opt?.executables ?? []).map((x) => ({ id: x, name: x }))} onPick={(executable) => save({ executable })} />
+      </Row>
+      {opt && opt.runners.length > 1 && (
+        <Row title="Runner" hint="Native is for apps made for this system. Use Proton or Wine for Windows apps.">
+          <Choice title="How should it run?" value={s.runner} options={opt.runners} onPick={(runner) => save({ runner })} />
+        </Row>
+      )}
+      <Row title="Launch arguments" hint="Extra options for the program"><TextField label="Launch arguments" value={s.args} placeholder="--fullscreen" onSave={(args) => save({ args })} /></Row>
+      <Row title="Environment variables" hint="One per line"><TextField multiline label="Environment variables" value={Object.entries(s.env).map(([k, v]) => `${k}=${v}`).join("\n")} placeholder="NAME=value" onSave={saveEnv} /></Row>
+      <Row title="Working folder" hint="Empty means the program's own folder"><TextField label="Working folder" value={s.cwd} onSave={(cwd) => save({ cwd })} /></Row>
+      {box.previous && <Row title="Other version" hint={`${box.previous.version} is kept on this computer`}><Btn disabled={box.busy || box.running} onClick={() => setAsk("rollback")}>Switch to {box.previous.version}</Btn></Row>}
+      {box.installed && <Row title="Uninstall" hint="The box itself stays"><Btn disabled={box.busy || box.running} onClick={() => setAsk("uninstall")}>Uninstall</Btn></Row>}
+      {ask === "rollback" && (
+        <Confirm title={`Switch to ${box.previous!.version}?`} yes="Switch" onClose={() => setAsk(null)} onYes={() => attempt(api.rollback(box.id))}>
+          <p>Your current saves come along. {box.installed?.version} won't be offered as an update again, but newer versions will.</p>
+        </Confirm>
+      )}
+      {ask === "uninstall" && (
+        <Confirm title={`Uninstall ${box.name}?`} yes="Uninstall" onClose={() => setAsk(null)} onYes={() => attempt(api.uninstall(box.id))}>
+          <p>This also deletes its backup version and any saves it keeps inside its own folder. It can't be undone.</p>
+        </Confirm>
+      )}
+    </>
+  );
+}
+
+/** Builds a settings form from the module's settings_schema. */
+export function ModuleSettings({ box }: { box: Box }) {
+  const m = box.module!, list = fields(m.def.settings_schema);
+  const save = (key: string, value: unknown) => attempt(api.edit(box.id, { module_settings: { ...m.settings, [key]: value } }));
+  return list.map((f) => {
+    const v = m.settings[f.key] ?? f.fallback;
+    return (
+      <Row key={f.key} title={f.title} hint={f.description}>
+        {f.type === "boolean" ? <Toggle label={f.title} on={v === true} onChange={(on) => save(f.key, on)} />
+          : f.options.length ? <Choice title={f.title} value={String(v ?? "")} options={f.options.map((o) => ({ id: o, name: o }))} onPick={(o) => save(f.key, f.type === "number" ? Number(o) : o)} />
+          : <TextField label={f.title} value={String(v ?? "")} onSave={(t) => (f.type === "number" && !Number.isFinite(Number(t)) ? toast(`${f.title} must be a number.`, true) : save(f.key, f.type === "number" ? Number(t) : t))} />}
+      </Row>
+    );
+  });
+}

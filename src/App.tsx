@@ -1,0 +1,98 @@
+import { useEffect, useMemo, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { api, fileUrl, type Box } from "./api";
+import { BoxCard } from "./components/BoxCard";
+import { BoxModal } from "./components/BoxModal";
+import { PromptBar } from "./components/PromptBar";
+import { RepoDrawer } from "./components/RepoDrawer";
+import { FILTERS, TopBar, type Filter } from "./components/TopBar";
+import { Btn, Confirm, Dialog, Gear } from "./components/ui";
+import { Layer, useInput, type Action } from "./input/input";
+import { ModuleHost } from "./modules/ModuleHost";
+import { attempt, connect, set, toast, useStore } from "./state/store";
+
+const SORTS = ["Name", "Last played", "Recently added"] as const;
+const MATCH: Record<Filter, (b: Box) => boolean> = {
+  ALL: () => true, INSTALLED: (b) => !!b.installed, UPDATES: (b) => b.has_update, FAVORITES: (b) => b.favorite, MODULES: (b) => !!b.module,
+};
+
+export function App() {
+  const { data, toast: note, offer, failed } = useStore();
+  const mode = useInput();
+  const [query, setQuery] = useState(""), [filter, setFilter] = useState<Filter>("ALL"), [sort, setSort] = useState(0);
+  const [gear, setGear] = useState(false), [openBox, setOpenBox] = useState<{ id: string; tab: string } | null>(null), [focused, setFocused] = useState<string | null>(null);
+
+  useEffect(connect, []);
+  useEffect(() => {
+    const f11 = async (e: KeyboardEvent) => { if (e.key === "F11") { const w = getCurrentWindow(); w.setFullscreen(!(await w.isFullscreen())); } };
+    addEventListener("keydown", f11);
+    return () => removeEventListener("keydown", f11);
+  }, []);
+
+  const boxes = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return (data?.boxes ?? [])
+      .filter((b) => MATCH[filter](b) && (!q || `${b.name} ${b.source ?? ""}`.toLowerCase().includes(q)))
+      .sort((a, b) => (sort === 1 ? (b.last_played ?? 0) - (a.last_played ?? 0) : sort === 2 ? b.added_at - a.added_at : 0) || a.name.localeCompare(b.name));
+  }, [data, query, filter, sort]);
+
+  if (!data) return null;
+  const current = data.boxes.find((b) => b.id === focused);
+  const open = (tab: string) => current && setOpenBox({ id: current.id, tab });
+  const act = (a: Action) => {
+    if (a === "menu") setGear(true);
+    else if (a === "filter" || a === "filterBack") setFilter((f) => FILTERS[(FILTERS.indexOf(f) + (a === "filter" ? 1 : -1) + FILTERS.length) % FILTERS.length]);
+    else if (a === "sort") setSort((s) => (s + 1) % SORTS.length);
+    else if (a === "art") open("appearance");
+    else if (a === "options") open("settings");
+    else if (a === "search") document.getElementById("search")?.focus();
+    else if (a === "back") { if (query) setQuery(""); else setFilter("ALL"); document.querySelector<HTMLElement>("[data-box]")?.focus(); }
+  };
+  const shown = openBox && data.boxes.find((b) => b.id === openBox.id);
+  return (
+    <>
+      {current?.artwork.hero && <img src={fileUrl(current.artwork.hero)} alt="" className="absolute inset-x-0 top-0 h-3/5 w-full object-cover opacity-25 [mask-image:linear-gradient(#000,transparent)]" />}
+      <Layer on={act} className="relative flex h-full flex-col">
+        <TopBar {...{ query, setQuery, filter, setFilter }} openGear={() => setGear(true)} />
+        <main className="scroll flex-1 px-8 py-4">
+          {data.boxes.length === 0 ? (
+            <div className="grid h-full place-content-center justify-items-center gap-4 text-center">
+              <h1 className="text-3xl font-extrabold">Nothing here yet</h1>
+              <p className="max-w-md text-dim">Press the gear at the top right and paste a link to a GitHub project. OpenClient downloads it and keeps it up to date.</p>
+              <Btn kind="main" data-first onClick={() => setGear(true)}><Gear /> Add a repository</Btn>
+            </div>
+          ) : boxes.length === 0 ? <p className="pt-16 text-center text-dim">{query ? `Nothing matches "${query}".` : "No boxes in this filter."}</p> : (
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(168px,1fr))] gap-6">
+              {boxes.map((b, i) => <BoxCard key={b.id} box={b} first={focused ? b.id === focused : i === 0} onFocus={() => setFocused(b.id)} onOpen={() => setOpenBox({ id: b.id, tab: "overview" })} />)}
+            </div>
+          )}
+        </main>
+        <PromptBar mode={mode} sort={SORTS[sort]} onAction={act} onSelect={() => (document.activeElement as HTMLElement | null)?.click()} />
+      </Layer>
+      {gear && <RepoDrawer onClose={() => setGear(false)} />}
+      {shown && <BoxModal key={shown.id} box={shown} start={openBox!.tab} onClose={() => setOpenBox(null)} />}
+      {failed && (
+        <Confirm title={`${failed.name} didn't start properly`} yes="Go back a version" onClose={() => set({ failed: null })} onYes={async () => { if (await attempt(api.rollback(failed.id).then(() => true))) toast("Went back to the previous version"); }}>
+          <p>It closed with an error right after starting. You can go back to the version you had before the update. Your saves come along, and this version is skipped until a newer one is out.</p>
+        </Confirm>
+      )}
+      {offer && (
+        <Dialog wide title={`Run "${offer.title}"?`} onClose={() => set({ offer: null })}>
+          <p className="text-dim">{offer.from} wants to run this script. It opens in a terminal, where it may ask for your password. Read it first, and cancel if you're not sure.</p>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm break-all">
+            <dt className="text-dim">From</dt><dd>{offer.url}</dd>
+            <dt className="text-dim">SHA-256</dt><dd>{offer.sha256} <span className="text-dim">{offer.pinned ? "(matches the repo's expected hash)" : "(the repo gives no expected hash)"}</span></dd>
+            <dt className="text-dim">Command</dt><dd>{offer.command}</dd>
+          </dl>
+          <pre data-f tabIndex={0} className="scroll max-h-64 rounded bg-[#0a0e14] p-3 text-xs whitespace-pre-wrap">{offer.content}</pre>
+          <div className="flex justify-end gap-3">
+            <Btn data-first onClick={() => set({ offer: null })}>Cancel</Btn>
+            <Btn kind="main" onClick={() => { set({ offer: null }); attempt(api.runScript(offer.sha256)); }}>Run in terminal</Btn>
+          </div>
+        </Dialog>
+      )}
+      {note && <div role="status" className={`fixed bottom-16 left-1/2 z-50 max-w-xl -translate-x-1/2 rounded break-words px-5 py-3 font-semibold whitespace-pre-line shadow-xl ${note.bad ? "bg-[#4a1f1c] text-[#ffd9d4]" : "bg-ink text-bg"}`}>{note.text}</div>}
+      <ModuleHost boxes={data.boxes} />
+    </>
+  );
+}

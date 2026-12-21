@@ -1,0 +1,60 @@
+// The one place where the UI talks to Rust. Each function here matches a #[tauri::command] in src-tauri/src/lib.rs.
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+
+export type Asset = { name: string; size: number };
+export type Settings = { args: string; env: Record<string, string>; cwd: string; auto_update: boolean; runner: string; executable: string | null };
+export type Appearance = { tint: string | null; radius: number; show_badges: boolean };
+export type ArtKind = "grid" | "hero" | "logo" | "icon";
+export type Installed = { version: string; asset: string; sha256: string; verified: boolean; executable: string | null };
+export type ModuleInfo = {
+  def: { permissions: string[]; settings_schema: unknown };
+  code_sha256: string;
+  enabled: boolean;
+  settings: Record<string, unknown>;
+  explained: { id: string; title: string; details: string[] }[];
+};
+export type Box = {
+  id: string; repo_id: string; kind: string; name: string; description: string; source: string | null;
+  sgdb_name: string; sgdb_id: number | null;
+  latest: { tag: string; page: string; assets: Asset[] } | null; file: string | null;
+  installed: Installed | null; previous: Installed | null; skipped: string | null;
+  favorite: boolean; added_at: number; last_played: number | null;
+  settings: Settings; appearance: Appearance; artwork: Partial<Record<ArtKind, string>>; module: ModuleInfo | null;
+  has_update: boolean; busy: boolean; running: boolean;
+};
+export type Repo = { id: string; owner: string; name: string; git_ref: string | null; mode: string; title: string; error: string | null };
+export type State = { boxes: Box[]; repos: Repo[]; os: string; keys: { sgdb: boolean; github: boolean }; checkOnStart: boolean; lastCheck: number | null };
+export type Preview =
+  | { mode: "manifest"; title: string; entries: { name: string; kind: string; description: string; here: boolean }[] }
+  | { mode: "bare"; title: string; tag: string; assets: Asset[]; suggested: string | null };
+export type Game = { id: number; name: string };
+export type Image = { id: number; url: string; thumb: string };
+export type Offer = { sha256: string; title: string; from: string; url: string; pinned: boolean; command: string; content: string };
+
+export const api = {
+  state: () => invoke<State>("get_state"),
+  edit: (id: string, patch: { settings?: Settings; appearance?: Appearance; favorite?: boolean; module_settings?: unknown }) => invoke<void>("edit_box", { id, patch }),
+  setCheckOnStart: (on: boolean) => invoke<void>("set_check_on_start", { on }),
+  setKey: (which: "sgdb" | "github", value: string) => invoke<string>("set_key", { which, value }),
+  preview: (input: string) => invoke<Preview>("preview_repo", { input }),
+  add: (input: string, asset?: string) => invoke<void>("add_repo", { input, asset }),
+  removeRepo: (id: string) => invoke<void>("remove_repo", { id }),
+  check: (repo?: string) => invoke<string[]>("check_updates", { repo }),
+  updateAll: () => invoke<string[]>("update_all"),
+  install: (id: string) => invoke<void>("install_box", { id }),
+  rollback: (id: string) => invoke<void>("rollback_box", { id }),
+  uninstall: (id: string) => invoke<void>("uninstall_box", { id }),
+  launch: (id: string, confirmed: boolean) => invoke<boolean>("launch_box", { id, confirmed }),
+  chooseFile: (id: string, asset: string) => invoke<void>("choose_file", { id, asset }),
+  launchOptions: (id: string) => invoke<{ executables: string[]; runners: { id: string; name: string }[] }>("launch_options", { id }),
+  artAuto: (id: string) => invoke<void>("art_auto", { id }),
+  artSearch: (name: string) => invoke<Game[]>("art_search", { name }),
+  artImages: (game: number, kind: ArtKind) => invoke<Image[]>("art_images", { game, kind }),
+  artSet: (id: string, kind: ArtKind, from: { url?: string; path?: string; game?: number }) => invoke<void>("art_set", { id, kind, ...from }),
+  moduleEnable: (id: string, on: boolean, sha256: string) => invoke<void>("module_enable", { id, on, sha256 }),
+  moduleRpc: (id: string, method: string, params: unknown) => invoke<unknown>("module_rpc", { id, method, params }),
+  runScript: (sha256: string) => invoke<void>("run_script", { sha256 }),
+};
+
+export const fileUrl = (path: string) => convertFileSrc(path);
+export const moduleUrl = (id: string) => convertFileSrc(id, "ocmod");

@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OpenClient repo manifest (openclient-repo.json)",
+  "type": "object",
+  "required": ["schema_version", "id", "name", "entries"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "schema_version": { "const": 1 },
+    "id": { "type": "string", "description": "Unique name, e.g. org.example.my-repo" },
+    "name": { "type": "string" },
+    "entries": { "type": "array", "items": { "$ref": "#/$defs/entry" } }
+  },
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "required": ["id", "kind", "name"],
+      "properties": {
+        "id": { "type": "string", "description": "Unique inside this file. Don't change it later, it identifies the box." },
+        "kind": { "enum": ["app", "integration", "module"] },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "platforms": { "type": "array", "items": { "enum": ["linux", "windows", "macos"] }, "description": "Leave out for all systems" },
+        "steamgriddb": {
+          "type": "object",
+          "properties": { "game_name": { "type": "string" }, "steamgriddb_id": { "type": "integer" } }
+        },
+        "source": {
+          "type": "object",
+          "required": ["type", "repo"],
+          "properties": {
+            "type": { "const": "github_release" },
+            "repo": { "type": "string", "description": "owner/repo, or owner/repo@tag to stay on one release" },
+            "asset_match": {
+              "type": "object",
+              "description": "Platform (linux_x86_64, windows_x86_64, macos_aarch64, or just linux/windows/macos) to a regular expression for the file name",
+              "additionalProperties": { "type": "string" }
+            }
+          }
+        },
+        "module": { "$ref": "#/$defs/module" }
+      }
+    },
+    "module": {
+      "type": "object",
+      "required": ["entry", "permissions"],
+      "properties": {
+        "entry": { "type": "string", "description": "One JavaScript file inside this repo" },
+        "permissions": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^(process:spawn|steamos:decky:status|steamos:scripts|fs:.+_read)$" }
+        },
+        "paths": {
+          "type": "object",
+          "description": "Folders for fs:<name>_read. Start a path with ~/, %APPDATA%/ or {app}/ (the box's own folder). The first one that exists is used.",
+          "additionalProperties": {
+            "type": "object",
+            "properties": { "linux": { "$ref": "#/$defs/list" }, "windows": { "$ref": "#/$defs/list" }, "macos": { "$ref": "#/$defs/list" } }
+          }
+        },
+        "scripts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "title", "url"],
+            "properties": {
+              "id": { "type": "string" }, "title": { "type": "string" },
+              "url": { "type": "string", "pattern": "^https://" },
+              "sha256": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$", "description": "If given, any other content is refused" }
+            }
+          }
+        },
+        "settings_schema": { "type": "object", "description": "JSON Schema with string, number, integer and boolean properties" }
+      }
+    },
+    "list": { "type": "array", "items": { "type": "string" } }
+  }
+}

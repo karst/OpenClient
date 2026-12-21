@@ -1,37 +1,51 @@
 # OpenClient
 
-A cross-platform launcher for open-source projects hosted on GitHub. It keeps them up to date
-and lets each project customise extra UI through a `metadata.json`, in a Steam Big Picture-style interface.
+A launcher that keeps open-source games and apps from GitHub up to date, in the style of Steam Big Picture.
+It starts empty: you add GitHub repositories, and OpenClient installs, updates and launches what's in them.
+Works with mouse, keyboard and controller.
 
-## Goals
-- Add apps by pasting a GitHub repo link (stored in `apps.json`).
-- Show update status per app, with Update / Launch buttons.
-- Let projects ship a `metadata.json` that unlocks custom screens (e.g. a mod launcher)
-  built from fixed UI blocks (list, button, text, image, toggle). Data only, no scripts.
-- Windows, Linux and macOS. C# with Avalonia.
+## Run it from source
 
-## Layout
-- `src/OpenClient.Core` - logic only (GitHub API, version comparison). No UI code.
-- `src/OpenClient.Cli`  - console test tool for the Core logic.
-- `samples/apps.json`   - example app list.
+You need [Node.js](https://nodejs.org) 22 or newer, [Rust](https://rustup.rs), and the
+[Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your system
+(on Windows: "Desktop development with C++" in the Visual Studio installer). On Linux also install `libudev-dev`.
 
-## Run the CLI
-    dotnet run --project src/OpenClient.Cli -- samples/apps.json
+    npm install
+    npm run tauri dev      # start while developing; UI changes show up right away
+    npm run tauri build    # make an installer in src-tauri/target/release/bundle
 
-## Runtime data (not in the repo)
-- Windows: %APPDATA%/OpenClient/
-- Linux:   ~/.local/share/OpenClient/
-- macOS:   ~/Library/Application Support/OpenClient/
-Inside: `apps.json` and `apps/<name>/` (unpacked releases + their metadata.json).
+The first start compiles hundreds of Rust packages and takes several minutes. Later ones take seconds.
 
-## Roadmap
-1. [x] Update checking (GitHub latest release vs installed version)
-2. [ ] Install: pick the right release asset per OS, download, unpack
-3. [ ] Launch: run the executable named in metadata.json (confirm before first run)
-4. [ ] Avalonia UI: tile grid, controller/keyboard focus
-5. [ ] metadata.json schema + data-driven screens (docs/metadata-schema.md)
-6. [ ] Tests for version comparison
+## Tests
 
-## Open design question
-Is a "mod launcher" a separate game that OpenClient manages mods/profiles for,
-or a mod-aware app downloaded from GitHub? This decides the metadata.json UI blocks.
+    npm test                       # UI logic
+    cd src-tauri && cargo test     # downloads, updates, rollback, permissions
+
+## Controls
+
+| | Keyboard | Xbox / Steam Deck | PlayStation |
+|---|---|---|---|
+| Move | Arrows | D-pad or left stick | D-pad or left stick |
+| Select / Back | Enter / Esc | A / B | ✕ / ○ |
+| Gear menu | F1 | Menu | Options |
+| Next / previous filter or tab | F2 / Shift+F2 | RB / LB | R1 / L1 |
+| Sort | F3 | View | Create |
+| Artwork | F4 | RT | R2 |
+| Box options | F6 or right-click | X | □ |
+| Search | F7 or Ctrl+F | Y | △ |
+| Full screen | F11 | | |
+
+## Where things are stored
+
+- Windows: `%APPDATA%\openclient`
+- Linux: `~/.local/share/openclient`
+- macOS: `~/Library/Application Support/openclient`
+
+API keys go in your system's keyring. If there is none (common in Steam Deck Gaming Mode), they go in a file there that only you can read.
+
+## More
+
+- [How OpenClient works](docs/how-it-works.md): a tour of the code for beginners
+- [Making a side repo](docs/side-repos.md): `openclient-repo.json` and UI modules
+
+MIT licensed. Not affiliated with Valve or SteamGridDB.

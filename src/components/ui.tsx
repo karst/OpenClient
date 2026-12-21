@@ -1,0 +1,92 @@
+// Small building blocks that the bigger components share.
+import { useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { Layer } from "../input/input";
+
+export function Btn({ kind = "", disabled, onClick, className = "", ...p }: ButtonHTMLAttributes<HTMLButtonElement> & { kind?: "" | "main" | "play" }) {
+  // aria-disabled instead of disabled: a disabled button would lose focus, and your place with it.
+  return <button data-f type="button" className={`btn ${kind} ${className}`} aria-disabled={disabled || undefined} onClick={disabled ? undefined : onClick} {...p} />;
+}
+
+export function Dialog({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+  return (
+    <div className="fixed inset-0 z-40 grid place-items-center bg-black/70 p-6" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <Layer on={(a) => a === "back" && onClose()} label={title} className={`flex max-h-full w-full flex-col rounded-lg bg-panel shadow-2xl ${wide ? "max-w-4xl" : "max-w-xl"}`}>
+        <h2 className="px-6 pt-5 text-xl font-bold">{title}</h2>
+        <div className="scroll flex flex-col gap-4 px-6 pt-3 pb-6">{children}</div>
+      </Layer>
+    </div>
+  );
+}
+
+export function Confirm({ title, yes, onYes, onClose, children }: { title: string; yes: string; onYes: () => void; onClose: () => void; children: ReactNode }) {
+  return (
+    <Dialog title={title} onClose={onClose}>
+      <div className="flex flex-col gap-2 text-dim">{children}</div>
+      <div className="flex justify-end gap-3">
+        <Btn onClick={onClose} data-first>Cancel</Btn>
+        <Btn kind="main" onClick={() => { onClose(); onYes(); }}>{yes}</Btn>
+      </div>
+    </Dialog>
+  );
+}
+
+export function Row({ title, hint, children }: { title: string; hint?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="grid grid-cols-1 items-center gap-x-6 gap-y-2 border-b border-line py-3 last:border-0 md:grid-cols-2">
+      <div className="min-w-0">
+        <div className="font-semibold">{title}</div>
+        {hint && <div className="text-sm break-words text-dim">{hint}</div>}
+      </div>
+      <div className="flex min-w-0 flex-wrap items-center gap-2 md:justify-end">{children}</div>
+    </div>
+  );
+}
+
+export function Toggle({ on, onChange, label }: { on: boolean; onChange: (on: boolean) => void; label: string }) {
+  return (
+    <button data-f type="button" role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)}
+      className={`h-7 w-13 rounded-full p-1 ${on ? "bg-accent" : "bg-line"}`}>
+      <span className={`block size-5 rounded-full bg-white transition-transform ${on ? "translate-x-6" : ""}`} />
+    </button>
+  );
+}
+
+/** Text that saves itself when you leave the box or press Enter. */
+export function TextField({ value, onSave, label, placeholder, multiline, secret }: { value: string; onSave: (v: string) => void; label: string; placeholder?: string; multiline?: boolean; secret?: boolean }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const save = () => { if (draft !== null && draft !== value) onSave(draft); setDraft(null); };
+  const shared = { "data-f": true, className: "field", "aria-label": label, placeholder, value: draft ?? value, spellCheck: false, onBlur: save };
+  return multiline
+    ? <textarea {...shared} rows={3} onChange={(e) => setDraft(e.target.value)} />
+    : <input {...shared} type={secret ? "password" : "text"} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => e.key === "Enter" && save()} />;
+}
+
+/** A drop-down that also works with a controller. */
+export function Choice({ title, value, options, onPick }: { title: string; value: string; options: { id: string; name: string }[]; onPick: (id: string) => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Btn onClick={() => setOpen(true)} className="max-w-full" aria-label={title}><span className="truncate">{options.find((o) => o.id === value)?.name ?? (value || "Choose")}</span> ▾</Btn>
+      {open && (
+        <Dialog title={title} onClose={() => setOpen(false)}>
+          {options.length === 0 && <p className="text-dim">Nothing to choose from.</p>}
+          <div className="flex flex-col gap-1">
+            {options.map((o) => (
+              <button key={o.id} data-f data-first={o.id === value || undefined} type="button" onClick={() => { setOpen(false); onPick(o.id); }}
+                className={`rounded px-3 py-2 text-left break-all focus:bg-raised ${o.id === value ? "font-bold text-accent" : ""}`}>{o.name}</button>
+            ))}
+          </div>
+        </Dialog>
+      )}
+    </>
+  );
+}
+
+export const Gear = () => (
+  <svg viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
+    <circle cx="12" cy="12" r="3.2" />
+    <path strokeLinejoin="round" d="M10.3 3h3.4l.5 2.5 1.7 1 2.4-.9 1.7 3-1.9 1.6v2l1.9 1.6-1.7 3-2.4-.9-1.7 1-.5 2.5h-3.4l-.5-2.5-1.7-1-2.4.9-1.7-3 1.9-1.6v-2L4 8.600l1.700-3 2.400.9 1.700-1z" />
+  </svg>
+);
+
+export const size = (n: number) => (n > 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n > 1e6 ? `${(n / 1e6).toFixed(0)} MB` : `${Math.ceil(n / 1e3)} kB`);
