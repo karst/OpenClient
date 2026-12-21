@@ -39,7 +39,7 @@ jobs:
     name: Build for ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
     strategy:
-      fail-fast: false # a problem on one system doesn't stop the others
+      fail-fast: false # a problem on one system doesn't stop the other
       matrix:
         include:
           - name: windows
@@ -49,57 +49,52 @@ jobs:
           - name: linux
             runner: ubuntu-22.04
             bundles: appimage,deb
-          - name: macos
-            runner: macos-latest
-            bundles: dmg
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
       - name: Install Linux libraries
         if: matrix.name == 'linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libudev-dev librsvg2-dev patchelf xdg-utils file
-      # Keeps compiled packages between runs, so only the first build is slow.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: ./.github/actions/build
         with:
-          workspaces: src-tauri
-      - run: npm ci
-      - name: Build
-        run: npm run tauri build -- --bundles ${{ matrix.bundles }}
-      - name: Collect the files
-        shell: bash
-        run: |
-          mkdir out
-          find src-tauri/target/release/bundle -type f \( -name '*-setup.exe' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.dmg' \) -exec cp {} out/ \;
-          if [ "$RUNNER_OS" = Windows ]; then cp src-tauri/target/release/openclient.exe out/OpenClient_x64-portable.exe; fi
-          ls -lh out
-      - uses: actions/upload-artifact@v7
-        with:
-          name: OpenClient-${{ matrix.name }}
-          path: out/*
-          if-no-files-found: error
+          name: ${{ matrix.name }}
+          bundles: ${{ matrix.bundles }}
 
-  # Runs only after a push, and only when the tests and all three builds succeeded.
+  # Separate, because GitHub's Macs can have a long queue. The pre-release doesn't wait for this one.
+  macos:
+    name: Build for macos
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/build
+        with:
+          name: macos
+          bundles: dmg
+
+  # Runs only after a push, and only when the tests and the Windows and Linux builds succeeded.
   release:
     name: Publish pre-release
     needs: [test, build]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
-      contents: write # needed to create a release
+      contents: write # needed to create and delete releases
+    outputs:
+      tag: ${{ steps.publish.outputs.tag }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           path: files
+          pattern: OpenClient-{windows,linux}
           merge-multiple: true
       - name: Create the pre-release
+        id: publish
         env:
-          GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ github.ref_name }}
         run: |
           version=$(node -p "require('./package.json').version")
@@ -107,3 +102,26 @@ jobs:
           gh release create "$tag" files/* --prerelease --target "$GITHUB_SHA" --generate-notes \
             --title "OpenClient $version, build $GITHUB_RUN_NUMBER" \
             --notes "Automatic test build from the $BRANCH branch. It may be unstable."
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      # Only touches the automatic "-dev." pre-releases, never a normal release.
+      - name: Keep the newest 10
+        run: |
+          gh release list --limit 100 --json tagName,isPrerelease,publishedAt \
+            --jq 'map(select(.isPrerelease and (.tagName | contains("-dev.")))) | sort_by(.publishedAt) | reverse | .[10:][].tagName' |
+          while read -r old; do gh release delete "$old" --cleanup-tag --yes; done
+
+  release-macos:
+    name: Add the macOS file
+    needs: [release, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # needed to add a file to the release
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: OpenClient-macos
+          path: files
+      - run: gh release upload "$TAG" files/* --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release.outputs.tag }}

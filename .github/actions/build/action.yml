@@ -1,0 +1,37 @@
+# The steps that every system shares. build.yml uses this for Windows, Linux and macOS.
+name: Build OpenClient
+description: Builds the app and uploads the files as an artifact
+inputs:
+  name:
+    description: Name of the system, used for the artifact
+    required: true
+  bundles:
+    description: Which kinds of installers to make
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 22
+        cache: npm
+    # Keeps compiled packages between runs, so only the first build is slow.
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      with:
+        workspaces: src-tauri
+    - run: npm ci
+      shell: bash
+    - run: npm run tauri build -- --bundles ${{ inputs.bundles }}
+      shell: bash
+    - name: Collect the files
+      shell: bash
+      run: |
+        mkdir out
+        find src-tauri/target/release/bundle -type f \( -name '*-setup.exe' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.dmg' \) -exec cp {} out/ \;
+        if [ "$RUNNER_OS" = Windows ]; then cp src-tauri/target/release/openclient.exe out/OpenClient_x64-portable.exe; fi
+        ls -lh out
+    - uses: actions/upload-artifact@v7
+      with:
+        name: OpenClient-${{ inputs.name }}
+        path: out/*
+        if-no-files-found: error

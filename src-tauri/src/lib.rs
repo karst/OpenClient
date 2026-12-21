@@ -47,6 +47,8 @@ struct Core {
     running: Mutex<HashSet<String>>,
     offers: Mutex<HashMap<String, Offer>>,
     checking: tokio::sync::Mutex<()>,
+    /// Wakes the background check early when its setting changes.
+    wake: tokio::sync::Notify,
 }
 
 /// Marks a box as busy, and un-marks it automatically when it goes out of scope, even after an error.
@@ -66,6 +68,7 @@ impl Core {
         let _ = self.app.emit("log", json!({ "id": id, "line": line.into() }));
     }
 
+    fn auto_check(&self) -> bool { self.db.setting("check_on_start").as_deref() != Some("0") }
     fn dir(&self, id: &str) -> BoxDir { BoxDir(self.data.join("apps").join(id)) }
     fn art_dir(&self, id: &str) -> PathBuf { self.data.join("artwork").join(id) }
     fn key(&self, k: &str) -> Option<String> { self.keys.lock().unwrap().get(k).cloned() }
@@ -179,10 +182,13 @@ impl Core {
                 let _ = self.app.emit("progress", json!({ "id": id, "stage": s, "done": done, "total": total }));
             }
         };
-        let name = src.split('/').next_back().unwrap_or(&src).to_string();
-        let result = installer::install(&self.http, self.dir(id), &self.data.join("downloads"), id, &rel.tag, &asset, hash, &name, &stage).await;
+        let part = self.data.join("downloads").join(format!("{id}--{}--{}.part", repos::slug(&rel.tag), repos::slug(&asset.name)));
+        let verified = hash.is_some();
+        let result = installer::install(&self.http, self.dir(id), part, &asset, hash, &stage).await;
         let _ = self.app.emit("progress", json!({ "id": id, "stage": "", "done": 0, "total": 0 }));
-        let inst = result.inspect_err(|e| self.log(id, e.clone()))?;
+        let sha256 = result.inspect_err(|e| self.log(id, e.clone()))?;
+        let executable = self.executables(&b).into_iter().next();
+        let inst = Installed { version: rel.tag.clone(), asset: asset.name, sha256, verified, executable };
         self.log(id, format!("SHA-256 {} ({})", inst.sha256, if inst.verified { "matches the published hash" } else { "the project didn't publish a hash to compare with" }));
         self.log(id, format!("Installed {}", inst.version));
         self.db.edit(id, |b| {
@@ -191,6 +197,19 @@ impl Core {
             b.latest = Some(rel);
             b.checked_at = Some(now());
         })
+    }
+
+    /// Programs inside an installed app, best guess first.
+    fn executables(&self, b: &AppBox) -> Vec<String> {
+        let name = b.source.as_deref().and_then(|s| s.split('/').next_back()).unwrap_or(&b.name);
+        runner::find_executables(&self.dir(&b.id).current(), name)
+    }
+
+    /// Reads a repo link, and refuses one that was added before.
+    fn new_repo(&self, input: &str) -> R<RepoRef> {
+        let r = RepoRef::parse(input)?;
+        if self.db.repos()?.iter().any(|x| x.id == r.id()) { return Err(format!("{} is already added.", r.full())) }
+        Ok(r)
     }
 
     /// Older releases have no digest, but many projects upload a checksum file.
@@ -263,7 +282,7 @@ impl Core {
             me.running.lock().unwrap().remove(&id);
             let secs = t.elapsed().as_secs();
             me.log(&id, format!("Closed after {secs} s{}", if ok { "" } else { " with an error" }));
-            let _ = me.app.emit("ended", json!({ "id": id, "name": b.name, "failed": !ok && secs < 20, "canRollback": b.previous.is_some() }));
+            let _ = me.app.emit("ended", json!({ "id": id, "name": b.name, "failed": !ok && secs < 20, "canRollback": b.can_go_back() }));
             me.changed();
         });
         Ok(())
@@ -272,12 +291,18 @@ impl Core {
 
 // ---------------------------------------------------------------- commands: state
 
+/// The files of a release that OpenClient can unpack, for the UI to choose from.
+fn installable(r: &Release) -> Vec<Value> {
+    r.assets.iter().filter(|a| repos::supported(&a.name)).map(|a| json!({ "name": a.name, "size": a.size })).collect()
+}
+
 #[tauri::command]
 fn get_state(c: St) -> R<Value> {
     let (busy, running) = (c.busy.lock().unwrap().clone(), c.running.lock().unwrap().clone());
     let boxes: R<Vec<Value>> = c.db.boxes()?.into_iter().map(|b| {
         let mut v = serde_json::to_value(&b).map_err(|e| e.to_string())?;
         let file = b.latest.as_ref().and_then(|l| repos::choose(&l.assets, b.asset_match.as_deref())).map(|a| a.name.clone());
+        v["files"] = json!(b.latest.as_ref().map(installable).unwrap_or_default());
         v["has_update"] = json!(repos::has_update(&b));
         v["file"] = json!(file);
         v["busy"] = json!(busy.contains(&b.id));
@@ -291,7 +316,7 @@ fn get_state(c: St) -> R<Value> {
     Ok(json!({
         "boxes": boxes?, "repos": c.db.repos()?, "os": OS,
         "keys": { "sgdb": c.key(SGDB_KEY).is_some(), "github": c.key(GITHUB_KEY).is_some() },
-        "checkOnStart": c.db.setting("check_on_start").as_deref() != Some("0"),
+        "checkOnStart": c.auto_check(),
         "lastCheck": c.db.setting("last_check").and_then(|s| s.parse::<i64>().ok()),
     }))
 }
@@ -323,6 +348,7 @@ fn edit_box(c: St, id: String, patch: Patch) -> R<()> {
 #[tauri::command]
 fn set_check_on_start(c: St, on: bool) -> R<()> {
     c.db.set_setting("check_on_start", if on { "1" } else { "0" })?;
+    c.wake.notify_one();
     c.changed();
     Ok(())
 }
@@ -350,8 +376,7 @@ async fn set_key(c: St<'_>, which: String, value: String) -> R<String> {
 /// Looks at a repo without saving anything, so the UI can show what would be added.
 #[tauri::command]
 async fn preview_repo(c: St<'_>, input: String) -> R<Value> {
-    let r = RepoRef::parse(&input)?;
-    if c.db.repos()?.iter().any(|x| x.id == r.id()) { return Err(format!("{} is already added.", r.full())) }
+    let r = c.new_repo(&input)?;
     if let Some(m) = c.github().manifest(&r).await? {
         let entries: Vec<Value> = m.entries.iter().map(|e| json!({
             "name": e.name, "kind": e.kind, "description": e.description,
@@ -364,15 +389,14 @@ async fn preview_repo(c: St<'_>, input: String) -> R<Value> {
         None => format!("{} has no releases. OpenClient installs release downloads, it doesn't build source code.", r.full()),
     })?;
     let suggested = repos::suggest(&rel.assets).map(|a| a.name.clone());
-    let assets: Vec<Value> = rel.assets.iter().filter(|a| repos::supported(&a.name)).map(|a| json!({ "name": a.name, "size": a.size })).collect();
+    let assets = installable(&rel);
     if assets.is_empty() { return Err(format!("Release {} has no file OpenClient can unpack (zip, tar.gz, tar.xz, AppImage or portable exe).", rel.tag)) }
     Ok(json!({ "mode": "bare", "title": r.name, "tag": rel.tag, "assets": assets, "suggested": suggested }))
 }
 
 #[tauri::command]
 async fn add_repo(c: St<'_>, input: String, asset: Option<String>) -> R<()> {
-    let r = RepoRef::parse(&input)?;
-    if c.db.repos()?.iter().any(|x| x.id == r.id()) { return Err(format!("{} is already added.", r.full())) }
+    let r = c.new_repo(&input)?;
     let mut repo = Repo { id: r.id(), owner: r.owner.clone(), name: r.name.clone(), git_ref: r.git_ref.clone(), mode: "bare".into(), title: r.name.clone(), error: None };
 
     if let Some(m) = c.github().manifest(&r).await? {
@@ -474,9 +498,7 @@ fn choose_file(c: St, id: String, asset: String) -> R<()> {
 
 #[tauri::command]
 async fn launch_options(c: St<'_>, id: String) -> R<Value> {
-    let b = c.db.get(&id)?;
-    let name = b.source.as_deref().and_then(|s| s.split('/').next_back()).unwrap_or(&b.name);
-    Ok(json!({ "executables": runner::find_executables(&c.dir(&id).current(), name), "runners": runner::runners() }))
+    Ok(json!({ "executables": c.executables(&c.db.get(&id)?), "runners": runner::runners() }))
 }
 
 // ---------------------------------------------------------------- commands: artwork
@@ -605,7 +627,7 @@ pub fn run() {
                 http: reqwest::Client::builder().user_agent(concat!("OpenClient/", env!("CARGO_PKG_VERSION")))
                     .connect_timeout(Duration::from_secs(15)).build()?,
                 data, keys: Default::default(), busy: Default::default(), running: Default::default(),
-                offers: Default::default(), checking: Default::default(),
+                offers: Default::default(), checking: Default::default(), wake: Default::default(),
             });
             for b in core.db.boxes()? { if b.installed.is_some() { core.dir(&b.id).recover(); } }
             app.manage(core.clone());
@@ -622,13 +644,14 @@ pub fn run() {
                     if let Ok(Some(k)) = tokio::task::spawn_blocking(move || secrets::load(&dir, name)).await { core.keys.lock().unwrap().insert(name, k); }
                 }
                 core.changed();
-                if core.db.setting("check_on_start").as_deref() == Some("0") { return }
                 loop {
-                    // Restarting often shouldn't eat up GitHub's hourly limit.
-                    let last = core.db.setting("last_check").and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
-                    if now() - last > 30 * 60 { let _ = core.check(None).await; }
-                    let _ = core.update_many(|b| b.settings.auto_update).await;
-                    tokio::time::sleep(Duration::from_secs(6 * 3600)).await;
+                    if core.auto_check() {
+                        // Restarting often shouldn't eat up GitHub's hourly limit.
+                        let last = core.db.setting("last_check").and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
+                        if now() - last > 30 * 60 { let _ = core.check(None).await; }
+                        let _ = core.update_many(|b| b.settings.auto_update).await;
+                    }
+                    let _ = tokio::time::timeout(Duration::from_secs(6 * 3600), core.wake.notified()).await;
                 }
             });
             Ok(())

@@ -12,7 +12,7 @@ Every change is built automatically and published as a pre-release on the [Relea
 
 - **Windows:** the file ending in `-setup.exe` installs it. The one ending in `-portable.exe` runs without installing.
 - **Linux and Steam Deck:** the `.AppImage` runs on most systems. Make it executable first: right-click > Properties > Permissions, or `chmod +x OpenClient*.AppImage`. There's also a `.deb` for Debian and Ubuntu.
-- **macOS:** the `.dmg` is for Apple Silicon.
+- **macOS:** the `.dmg` is for Apple Silicon. It can appear a while after the other files.
 
 These are test builds and they aren't signed, so Windows and macOS show a warning the first time.
 

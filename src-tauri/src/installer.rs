@@ -6,7 +6,7 @@
 //!   staging/   where a new version is prepared; if anything fails, current/ was never touched
 //!   current.files.json   which files the release shipped, to tell them apart from your saves
 
-use crate::model::{Asset, Installed};
+use crate::model::Asset;
 use reqwest::{header, Client, StatusCode};
 use sha2::{Digest, Sha256};
 use std::{
@@ -272,32 +272,29 @@ fn copy_file(from: &Path, to: &Path) -> R<()> {
     fs::copy(from, to).map(|_| ()).map_err(e)
 }
 
-/// The whole job: download, verify, unpack, swap. `published` is the hash the project gave us, if any.
+/// The whole job: download to `part`, verify, unpack, swap. `published` is the hash the project gave us, if any.
+/// Returns the file's own hash.
 pub async fn install(
-    http: &Client, dir: BoxDir, downloads: &Path, box_id: &str, version: &str, asset: &Asset, published: Option<String>,
-    repo_name: &str, stage: &(dyn Fn(&str, u64, u64) + Send + Sync),
-) -> R<Installed> {
-    let part = downloads.join(format!("{box_id}--{}--{}.part", crate::repos::slug(version), crate::repos::slug(&asset.name)));
+    http: &Client, dir: BoxDir, part: PathBuf, asset: &Asset, published: Option<String>, stage: &(dyn Fn(&str, u64, u64) + Send + Sync),
+) -> R<String> {
     download(http, asset, &part, &|a, b| stage("Downloading", a, b)).await?;
-    stage("Checking", 1, 1);
-    let (p, name, repo_name) = (part.clone(), asset.name.clone(), repo_name.to_string());
-    let expected = published.clone();
+    let name = asset.name.clone();
+    stage("Unpacking", 1, 1);
     // Hashing and unpacking are heavy, so they run on a separate thread to keep the app responsive.
-    let done = tokio::task::spawn_blocking(move || {
-        let hash = sha256_file(&p)?;
-        if let Some(want) = expected {
+    tokio::task::spawn_blocking(move || {
+        let hash = sha256_file(&part)?;
+        if let Some(want) = published {
             if !want.eq_ignore_ascii_case(&hash) {
-                let _ = fs::remove_file(&p);
+                let _ = fs::remove_file(&part);
                 return Err(format!("SHA-256 check failed, so nothing was installed.\nExpected {want}\nGot      {hash}"));
             }
         }
-        dir.install(&p, &name)?;
-        let _ = fs::remove_file(&p);
-        Ok((hash, crate::runner::find_executables(&dir.current(), &repo_name).into_iter().next()))
-    });
-    stage("Unpacking", 1, 1);
-    let (hash, executable) = done.await.map_err(|e| e.to_string())??;
-    Ok(Installed { version: version.into(), asset: asset.name.clone(), sha256: hash, verified: published.is_some(), executable })
+        dir.install(&part, &name)?;
+        let _ = fs::remove_file(&part);
+        Ok(hash)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]

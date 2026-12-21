@@ -14,13 +14,12 @@ export function SettingsTab({ box }: { box: Box }) {
     if (lines.some((l) => l.indexOf("=") < 1)) return toast("Environment variables look like NAME=value, one per line.", true);
     save({ env: Object.fromEntries(lines.map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)])) });
   };
-  const usable = box.latest?.assets.filter((a) => /\.(zip|tar\.gz|tgz|tar\.xz|txz|appimage|exe)$/i.test(a.name)) ?? [];
   if (!box.source) return <p className="text-dim">This box has nothing to install, so there is nothing to set up here.</p>;
   return (
     <>
       <Row title="Update automatically" hint="Installs new versions after each check"><Toggle label="Update automatically" on={s.auto_update} onChange={(auto_update) => save({ auto_update })} /></Row>
       <Row title="Download file" hint="OpenClient looks for the same kind of file in every new release">
-        <Choice title="Which file should be downloaded?" value={box.file ?? ""} options={usable.map((a) => ({ id: a.name, name: `${a.name} (${size(a.size)})` }))} onPick={(f) => attempt(api.chooseFile(box.id, f))} />
+        <Choice title="Which file should be downloaded?" value={box.file ?? ""} options={box.files.map((a) => ({ id: a.name, name: `${a.name} (${size(a.size)})` }))} onPick={(f) => attempt(api.chooseFile(box.id, f))} />
       </Row>
       <Row title="Program" hint="What starts when you press Launch">
         <Choice title="Which program should start?" value={s.executable ?? box.installed?.executable ?? ""} options={(opt?.executables ?? []).map((x) => ({ id: x, name: x }))} onPick={(executable) => save({ executable })} />

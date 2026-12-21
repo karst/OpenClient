@@ -1,12 +1,12 @@
 // The one place where the UI talks to Rust. Each function here matches a #[tauri::command] in src-tauri/src/lib.rs.
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 
-export type Asset = { name: string; size: number };
+type Asset = { name: string; size: number };
 export type Settings = { args: string; env: Record<string, string>; cwd: string; auto_update: boolean; runner: string; executable: string | null };
 export type Appearance = { tint: string | null; radius: number; show_badges: boolean };
 export type ArtKind = "grid" | "hero" | "logo" | "icon";
-export type Installed = { version: string; asset: string; sha256: string; verified: boolean; executable: string | null };
-export type ModuleInfo = {
+type Installed = { version: string; asset: string; sha256: string; verified: boolean; executable: string | null };
+type ModuleInfo = {
   def: { permissions: string[]; settings_schema: unknown };
   code_sha256: string;
   enabled: boolean;
@@ -16,7 +16,7 @@ export type ModuleInfo = {
 export type Box = {
   id: string; repo_id: string; kind: string; name: string; description: string; source: string | null;
   sgdb_name: string; sgdb_id: number | null;
-  latest: { tag: string; page: string; assets: Asset[] } | null; file: string | null;
+  latest: { tag: string } | null; file: string | null; files: Asset[];
   installed: Installed | null; previous: Installed | null; skipped: string | null;
   favorite: boolean; added_at: number; last_played: number | null;
   settings: Settings; appearance: Appearance; artwork: Partial<Record<ArtKind, string>>; module: ModuleInfo | null;

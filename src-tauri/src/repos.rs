@@ -42,28 +42,26 @@ impl RepoRef {
             return Err(bad());
         }
         let path = path.split(['?', '#']).next().unwrap_or("").trim_matches('/');
+        // A branch may contain slashes, so take everything after the "@".
+        let (path, at) = path.split_once('@').map_or((path, None), |(p, r)| (p, Some(r)));
         let mut parts = path.splitn(4, '/');
-        let owner = parts.next().unwrap_or("").to_string();
-        let mut name = parts.next().ok_or_else(bad)?.to_string();
-        let mut git_ref = match (parts.next(), parts.next()) {
-            (Some("tree"), Some(r)) => Some(r.to_string()),
-            (Some("releases"), Some(r)) => r.strip_prefix("tag/").map(str::to_string),
+        let owner = parts.next().unwrap_or("");
+        let name = parts.next().ok_or_else(bad)?;
+        let name = name.strip_suffix(".git").unwrap_or(name);
+        let in_link = match (parts.next(), parts.next()) {
+            (Some("tree"), r) => r,
+            (Some("releases"), Some(r)) => r.strip_prefix("tag/"),
             _ => None,
         };
-        if let Some((n, r)) = name.clone().split_once('@') {
-            name = n.into();
-            // A branch may contain slashes, so take everything after the "@".
-            git_ref = path.split_once('@').map(|x| x.1.to_string()).or(Some(r.into()));
-        }
-        let name = name.strip_suffix(".git").unwrap_or(&name).to_string();
+        let git_ref = at.or(in_link);
         let ok = |s: &str| !s.is_empty() && s != "." && s != ".." && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
-        let ok_ref = git_ref.as_deref().is_none_or(|r| {
+        let ok_ref = git_ref.is_none_or(|r| {
             !r.is_empty() && !r.contains("..") && r.chars().all(|c| c.is_ascii_alphanumeric() || "-_./+".contains(c))
         });
-        if !ok(&owner) || !ok(&name) || !ok_ref {
+        if !ok(owner) || !ok(name) || !ok_ref {
             return Err(bad());
         }
-        Ok(Self { owner, name, git_ref })
+        Ok(Self { owner: owner.into(), name: name.into(), git_ref: git_ref.map(Into::into) })
     }
 
     pub fn id(&self) -> String {
@@ -387,6 +385,17 @@ mod tests {
         assert!(!has_update(&b("nightly", "nightly", Some("sha256:AA"))));
         let gone_back = |l: &str| AppBox { skipped: Some("v2".into()), ..b("v1", l, None) };
         assert!(!has_update(&gone_back("v2")) && has_update(&gone_back("v3")));
+    }
+
+    #[test]
+    fn never_goes_back_to_the_broken_version() {
+        let kept = Installed { version: "v2".into(), asset: String::new(), sha256: String::new(), verified: true, executable: None };
+        let mut b = AppBox::default();
+        assert!(!b.can_go_back());
+        b.previous = Some(kept);
+        assert!(b.can_go_back());
+        b.skipped = Some("v2".into());
+        assert!(!b.can_go_back());
     }
 
     #[test]

@@ -122,6 +122,13 @@ pub struct AppBox {
     pub module: Option<Module>,
 }
 
+impl AppBox {
+    /// Is there an older version to fall back on? Not if the kept one is the one the user went back from.
+    pub fn can_go_back(&self) -> bool {
+        self.previous.as_ref().is_some_and(|p| self.skipped.as_ref() != Some(&p.version))
+    }
+}
+
 /// A UI extension that came with a manifest repo.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -160,8 +167,6 @@ pub struct ScriptDef {
 #[derive(Clone, Debug, Deserialize)]
 pub struct Manifest {
     pub schema_version: u32,
-    #[allow(dead_code)]
-    pub id: String,
     pub name: String,
     pub entries: Vec<ManifestEntry>,
 }

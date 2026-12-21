@@ -3,7 +3,7 @@ import { fileUrl, type Box } from "../api";
 import { useStore } from "../state/store";
 
 /** A cover we draw ourselves when there's no artwork. The colour follows from the name, so it stays the same. */
-export function Fallback({ box }: { box: Box }) {
+function Fallback({ box }: { box: Box }) {
   const hue = [...box.id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
   const words = box.name.replace(/([a-z])([A-Z])/g, "$1 $2").split(/[\s_-]+/).filter(Boolean);
   const lines = words.slice(0, 4);
@@ -18,7 +18,7 @@ export function Fallback({ box }: { box: Box }) {
   );
 }
 
-export function status(b: Box): { text: string; tone: string } | null {
+function status(b: Box): { text: string; tone: string } | null {
   if (b.busy) return { text: "Working", tone: "bg-accent text-[#041425]" };
   if (b.running) return { text: "Running", tone: "bg-play text-white" };
   if (b.has_update) return { text: "Update available", tone: "bg-warn text-[#241a02]" };

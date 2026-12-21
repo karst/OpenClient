@@ -16,7 +16,7 @@ function targets() {
   const root = top()?.el;
   return root ? [...root.querySelectorAll<HTMLElement>("[data-f]")].filter((e) => e.offsetParent !== null) : [];
 }
-export function focusFirst() {
+function focusFirst() {
   const t = targets();
   (t.find((e) => e.hasAttribute("data-first")) ?? t[0])?.focus();
 }
