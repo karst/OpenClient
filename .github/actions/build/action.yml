@@ -27,7 +27,7 @@ runs:
       shell: bash
       run: |
         mkdir out
-        find src-tauri/target/release/bundle -type f \( -name '*-setup.exe' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.dmg' \) -exec cp {} out/ \;
+        find src-tauri/target/release/bundle -type f -name 'OpenClient_*' -exec cp {} out/ \;
         if [ "$RUNNER_OS" = Windows ]; then cp src-tauri/target/release/openclient.exe out/OpenClient_x64-portable.exe; fi
         ls -lh out
     - uses: actions/upload-artifact@v7
