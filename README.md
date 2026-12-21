@@ -4,6 +4,8 @@ A launcher that keeps open-source games and apps from GitHub up to date, in the 
 It starts empty: you add GitHub repositories, and OpenClient installs, updates and launches what's in them.
 Works with mouse, keyboard and controller.
 
+![The OpenClient library: a grid of game covers with a search box, filters and button hints](docs/screenshot.png)
+
 ## Run it from source
 
 You need [Node.js](https://nodejs.org) 22 or newer, [Rust](https://rustup.rs), and the

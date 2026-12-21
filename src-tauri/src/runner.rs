@@ -93,9 +93,11 @@ fn is_unix_program(p: &Path, name: &str) -> bool {
 
 /// Joins a path from settings or a manifest to a folder, without letting it leave that folder.
 pub fn inside(root: &Path, rel: &str) -> R<PathBuf> {
-    let root = fs::canonicalize(root).map_err(|_| "That folder doesn't exist.".to_string())?;
-    let p = fs::canonicalize(root.join(rel)).map_err(|_| format!("Can't find \"{rel}\"."))?;
-    if p.starts_with(&root) { Ok(p) } else { Err("That path is outside the allowed folder.".into()) }
+    // "canonicalize" gives the real location, after following ".." and links.
+    let real_root = fs::canonicalize(root).map_err(|_| "That folder doesn't exist.".to_string())?;
+    let real = fs::canonicalize(root.join(rel)).map_err(|_| format!("Can't find \"{rel}\"."))?;
+    // Return the ordinary path: on Windows the real one starts with \\?\, which some games can't handle.
+    if real.starts_with(&real_root) { Ok(root.join(rel)) } else { Err("That path is outside the allowed folder.".into()) }
 }
 
 pub fn launch(b: &AppBox, dir: &Path, extra_args: &[String]) -> R<Child> {
