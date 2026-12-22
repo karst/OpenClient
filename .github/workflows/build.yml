@@ -61,16 +61,21 @@ jobs:
           name: ${{ matrix.name }}
           bundles: ${{ matrix.bundles }}
 
-  # Separate, because GitHub's Macs can have a long queue. The pre-release doesn't wait for this one.
+  # Separate, because GitHub is often short of Macs. It then cancels the job after 15 minutes,
+  # and the next attempt takes over. A build that really fails isn't tried again.
   macos:
-    name: Build for macos
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/build
-        with:
-          name: macos
-          bundles: dmg
+    name: macOS, attempt 1
+    uses: ./.github/workflows/macos.yml
+  macos-2:
+    name: macOS, attempt 2
+    needs: macos
+    if: ${{ !cancelled() && needs.macos.result == 'cancelled' }}
+    uses: ./.github/workflows/macos.yml
+  macos-3:
+    name: macOS, attempt 3
+    needs: macos-2
+    if: ${{ !cancelled() && needs.macos-2.result == 'cancelled' }}
+    uses: ./.github/workflows/macos.yml
 
   # Runs only after a push, and only when the tests and the Windows and Linux builds succeeded.
   release:
@@ -112,7 +117,9 @@ jobs:
 
   release-macos:
     name: Add the macOS file
-    needs: [release, macos]
+    needs: [release, macos, macos-2, macos-3]
+    # Any one successful attempt is enough. The skipped ones don't matter.
+    if: ${{ !cancelled() && needs.release.result == 'success' && contains(format('{0} {1} {2}', needs.macos.result, needs.macos-2.result, needs.macos-3.result), 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write # needed to add a file to the release
