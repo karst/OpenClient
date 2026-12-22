@@ -397,29 +397,37 @@ const SHOPS = {
     async search(kind, c, query, offset) {
       const q = { gameId: 432, classId: KINDS[kind].curse, sortField: query ? 1 : 2, sortOrder: "desc", pageSize: PAGE, index: offset, ...(query ? { searchFilter: query } : {}) };
       if (c && kind === "mods") { q.gameVersion = c.version; if (c.loader) q.modLoaderType = LOADERS[c.loader].curse.at(-1); }
-      const r = await json(`${CURSE}/mods/search?${new URLSearchParams(q)}`);
+      const r = await curseJson(`${CURSE}/mods/search?${new URLSearchParams(q)}`);
       return { more: offset + PAGE < r.pagination.totalCount, hits: r.data.map((m) => ({ id: String(m.id), title: m.name, about: m.summary, by: m.authors?.[0]?.name, downloads: m.downloadCount, icon: m.logo?.thumbnailUrl, page: m.links?.websiteUrl, blocked: m.allowModDistribution === false })) };
     },
     async newest(id, kind, c) {
-      const get = async (q) => (await json(`${CURSE}/mods/${Number(id)}/files?${new URLSearchParams({ pageSize: 50, ...q })}`)).data;
+      const get = async (q) => (await curseJson(`${CURSE}/mods/${Number(id)}/files?${new URLSearchParams({ pageSize: 50, ...q })}`)).data;
       let all = [];
       if (kind === "mods") for (const l of c.loader ? LOADERS[c.loader].curse : [0]) { all = await get({ gameVersion: c.version, ...(l ? { modLoaderType: l } : {}) }); if (all.length) break; }
       else { if (c && kind !== "worlds") all = await get({ gameVersion: c.version }); if (!all.length) all = await get({}); }
       all.sort((a, b) => (a.releaseType === 1 ? 0 : 1) - (b.releaseType === 1 ? 0 : 1) || b.fileDate.localeCompare(a.fileDate));
       return all[0] && this.file(all[0], id);
     },
-    async exact(id, file) { return this.file((await json(`${CURSE}/mods/${Number(id)}/files/${Number(file)}`)).data, id); },
+    async exact(id, file) { return this.file((await curseJson(`${CURSE}/mods/${Number(id)}/files/${Number(file)}`)).data, id); },
     async file(f, id) {
-      const m = (await json(`${CURSE}/mods/${Number(id)}`)).data;
+      const m = (await curseJson(`${CURSE}/mods/${Number(id)}`)).data;
       return { source: "curseforge", project: String(id), version: String(f.id), number: f.displayName, name: m.name, slug: m.slug, file: f.fileName, url: f.downloadUrl ? encodeURI(decodeURI(f.downloadUrl)) : "", format: "sha1", hash: f.hashes?.find((h) => h.algo === 1)?.value ?? "", needs: (f.dependencies ?? []).filter((d) => d.relationType === 3).map((d) => String(d.modId)) };
     },
   },
 };
 
+/** CurseForge answers 403 to a key it doesn't accept, which says little to a person. */
+const curseJson = (url) => json(url).then((r) => { s.refused = false; return r; }, (e) => {
+  if (!/error 40[13]\b/.test(e.message ?? e)) throw e;
+  s.refused = true;
+  throw new Error("CurseForge doesn't accept your key. Remove it below and paste it again. If that doesn't help, check at console.curseforge.com that the key is active, or make a new one there.");
+});
+
 const openShop = (kind) => { s.shop = { kind, source: KINDS[kind].modrinth ? "modrinth" : "curseforge", query: "", hits: [], more: false }; return search(); };
 async function search(add = false) {
   const b = s.shop;
   if (!SHOPS[b.source].ready()) { b.hits = []; b.more = false; return; }
+  if (!add) { b.hits = []; b.more = false; }
   const r = await SHOPS[b.source].search(b.kind, b.kind === "modpacks" ? null : s.cur, b.query, add ? b.hits.length : 0);
   b.hits = add ? [...b.hits, ...r.hits] : r.hits;
   b.more = r.more;
@@ -520,21 +528,22 @@ function versionFields(w) {
 }
 
 function shopBlocks() {
-  const b = s.shop, k = KINDS[b.kind], curse = b.source === "curseforge", ready = SHOPS[b.source].ready();
+  const b = s.shop, k = KINDS[b.kind], curse = b.source === "curseforge", ready = SHOPS[b.source].ready(), refused = curse && ready && s.refused;
   const c = b.kind === "modpacks" ? null : s.cur, have = (id) => c && KINDS[b.kind].types && c[b.kind].some((i) => i.from?.project === String(id));
   return [
     ...(b.kind === "modpacks" ? [] : [B("shop:close", "‹ Back to what you have")]),
     ...(k.modrinth ? [{ type: "select", id: "shop:source", label: "Look on", value: b.source, options: opts({ modrinth: "Modrinth", curseforge: "CurseForge" }) }] : []),
-    ...(ready ? [{ type: "input", id: "shop:search", label: `Search ${k.title.toLowerCase()}`, value: b.query }] : []),
+    ...(ready && !refused ? [{ type: "input", id: "shop:search", label: `Search ${k.title.toLowerCase()}`, value: b.query }] : []),
     ...(b.kind === "mods" ? [T(`Shows what works with ${loaderName(c)}.`)] : []),
     ...(curse && !ready ? [
       T("CurseForge only lets other apps in with a personal key. You can request one for free at console.curseforge.com. Without a key: find it in your browser, download it there, and add the file here."),
       { type: "secret", id: "curseforge" }, B("shop:key", "Request a key"),
     ] : []),
+    ...(refused ? [...status(), { type: "secret", id: "curseforge" }, B("shop:key", "Open the CurseForge console")] : []),
     ...(curse ? [B("shop:site", "Open CurseForge in your browser")] : []),
-    B("shop:file", "Add a downloaded file"), ...status(),
+    B("shop:file", "Add a downloaded file"), ...(refused ? [] : status()),
     { type: "list", id: "hit", items: b.hits.map((h) => ({ id: h.id, title: h.title, subtitle: `${h.about} · by ${h.by ?? "unknown"} · ${Number(h.downloads).toLocaleString()} downloads${h.blocked ? " · only through CurseForge itself" : ""}`, image: h.icon ? { url: h.icon } : null, action: h.blocked ? "" : have(h.id) ? "Install again" : "Install", more: [{ id: "page", label: "Page" }] })) },
-    ...(ready && !b.hits.length && !s.busy ? [T("Nothing found.")] : []),
+    ...(ready && !b.hits.length && !s.busy && !s.error ? [T("Nothing found.")] : []),
     ...(b.more ? [B("shop:more", "Show more")] : []),
   ];
 }
@@ -758,6 +767,7 @@ openclient.on("refresh", async () => {
   await idle(); // don't skip it: "the game just started" often arrives while we're still starting it
   await loadHome();
   if (s.cur) await loadInstance(s.cur.key).catch(() => {});
+  if (s.refused && !s.keys.curseforge) { s.refused = false; s.error = ""; }
   if (s.shop?.source === "curseforge" && s.keys.curseforge && !s.shop.hits.length) return work("Searching...", search);
   draw();
 });
