@@ -15,6 +15,7 @@ mod secrets;
 mod sounds;
 mod steamgriddb;
 mod sync;
+mod twins;
 mod updater;
 
 use db::Db;
@@ -174,6 +175,7 @@ impl Core {
         for b in old.iter().filter(|b| b.repo_id == rid && !keep.contains(&b.id) && b.installed.is_none()) {
             self.db.delete_box(&b.id)?;
         }
+        self.join_twins();
         Ok(())
     }
 
@@ -264,6 +266,7 @@ impl Core {
     fn new_repo(&self, input: &str) -> R<RepoRef> {
         let r = RepoRef::parse(input)?;
         if self.db.repos()?.iter().any(|x| x.id == r.id()) { return Err(format!("{} is already added.", r.full())) }
+        if r.git_ref.is_none() { if let Some(n) = self.provided_by(&r.full()) { return Err(format!("You already have this one: it's the {n} box.")) } }
         Ok(r)
     }
 
@@ -966,6 +969,7 @@ pub fn run() {
             for e in fs::read_dir(core.data.join("downloads")).into_iter().flatten().flatten() { if e.path().is_dir() { let _ = fs::remove_dir_all(e.path()); } }
             core.load_sounds();
             for b in core.db.boxes()? { if b.installed.is_some() { core.dir(&b.id).recover(); } }
+            core.join_twins();
             app.manage(core.clone());
 
             // Steam Deck Gaming Mode runs apps inside "gamescope": use the whole screen there.

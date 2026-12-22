@@ -124,7 +124,7 @@ impl Core {
         let boxes = self.db.boxes()?;
         for (id, e) in &m.repos {
             let here = local.iter().find(|r| r.id == *id);
-            if e.value.present && here.is_none() && only.is_none() { todo.add.push((id.clone(), e.value.input.clone())); }
+            if e.value.present && here.is_none() && only.is_none() && self.provided_by(&e.value.input).is_none() { todo.add.push((id.clone(), e.value.input.clone())); }
             // Removed elsewhere. If one of its apps is installed here, leave that decision to you.
             if !e.value.present && here.is_some() && only.is_none() && !boxes.iter().any(|b| b.repo_id == *id && b.installed.is_some()) { self.db.delete_repo(id)?; }
         }
