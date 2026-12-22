@@ -2,76 +2,241 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "OpenClient repo manifest (openclient-repo.json)",
   "type": "object",
-  "required": ["schema_version", "id", "name", "entries"],
+  "required": [
+    "schema_version",
+    "id",
+    "name",
+    "entries"
+  ],
   "properties": {
-    "$schema": { "type": "string" },
-    "schema_version": { "const": 1 },
-    "id": { "type": "string", "description": "Unique name, e.g. org.example.my-repo" },
-    "name": { "type": "string" },
-    "entries": { "type": "array", "items": { "$ref": "#/$defs/entry" } }
+    "$schema": {
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "description": "Unique name, e.g. org.example.my-repo"
+    },
+    "name": {
+      "type": "string"
+    },
+    "entries": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/entry"
+      }
+    }
   },
   "$defs": {
     "entry": {
       "type": "object",
-      "required": ["id", "kind", "name"],
+      "required": [
+        "id",
+        "kind",
+        "name"
+      ],
       "properties": {
-        "id": { "type": "string", "description": "Unique inside this file. Don't change it later, it identifies the box." },
-        "kind": { "enum": ["app", "integration", "module"] },
-        "name": { "type": "string" },
-        "description": { "type": "string" },
-        "platforms": { "type": "array", "items": { "enum": ["linux", "windows", "macos"] }, "description": "Leave out for all systems" },
+        "id": {
+          "type": "string",
+          "description": "Unique inside this file. Don't change it later, it identifies the box."
+        },
+        "kind": {
+          "enum": [
+            "app",
+            "integration",
+            "module"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "platforms": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "linux",
+              "windows",
+              "macos"
+            ]
+          },
+          "description": "Leave out for all systems"
+        },
         "steamgriddb": {
           "type": "object",
-          "properties": { "game_name": { "type": "string" }, "steamgriddb_id": { "type": "integer" } }
-        },
-        "source": {
-          "type": "object",
-          "required": ["type", "repo"],
           "properties": {
-            "type": { "const": "github_release" },
-            "repo": { "type": "string", "description": "owner/repo, or owner/repo@tag to stay on one release" },
-            "asset_match": {
-              "type": "object",
-              "description": "Platform (linux_x86_64, windows_x86_64, macos_aarch64, or just linux/windows/macos) to a regular expression for the file name",
-              "additionalProperties": { "type": "string" }
+            "game_name": {
+              "type": "string"
+            },
+            "steamgriddb_id": {
+              "type": "integer"
             }
           }
         },
-        "module": { "$ref": "#/$defs/module" }
+        "source": {
+          "type": "object",
+          "required": [
+            "type",
+            "repo"
+          ],
+          "properties": {
+            "type": {
+              "const": "github_release"
+            },
+            "repo": {
+              "type": "string",
+              "description": "owner/repo, or owner/repo@tag to stay on one release"
+            },
+            "asset_match": {
+              "type": "object",
+              "description": "Platform (linux_x86_64, windows_x86_64, macos_aarch64, or just linux/windows/macos) to a regular expression for the file name",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "develop_repo": {
+              "type": "string",
+              "description": "owner/repo where betas, snapshots or nightlies are published, if that's another repo"
+            }
+          }
+        },
+        "module": {
+          "$ref": "#/$defs/module"
+        },
+        "backup": {
+          "type": "object",
+          "description": "Which files are saves. Without this, OpenClient backs up what the app makes in its own folder.",
+          "properties": {
+            "folders": {
+              "type": "object",
+              "description": "Name to folders per system. The name must stay the same: it links the folder on one computer to that on another. Paths work like in module.paths.",
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "linux": {
+                    "$ref": "#/$defs/list"
+                  },
+                  "windows": {
+                    "$ref": "#/$defs/list"
+                  },
+                  "macos": {
+                    "$ref": "#/$defs/list"
+                  }
+                }
+              }
+            },
+            "include": {
+              "$ref": "#/$defs/list",
+              "description": "Only these files, like save/** or */level.dat. ** crosses folders, * doesn't. Leave out for everything."
+            },
+            "exclude": {
+              "$ref": "#/$defs/list"
+            },
+            "skip_app_folder": {
+              "type": "boolean",
+              "description": "Don't look in the app's own folder"
+            }
+          }
+        }
       }
     },
     "module": {
       "type": "object",
-      "required": ["entry", "permissions"],
+      "required": [
+        "permissions"
+      ],
       "properties": {
-        "entry": { "type": "string", "description": "One JavaScript file inside this repo" },
+        "entry": {
+          "type": "string",
+          "description": "One JavaScript file inside this repo. Leave out if the module only has sounds."
+        },
         "permissions": {
           "type": "array",
-          "items": { "type": "string", "pattern": "^(process:spawn|steamos:decky:status|steamos:scripts|fs:.+_read)$" }
+          "items": {
+            "type": "string",
+            "pattern": "^(process:spawn|steamos:decky:status|steamos:scripts|fs:.+_(read|write)|net:[a-z0-9.-]+)$"
+          }
         },
         "paths": {
           "type": "object",
-          "description": "Folders for fs:<name>_read. Start a path with ~/, %APPDATA%/ or {app}/ (the box's own folder). The first one that exists is used.",
+          "description": "Folders for fs:<name>_read and fs:<name>_write. Start a path with ~/, %APPDATA%/, {documents}/ or {app}/ (the box's own folder). The first one that exists is used.",
           "additionalProperties": {
             "type": "object",
-            "properties": { "linux": { "$ref": "#/$defs/list" }, "windows": { "$ref": "#/$defs/list" }, "macos": { "$ref": "#/$defs/list" } }
+            "properties": {
+              "linux": {
+                "$ref": "#/$defs/list"
+              },
+              "windows": {
+                "$ref": "#/$defs/list"
+              },
+              "macos": {
+                "$ref": "#/$defs/list"
+              }
+            }
           }
         },
         "scripts": {
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["id", "title", "url"],
+            "required": [
+              "id",
+              "title",
+              "url"
+            ],
             "properties": {
-              "id": { "type": "string" }, "title": { "type": "string" },
-              "url": { "type": "string", "pattern": "^https://" },
-              "sha256": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$", "description": "If given, any other content is refused" }
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string",
+                "pattern": "^https://"
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-fA-F]{64}$",
+                "description": "If given, any other content is refused"
+              }
             }
           }
         },
-        "settings_schema": { "type": "object", "description": "JSON Schema with string, number, integer and boolean properties" }
+        "settings_schema": {
+          "type": "object",
+          "description": "JSON Schema with string, number, integer and boolean properties"
+        },
+        "sounds": {
+          "type": "object",
+          "description": "Replaces menu sounds: name to a .wav or .ogg file in this repo, at most 1 MB",
+          "propertyNames": {
+            "enum": [
+              "move",
+              "select",
+              "back",
+              "tab",
+              "toggle",
+              "launch",
+              "done",
+              "error"
+            ]
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
       }
     },
-    "list": { "type": "array", "items": { "type": "string" } }
+    "list": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
   }
 }

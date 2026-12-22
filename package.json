@@ -1,12 +1,13 @@
 {
   "name": "openclient",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A barebones launcher that keeps open-source apps up to date",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "sounds": "node scripts/make-sounds.mjs"
   },
   "repository": {
     "type": "git",

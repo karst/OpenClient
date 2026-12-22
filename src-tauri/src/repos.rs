@@ -88,6 +88,10 @@ struct ApiRelease {
     html_url: String,
     #[serde(default)]
     draft: bool,
+    #[serde(default)]
+    prerelease: bool,
+    #[serde(default)]
+    published_at: Option<String>,
     assets: Vec<ApiAsset>,
 }
 #[derive(Deserialize)]
@@ -103,6 +107,8 @@ impl From<ApiRelease> for Release {
         Release {
             tag: r.tag_name,
             page: r.html_url,
+            prerelease: r.prerelease,
+            date: r.published_at.unwrap_or_default(),
             assets: r.assets.into_iter()
                 .map(|a| Asset { name: a.name, url: a.browser_download_url, size: a.size, digest: a.digest })
                 .collect(),
@@ -147,19 +153,59 @@ impl GitHub<'_> {
         }
     }
 
+    /// All recent releases, also the test versions, newest first. None = the repo doesn't exist.
+    pub async fn list(&self, repo: &str) -> R<Option<Vec<Release>>> {
+        let all = self.api::<Vec<ApiRelease>>(&format!("/repos/{repo}/releases?per_page=30")).await?;
+        Ok(all.map(|v| {
+            let mut v: Vec<Release> = v.into_iter().filter(|r| !r.draft).map(Into::into).collect();
+            v.sort_by(|a, b| b.date.cmp(&a.date));
+            v
+        }))
+    }
+
+    /// The version this box should have, depending on whether it follows develop versions.
+    pub async fn newest(&self, b: &AppBox) -> R<Option<Release>> {
+        let Some(src) = &b.source else { return Ok(None) };
+        if !b.prerelease || b.pinned_tag.is_some() { return self.release(src, b.pinned_tag.as_deref()).await }
+        let mut all = self.list(src).await?.ok_or_else(|| format!("GitHub can't find {src}."))?;
+        if !b.develop_repo.is_empty() {
+            let more = self.list(&b.develop_repo).await?.ok_or_else(|| format!("GitHub can't find {}, the repo for develop versions.", b.develop_repo))?;
+            all.extend(more.into_iter().map(|r| Release { prerelease: true, ..r }));
+            all.sort_by(|a, b| b.date.cmp(&a.date));
+        }
+        // The very newest build may still be uploading its files. Then take the one before it.
+        let ready = all.iter().position(|r| file_for(b, r).is_some()).unwrap_or(0);
+        Ok(all.into_iter().nth(ready))
+    }
+
+    /// Finds out where a project publishes its develop versions: in the same repo (empty text),
+    /// or in a sister repo such as OpenRCT2-binaries.
+    pub async fn develop_repo(&self, src: &str) -> R<String> {
+        if self.list(src).await?.is_some_and(|v| v.iter().any(|r| r.prerelease)) { return Ok(String::new()) }
+        for end in ["-binaries", "-nightly", "-nightlies", "-snapshots", "-builds"] {
+            let name = format!("{src}{end}");
+            if self.list(&name).await?.is_some_and(|v| !v.is_empty()) { return Ok(name) }
+        }
+        Err(format!("{src} has no develop versions among its GitHub releases. If the project keeps them in another repo, fill that in below the switch."))
+    }
+
     /// Reads one file from the repo. None = the file isn't there.
     pub async fn file(&self, r: &RepoRef, path: &str) -> R<Option<String>> {
+        Ok(self.bytes(r, path).await?.map(|b| String::from_utf8_lossy(&b).into_owned()))
+    }
+
+    pub async fn bytes(&self, r: &RepoRef, path: &str) -> R<Option<Vec<u8>>> {
         let url = format!("{}/{}/{}/{path}",
             base("OPENCLIENT_GITHUB_RAW", "https://raw.githubusercontent.com"), r.full(), r.git_ref.as_deref().unwrap_or("HEAD"));
         let res = self.http.get(url).timeout(std::time::Duration::from_secs(20)).send().await.map_err(net)?;
         if res.status() == StatusCode::NOT_FOUND {
             return Ok(None);
         }
-        let text = res.error_for_status().map_err(net)?.text().await.map_err(net)?;
-        if text.len() > 2_000_000 {
+        let data = res.error_for_status().map_err(net)?.bytes().await.map_err(net)?;
+        if data.len() > 2_000_000 {
             return Err(format!("{path} is too large."));
         }
-        Ok(Some(text))
+        Ok(Some(data.to_vec()))
     }
 
     pub async fn manifest(&self, r: &RepoRef) -> R<Option<Manifest>> {
@@ -194,13 +240,19 @@ pub fn parse_manifest(text: &str) -> R<Manifest> {
                 return Err(format!("openclient-repo.json: unknown source type \"{}\".", s.kind));
             }
             RepoRef::parse(&s.repo)?;
+            if let Some(d) = &s.develop_repo { RepoRef::parse(d)?; }
             for p in s.asset_match.values() {
                 matcher(p)?;
             }
         }
         if let Some(d) = &e.module {
-            if d.entry.is_empty() || d.entry.starts_with('/') || d.entry.contains("..") || d.entry.contains([':', '?', '#', '\\']) {
+            let inside = |p: &str| !p.is_empty() && !p.starts_with('/') && !p.contains("..") && !p.contains([':', '?', '#', '\\']);
+            // A module that only brings sounds doesn't need any code.
+            if !inside(&d.entry) && !(d.entry.is_empty() && !d.sounds.is_empty()) {
                 return Err("openclient-repo.json: \"entry\" must be a file inside the repo.".into());
+            }
+            if let Some((n, _)) = d.sounds.iter().find(|(n, p)| !crate::sounds::known(n) || !inside(p)) {
+                return Err(format!("openclient-repo.json: sound \"{n}\" is unknown, or its file isn't inside the repo."));
             }
             for p in &d.permissions {
                 crate::rpc::check_permission_name(p, d)?;
@@ -286,6 +338,12 @@ pub fn choose<'a>(assets: &'a [Asset], pattern: Option<&str>) -> Option<&'a Asse
     }
 }
 
+/// The file to install from a release for this box.
+pub fn file_for<'a>(b: &AppBox, r: &'a Release) -> Option<&'a Asset> {
+    // Develop versions are sometimes named differently, so then guess instead of giving up.
+    choose(&r.assets, b.asset_match.as_deref()).or_else(|| if b.prerelease { suggest(&r.assets) } else { None })
+}
+
 /// Turns the file the user picked into a pattern that also matches the next version:
 /// "Game-1.2.3-linux.zip" (tag v1.2.3) -> "^Game-.*-linux\.zip$"
 pub fn pattern_for(asset: &str, tag: &str) -> String {
@@ -309,7 +367,7 @@ fn numbers(v: &str) -> Option<Vec<u64>> {
 
 pub fn has_update(b: &AppBox) -> bool {
     let (Some(i), Some(l)) = (&b.installed, &b.latest) else { return false };
-    let Some(asset) = choose(&l.assets, b.asset_match.as_deref()) else { return false };
+    let Some(asset) = file_for(b, l) else { return false };
     if b.skipped.as_deref() == Some(l.tag.as_str()) {
         return false;
     }
@@ -317,6 +375,8 @@ pub fn has_update(b: &AppBox) -> bool {
         // Rolling tags like "nightly" keep their name, so compare the file itself.
         return asset.digest.as_deref().and_then(|d| d.strip_prefix("sha256:")).is_some_and(|d| !d.eq_ignore_ascii_case(&i.sha256));
     }
+    // Switched back from develop to normal releases: offer the normal one, even if its number is lower.
+    if i.develop && !b.prerelease { return true }
     // Plain text would say 1.10 < 1.9, so compare numbers whenever both tags are numbers.
     match (numbers(&i.version), numbers(&l.tag)) {
         (Some(a), Some(b2)) if b.pinned_tag.is_none() => b2 > a,
@@ -372,8 +432,8 @@ mod tests {
     #[test]
     fn compares_versions() {
         let b = |i: &str, l: &str, digest: Option<&str>| AppBox {
-            installed: Some(Installed { version: i.into(), asset: String::new(), sha256: "aa".into(), verified: true, executable: None }),
-            latest: Some(Release { tag: l.into(), page: String::new(), assets: vec![Asset { digest: digest.map(Into::into), ..a("x.zip") }] }),
+            installed: Some(Installed { version: i.into(), asset: String::new(), sha256: "aa".into(), verified: true, executable: None, develop: false }),
+            latest: Some(Release { tag: l.into(), page: String::new(), prerelease: false, date: String::new(), assets: vec![Asset { digest: digest.map(Into::into), ..a("x.zip") }] }),
             asset_match: Some("zip".into()),
             ..Default::default()
         };
@@ -383,13 +443,18 @@ mod tests {
         assert!(has_update(&b("nightly-1", "nightly-2", None)));
         assert!(has_update(&b("nightly", "nightly", Some("sha256:bb"))));
         assert!(!has_update(&b("nightly", "nightly", Some("sha256:AA"))));
+        let mut dev = b("v2.0", "v1.9", None);
+        dev.installed.as_mut().unwrap().develop = true;
+        assert!(has_update(&dev), "back to normal releases");
+        dev.prerelease = true;
+        assert!(!has_update(&dev));
         let gone_back = |l: &str| AppBox { skipped: Some("v2".into()), ..b("v1", l, None) };
         assert!(!has_update(&gone_back("v2")) && has_update(&gone_back("v3")));
     }
 
     #[test]
     fn never_goes_back_to_the_broken_version() {
-        let kept = Installed { version: "v2".into(), asset: String::new(), sha256: String::new(), verified: true, executable: None };
+        let kept = Installed { version: "v2".into(), asset: String::new(), sha256: String::new(), verified: true, executable: None, develop: false };
         let mut b = AppBox::default();
         assert!(!b.can_go_back());
         b.previous = Some(kept);

@@ -172,7 +172,7 @@ fn is_config(p: &str) -> bool {
 }
 
 /// Files in `dir` that belong to the user: anything the release didn't ship, plus edited settings files.
-fn user_files(dir: &Path, list: &Path) -> Vec<String> {
+pub fn user_files(dir: &Path, list: &Path) -> Vec<String> {
     let shipped: FileList = fs::read_to_string(list).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
     list_files(dir).into_iter()
         .filter(|(p, now)| match shipped.get(p) { None => true, Some(then) => then != now && is_config(p) })
@@ -185,7 +185,7 @@ pub struct BoxDir(pub PathBuf);
 impl BoxDir {
     pub fn current(&self) -> PathBuf { self.0.join("current") }
     fn previous(&self) -> PathBuf { self.0.join("previous") }
-    fn list(&self, which: &str) -> PathBuf { self.0.join(format!("{which}.files.json")) }
+    pub fn list(&self, which: &str) -> PathBuf { self.0.join(format!("{which}.files.json")) }
 
     /// If the computer lost power halfway through a swap, put the old version back.
     pub fn recover(&self) {

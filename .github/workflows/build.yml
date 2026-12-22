@@ -25,7 +25,7 @@ jobs:
       - name: Install Linux libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libudev-dev librsvg2-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libudev-dev libasound2-dev librsvg2-dev
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: src-tauri
@@ -55,7 +55,7 @@ jobs:
         if: matrix.name == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libudev-dev librsvg2-dev patchelf xdg-utils file
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libudev-dev libasound2-dev librsvg2-dev patchelf xdg-utils file
       - uses: ./.github/actions/build
         with:
           name: ${{ matrix.name }}
@@ -103,17 +103,23 @@ jobs:
           BRANCH: ${{ github.ref_name }}
         run: |
           version=$(node -p "require('./package.json').version")
-          tag="v$version-dev.$GITHUB_RUN_NUMBER"
+          # OpenClient's own update button only looks at "-dev." builds. Those come from main.
+          # Other branches get "-test.", so unfinished work never reaches people by itself.
+          if [ "$BRANCH" = main ]; then kind=dev; else kind=test; fi
+          tag="v$version-$kind.$GITHUB_RUN_NUMBER"
           gh release create "$tag" files/* --prerelease --target "$GITHUB_SHA" --generate-notes \
             --title "OpenClient $version, build $GITHUB_RUN_NUMBER" \
             --notes "Automatic test build from the $BRANCH branch. It may be unstable."
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-      # Only touches the automatic "-dev." pre-releases, never a normal release.
-      - name: Keep the newest 10
+      # Only touches the automatic pre-releases, never a normal release.
+      - name: Keep the newest 10, and the newest 3 from other branches
         run: |
-          gh release list --limit 100 --json tagName,isPrerelease,publishedAt \
-            --jq 'map(select(.isPrerelease and (.tagName | contains("-dev.")))) | sort_by(.publishedAt) | reverse | .[10:][].tagName' |
-          while read -r old; do gh release delete "$old" --cleanup-tag --yes; done
+          for rule in "-dev. 10" "-test. 3"; do
+            read -r kind keep <<< "$rule"
+            gh release list --limit 100 --json tagName,isPrerelease,publishedAt \
+              --jq "map(select(.isPrerelease and (.tagName | contains(\"$kind\")))) | sort_by(.publishedAt) | reverse | .[$keep:][].tagName" |
+            while read -r old; do gh release delete "$old" --cleanup-tag --yes; done
+          done
 
   release-macos:
     name: Add the macOS file

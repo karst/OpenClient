@@ -14,13 +14,24 @@ Every change is built automatically and published as a pre-release on the [Relea
 - **Linux and Steam Deck:** the `.AppImage` runs on most systems. Make it executable first: right-click > Properties > Permissions, or `chmod +x OpenClient*.AppImage`. There's also a `.deb` for Debian and Ubuntu.
 - **macOS:** the `.dmg` is for Apple Silicon. It can appear a while after the other files.
 
+After that, OpenClient updates itself: a button at the top appears when there's a new build.
+(The `.deb` is the exception, there you download the new one.) Builds marked `-test` come from unfinished branches.
+
 These are test builds and they aren't signed, so Windows and macOS show a warning the first time.
+
+## What it does
+
+- **Play time** for every app, added up over all your computers.
+- **Develop versions**: a switch per app for betas, snapshots and nightlies.
+- **Storage**: apps go in an `OpenClientApps` folder next to OpenClient. Add more locations in the gear menu, and move apps between them.
+- **Backup and sync**: choose a folder in Google Drive, Dropbox or on your NAS. It holds your saves, play time, settings and list of repos, and nothing you can download again. On a new computer, choose *Restore a backup* on the first screen.
+- **Modules** add screens for one app, such as mods or downloads, and can replace the menu sounds.
 
 ## Run it from source
 
 You need [Node.js](https://nodejs.org) 22 or newer, [Rust](https://rustup.rs), and the
 [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your system
-(on Windows: "Desktop development with C++" in the Visual Studio installer). On Linux also install `libudev-dev`.
+(on Windows: "Desktop development with C++" in the Visual Studio installer). On Linux also install `libudev-dev` and `libasound2-dev`.
 
     npm install
     npm run tauri dev      # start while developing; UI changes show up right away
@@ -31,7 +42,7 @@ The first start compiles hundreds of Rust packages and takes several minutes. La
 ## Tests
 
     npm test                       # UI logic
-    cd src-tauri && cargo test     # downloads, updates, rollback, permissions
+    cd src-tauri && cargo test     # downloads, updates, rollback, permissions, sync
 
 ## Controls
 
@@ -52,6 +63,9 @@ The first start compiles hundreds of Rust packages and takes several minutes. La
 - Windows: `%APPDATA%\openclient`
 - Linux: `~/.local/share/openclient`
 - macOS: `~/Library/Application Support/openclient`
+
+Apps are in `OpenClientApps` next to OpenClient itself, unless that folder is protected (like `/usr/bin`). Then they're in the data folder above.
+When sync replaces a save, the old one goes to `save-backups` in the data folder.
 
 API keys go in your system's keyring. If there is none (common in Steam Deck Gaming Mode), they go in a file there that only you can read.
 

@@ -1,8 +1,10 @@
-// The Gear drawer: add and remove repositories, update everything, and store your API keys.
+// The Gear drawer: repositories, storage locations, backup, sounds, and OpenClient itself.
 import { useRef, useState } from "react";
-import { api, type Preview, type Repo } from "../api";
+import { api, type Preview, type Repo, type State } from "../api";
 import { Layer } from "../input/input";
 import { attempt, toast, useStore } from "../state/store";
+import { BackupTab } from "./Backup";
+import { StorageTab } from "./Folders";
 import { Btn, Choice, Confirm, Row, size, TextField, Toggle } from "./ui";
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
@@ -69,8 +71,48 @@ function Key({ which, title, hint, has }: { which: "sgdb" | "github"; title: str
   );
 }
 
-export function RepoDrawer({ onClose }: { onClose: () => void }) {
+const TABS = { repos: "Repositories", storage: "Storage", backup: "Backup", sound: "Sound", app: "OpenClient" };
+export type GearTab = keyof typeof TABS;
+
+function SoundTab({ data }: { data: State }) {
+  const { on, volume, set } = data.sound;
+  const packs = data.boxes.filter((b) => b.module?.enabled && Object.keys(b.module.def.sounds).length);
+  // Save first, then play, so you hear the new setting.
+  const change = (patch: Parameters<typeof api.setSound>[0]) => attempt(api.setSound(patch).then(() => api.playSound("select")));
+  return (
+    <>
+      <Row title="Menu sounds"><Toggle label="Menu sounds" on={on} onChange={(on) => change({ on })} /></Row>
+      <Row title="Volume">{[25, 50, 70, 100].map((v) => <Btn key={v} className={v === volume ? "text-accent" : ""} aria-pressed={v === volume} onClick={() => change({ volume: v })}>{v}%</Btn>)}</Row>
+      <Row title="Sound set" hint="Modules can add their own">
+        <Choice title="Which sounds?" value={packs.some((b) => b.id === set) ? set : ""} options={[{ id: "", name: "OpenClient" }, ...packs.map((b) => ({ id: b.id, name: b.name }))]} onPick={(set) => change({ set })} />
+      </Row>
+    </>
+  );
+}
+
+function AppTab({ data }: { data: State }) {
+  const { version, canUpdate, byHand, update } = data.app;
+  const { progress } = useStore();
+  const [job, setJob] = useState("");
+  const p = progress.openclient, pct = p?.total ? Math.round((p.done / p.total) * 100) : 0;
+  const check = async () => { setJob("check"); if (await attempt(api.appCheck().then(() => true))) toast("Checked for a new OpenClient"); setJob(""); };
+  const go = async () => { setJob("update"); await attempt(api.appUpdate()); setJob(""); };
+  return (
+    <>
+      <Row title={update ? `${update.tag} is ready` : canUpdate ? "OpenClient is up to date" : "This copy was built from source"} hint={`You have ${version}`}>
+        {canUpdate && !update && <Btn disabled={!!job} onClick={check}>{job ? "Checking..." : "Check now"}</Btn>}
+        {update && <Btn kind="main" disabled={!!job} onClick={go}>{job === "update" && !byHand ? `Downloading ${pct}%` : byHand ? "Open the download page" : `Update and restart (${size(update.size)})`}</Btn>}
+      </Row>
+      <p className="mt-3 text-sm text-dim">{!canUpdate ? "Get the new code with git, then build it again." : byHand ? "You installed OpenClient as a system package, so download the new .deb and install it the same way." : "OpenClient closes, replaces itself and starts again. Your apps and settings stay."}</p>
+    </>
+  );
+}
+
+export function RepoDrawer({ onClose, start }: { onClose: () => void; start: GearTab }) {
   const data = useStore().data!;
+  const [tab, setTab] = useState(start);
+  const names = Object.keys(TABS) as GearTab[];
+  const step = (n: number) => setTab(names[(names.indexOf(tab) + n + names.length) % names.length]);
   const [job, setJob] = useState(""), [remove, setRemove] = useState<Repo | null>(null);
   const updates = data.boxes.filter((b) => b.has_update);
   const run = async (name: string, work: () => Promise<string[]>, done: string) => {
@@ -81,8 +123,13 @@ export function RepoDrawer({ onClose }: { onClose: () => void }) {
   };
   return (
     <div className="fixed inset-0 z-20 bg-black/60" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <Layer on={(a) => (a === "back" || a === "menu") && onClose()} label="Repositories and settings" className="scroll absolute inset-y-0 right-0 w-full max-w-2xl bg-panel px-8 py-6 shadow-2xl">
-        <div className="flex items-center justify-between"><h2 className="text-2xl font-bold">Repositories</h2><Btn onClick={onClose}>Close</Btn></div>
+      <Layer on={(a) => { if (a === "back" || a === "menu") onClose(); else if (a === "filter") step(1); else if (a === "filterBack") step(-1); }} label="Repositories and settings" className="scroll absolute inset-y-0 right-0 w-full max-w-2xl bg-panel px-8 py-6 shadow-2xl">
+        <div className="flex items-center justify-between"><h2 className="text-2xl font-bold">{TABS[tab]}</h2><Btn onClick={onClose}>Close</Btn></div>
+        <div role="tablist" className="mt-4 -ml-3 flex flex-wrap gap-1 border-b border-line pb-2">
+          {names.map((t) => <button key={t} data-f type="button" role="tab" aria-selected={t === tab} onClick={() => setTab(t)} className={`rounded px-3 py-1.5 font-semibold ${t === tab ? "text-accent" : "text-dim focus:text-ink"}`}>{TABS[t]}{t === "app" && data.app.update ? " •" : ""}</button>)}
+        </div>
+        {tab !== "repos" && <div className="pt-5">{tab === "storage" ? <StorageTab data={data} /> : tab === "backup" ? <BackupTab data={data} /> : tab === "sound" ? <SoundTab data={data} /> : <AppTab data={data} />}</div>}
+        {tab === "repos" && <>
         <Section title="Add from GitHub"><AddRepo /></Section>
 
         <Section title="Updates">
@@ -108,10 +155,11 @@ export function RepoDrawer({ onClose }: { onClose: () => void }) {
           <Key which="sgdb" has={data.keys.sgdb} title="SteamGridDB API key" hint="For cover art. Get a free one at steamgriddb.com/profile/preferences/api" />
           <Key which="github" has={data.keys.github} title="GitHub token (optional)" hint="Only needed with many repos. It raises the limit from 60 to 5,000 checks per hour. A token without any permissions is enough." />
         </Section>
+        </>}
       </Layer>
       {remove && (
         <Confirm title={`Remove ${remove.title}?`} yes="Remove and delete" onClose={() => setRemove(null)} onYes={async () => { if ((await attempt(api.removeRepo(remove.id))) !== undefined) toast(`Removed ${remove.title}`); }}>
-          <p>This deletes the apps that came from it, their artwork, and any saves they keep inside their own folder. It can't be undone.</p>
+          <p>This deletes the apps that came from it, their artwork, and any saves they keep inside their own folder. {data.backup.folder ? "Your backup keeps a copy of those saves." : "It can't be undone."}</p>
         </Confirm>
       )}
     </div>

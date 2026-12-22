@@ -23,6 +23,9 @@ runs:
       shell: bash
     - run: npm run tauri build -- --bundles ${{ inputs.bundles }}
       shell: bash
+      env:
+        # Ends up inside the program, so it can tell whether a newer build exists.
+        OPENCLIENT_BUILD: ${{ github.run_number }}
     - name: Collect the files
       shell: bash
       run: |

@@ -1,12 +1,13 @@
 import { useStore } from "../state/store";
 import { tell } from "../modules/ModuleHost";
+import type { GearTab } from "./RepoDrawer";
 import { Btn, Gear } from "./ui";
 
 export const FILTERS = ["ALL", "INSTALLED", "UPDATES", "FAVORITES", "MODULES"] as const;
 export type Filter = (typeof FILTERS)[number];
 
-export function TopBar({ query, setQuery, filter, setFilter, openGear }: { query: string; setQuery: (q: string) => void; filter: Filter; setFilter: (f: Filter) => void; openGear: () => void }) {
-  const { data, moduleUi } = useStore();
+export function TopBar({ query, setQuery, filter, setFilter, openGear }: { query: string; setQuery: (q: string) => void; filter: Filter; setFilter: (f: Filter) => void; openGear: (tab: GearTab) => void }) {
+  const { data, moduleUi, syncing } = useStore();
   const boxes = data?.boxes ?? [];
   const updates = boxes.filter((b) => b.has_update).length, working = boxes.filter((b) => b.busy).length;
   return (
@@ -22,8 +23,10 @@ export function TopBar({ query, setQuery, filter, setFilter, openGear }: { query
       </nav>
       <div className="ml-auto flex items-center gap-2">
         {boxes.flatMap((b) => (moduleUi[b.id]?.actions ?? []).map((a) => <Btn key={b.id + a.id} onClick={() => tell(b.id, "action", { id: a.id })}>{a.label}</Btn>))}
-        {(working > 0 || updates > 0) && <Btn onClick={openGear}>{working > 0 ? `Downloading ${working}` : `${updates} update${updates > 1 ? "s" : ""}`}</Btn>}
-        <button data-f type="button" onClick={openGear} aria-label="Repositories and settings" className="rounded-full p-2 focus:bg-raised"><Gear /></button>
+        {syncing && <span role="status" className="text-sm text-dim">Syncing...</span>}
+        {data?.app.update && <Btn kind="main" onClick={() => openGear("app")}>Update OpenClient</Btn>}
+        {(working > 0 || updates > 0) && <Btn onClick={() => openGear("repos")}>{working > 0 ? `Downloading ${working}` : `${updates} update${updates > 1 ? "s" : ""}`}</Btn>}
+        <button data-f type="button" onClick={() => openGear("repos")} aria-label="Repositories and settings" className="rounded-full p-2 focus:bg-raised"><Gear /></button>
       </div>
     </header>
   );

@@ -33,6 +33,27 @@ Each app has its own folder:
 If anything fails while preparing, `current/` was never touched. If a new version closes with an error within 20 seconds, OpenClient offers to go back.
 Your files are recognised by comparing the folder with the list of files that the release contained (`current.files.json`). Saves inside the app's folder are copied along, so an app with many gigabytes of them takes longer to update.
 
+## How sync works
+
+The backup is a normal folder. Google Drive, Dropbox or your NAS does the copying between computers, so OpenClient needs no login.
+
+    OpenClient Backup/
+      devices/<computer>.json   what one computer knows: repos, settings, play time, list of saves
+      files/ab/abcdef...        the saves, named after their SHA-256
+
+1. Read the file of every computer. For each item, the newest change wins. (`merge` in `sync.rs`)
+2. Compare three versions of each save: here, in the backup, and *what it was after the last sync*. That third one tells us who changed it. (`sync_saves`)
+3. Changed here: copy it to the backup. Changed there: copy it to this computer. Changed on both: keep the newest, and put the other in `save-backups`.
+4. Write our own file. Computers never write each other's file, so they can't damage it.
+
+What counts as a save? Everything in the app's folder that wasn't in the release (`current.files.json` again), minus what modules downloaded, minus programs and game data. Apps that keep saves somewhere else need a folder in their Settings tab, or in the repo's manifest.
+
+Play time is kept per computer and then added up. That way, syncing twice never counts anything twice.
+
+## How OpenClient updates itself
+
+GitHub puts a build number inside the program (`OPENCLIENT_BUILD`). `updater.rs` looks for a release with a higher number, downloads the file for your system, checks its SHA-256, swaps it with the running one, and restarts. Windows won't overwrite a running program but it will rename it, so the old one becomes `.old` and is deleted at the next start.
+
 ## The files
 
 | File | Job |
@@ -44,7 +65,13 @@ Your files are recognised by comparing the folder with the list of files that th
 | `src-tauri/src/installer.rs` | Download, verify, unpack, swap, roll back |
 | `src-tauri/src/steamgriddb.rs` | Artwork |
 | `src-tauri/src/runner.rs` | Starting programs, Wine and Proton |
+| `src-tauri/src/library.rs` | Storage locations, and moving apps |
+| `src-tauri/src/sync.rs` | Comparing and merging backups |
+| `src-tauri/src/backup.rs` | Connects sync to the rest |
+| `src-tauri/src/updater.rs` | Updating OpenClient itself |
+| `src-tauri/src/sounds.rs` | Menu sounds |
 | `src-tauri/src/rpc.rs` | What modules may do |
+| `src-tauri/src/modnet.rs` | Downloads by modules |
 | `src-tauri/src/secrets.rs` | API keys |
 | `src-tauri/src/gamepad.rs` | Controllers |
 | `src/App.tsx` | The main screen |
@@ -56,6 +83,7 @@ Your files are recognised by comparing the folder with the list of files that th
 
 - **Colours:** change `--color-accent` at the top of `src/styles.css`.
 - **Sort order:** add an option to `SORTS` in `src/App.tsx`, then handle it a few lines lower.
+- **Sounds:** replace a file in `src-tauri/sounds`, or change the notes in `scripts/make-sounds.mjs` and run `npm run sounds`.
 - **Buttons:** change a key in `KEYS` or `PAD` in `src/input/input.tsx`, and its label in `PromptBar.tsx`.
 
 Run `npm run tauri dev` first. You'll see each change as soon as you save.

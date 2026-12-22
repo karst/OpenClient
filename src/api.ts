@@ -5,9 +5,9 @@ type Asset = { name: string; size: number };
 export type Settings = { args: string; env: Record<string, string>; cwd: string; auto_update: boolean; runner: string; executable: string | null };
 export type Appearance = { tint: string | null; radius: number; show_badges: boolean };
 export type ArtKind = "grid" | "hero" | "logo" | "icon";
-type Installed = { version: string; asset: string; sha256: string; verified: boolean; executable: string | null };
+type Installed = { version: string; asset: string; sha256: string; verified: boolean; executable: string | null; develop: boolean };
 type ModuleInfo = {
-  def: { permissions: string[]; settings_schema: unknown };
+  def: { permissions: string[]; settings_schema: unknown; sounds: Record<string, string> };
   code_sha256: string;
   enabled: boolean;
   settings: Record<string, unknown>;
@@ -18,12 +18,21 @@ export type Box = {
   sgdb_name: string; sgdb_id: number | null;
   latest: { tag: string } | null; file: string | null; files: Asset[];
   installed: Installed | null; previous: Installed | null; skipped: string | null;
+  library: string | null; folder: string | null; played: number; prerelease: boolean; develop_repo: string; pinned_tag: string | null;
+  no_backup: boolean; save_dirs: Record<string, Record<string, string>>; save_folders: string[];
   favorite: boolean; added_at: number; last_played: number | null;
   settings: Settings; appearance: Appearance; artwork: Partial<Record<ArtKind, string>>; module: ModuleInfo | null;
   has_update: boolean; busy: boolean; running: boolean;
 };
 export type Repo = { id: string; owner: string; name: string; git_ref: string | null; mode: string; title: string; error: string | null };
-export type State = { boxes: Box[]; repos: Repo[]; os: string; keys: { sgdb: boolean; github: boolean }; checkOnStart: boolean; lastCheck: number | null };
+export type State = { boxes: Box[]; repos: Repo[]; os: string; keys: { sgdb: boolean; github: boolean }; checkOnStart: boolean; lastCheck: number | null;
+  libraries: { id: string; path: string }[]; libraryDefault: string;
+  sound: { on: boolean; volume: number; set: string };
+  backup: { folder: string | null; last: SyncStatus | null };
+  app: { version: string; canUpdate: boolean; byHand: boolean; update: { tag: string; size: number; page: string } | null };
+};
+type SyncStatus = { time: number; error?: string; up?: number; down?: number; conflicts?: string[]; waiting?: number; skipped?: string[] };
+export type Backup = { found: boolean; repos?: number; apps?: { id: string; name: string; playtime: number; installed: boolean; saves: number; size: number }[]; devices?: { name: string; os: string; time: number }[] };
 export type Preview =
   | { mode: "manifest"; title: string; entries: { name: string; kind: string; description: string; here: boolean }[] }
   | { mode: "bare"; title: string; tag: string; assets: Asset[]; suggested: string | null };
@@ -33,7 +42,7 @@ export type Offer = { sha256: string; title: string; from: string; url: string; 
 
 export const api = {
   state: () => invoke<State>("get_state"),
-  edit: (id: string, patch: { settings?: Settings; appearance?: Appearance; favorite?: boolean; module_settings?: unknown }) => invoke<void>("edit_box", { id, patch }),
+  edit: (id: string, patch: { settings?: Settings; appearance?: Appearance; favorite?: boolean; module_settings?: unknown; no_backup?: boolean; save_dirs?: Box["save_dirs"] }) => invoke<void>("edit_box", { id, patch }),
   setCheckOnStart: (on: boolean) => invoke<void>("set_check_on_start", { on }),
   setKey: (which: "sgdb" | "github", value: string) => invoke<string>("set_key", { which, value }),
   preview: (input: string) => invoke<Preview>("preview_repo", { input }),
@@ -41,7 +50,20 @@ export const api = {
   removeRepo: (id: string) => invoke<void>("remove_repo", { id }),
   check: (repo?: string) => invoke<string[]>("check_updates", { repo }),
   updateAll: () => invoke<string[]>("update_all"),
-  install: (id: string) => invoke<void>("install_box", { id }),
+  install: (id: string, library?: string) => invoke<void>("install_box", { id, library }),
+  setDevelop: (id: string, on: boolean, repo?: string) => invoke<void>("set_develop", { id, on, repo }),
+  move: (id: string, library: string) => invoke<void>("move_box", { id, library }),
+  libraryAdd: (path: string) => invoke<void>("library_add", { path }),
+  libraryDefault: (id: string) => invoke<void>("library_default", { id }),
+  libraryRemove: (id: string) => invoke<void>("library_remove", { id }),
+  cloudFolders: () => invoke<{ name: string; path: string }[]>("cloud_folders"),
+  backupInspect: (folder: string) => invoke<Backup>("backup_inspect", { folder }),
+  backupSet: (folder: string | null) => invoke<void>("backup_set", { folder }),
+  backupNow: () => invoke<void>("backup_now"),
+  playSound: (name: string) => invoke<void>("play_sound", { name }),
+  setSound: (patch: { on?: boolean; volume?: number; set?: string }) => invoke<void>("set_sound", patch),
+  appCheck: () => invoke<void>("app_check"),
+  appUpdate: () => invoke<void>("app_update"),
   rollback: (id: string) => invoke<void>("rollback_box", { id }),
   uninstall: (id: string) => invoke<void>("uninstall_box", { id }),
   launch: (id: string, confirmed: boolean) => invoke<boolean>("launch_box", { id, confirmed }),

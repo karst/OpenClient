@@ -2,6 +2,7 @@
 import { useSyncExternalStore } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api, type Offer, type State } from "../api";
+import { play } from "../sound";
 import type { ModuleUi } from "../modules/ui";
 
 export type Progress = { stage: string; done: number; total: number };
@@ -13,9 +14,10 @@ type Store = {
   toast: { text: string; bad: boolean; n: number } | null;
   offer: Offer | null;
   failed: { id: string; name: string } | null;
+  syncing: boolean;
 };
 
-let store: Store = { data: null, progress: {}, logs: {}, moduleUi: {}, toast: null, offer: null, failed: null };
+let store: Store = { data: null, progress: {}, logs: {}, moduleUi: {}, toast: null, offer: null, failed: null, syncing: false };
 const watchers = new Set<() => void>();
 
 export function set(patch: Partial<Store> | ((s: Store) => Partial<Store>)) {
@@ -27,6 +29,7 @@ export const useStore = () => useSyncExternalStore((w) => (watchers.add(w), () =
 let n = 0;
 export function toast(text: string, bad = false) {
   const mine = ++n;
+  if (bad) play("error");
   set({ toast: { text, bad, n: mine } });
   setTimeout(() => store.toast?.n === mine && set({ toast: null }), bad ? 9000 : 4000);
 }
@@ -36,7 +39,14 @@ export async function attempt<T>(job: Promise<T>): Promise<T | undefined> {
   try { return await job; } catch (e) { toast(String(e), true); return undefined; }
 }
 
-async function reload() { const data = await attempt(api.state()); if (data) set({ data }); }
+async function reload() {
+  const data = await attempt(api.state());
+  if (!data) return;
+  // Something finished installing or updating? Let you know, you may be looking elsewhere.
+  const before = store.data?.boxes;
+  if (before && data.boxes.some((b) => b.installed && !b.busy && before.some((o) => o.id === b.id && o.busy && o.installed?.sha256 !== b.installed!.sha256))) play("done");
+  set({ data });
+}
 
 export function connect() {
   const off = [
@@ -44,6 +54,7 @@ export function connect() {
     listen<Progress & { id: string }>("progress", ({ payload: { id, ...p } }) => set((s) => ({ progress: { ...s.progress, [id]: p } }))),
     listen<{ id: string; line: string }>("log", ({ payload: { id, line } }) =>
       set((s) => ({ logs: { ...s.logs, [id]: [...(s.logs[id] ?? []).slice(-299), line] } }))),
+    listen<boolean>("syncing", ({ payload }) => set({ syncing: payload })),
     listen<Offer>("offer", ({ payload }) => set({ offer: payload })),
     listen<{ id: string; name: string; failed: boolean; canRollback: boolean }>("ended", ({ payload: p }) => {
       if (p.failed && p.canRollback) set({ failed: p });

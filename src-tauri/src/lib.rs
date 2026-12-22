@@ -1,18 +1,25 @@
 //! The heart of the backend. Every function marked `#[tauri::command]` can be called from
 //! the React side with `invoke("name", { ... })`. They return `Result`: Ok = data, Err = message for the user.
 
+mod backup;
 mod db;
 mod gamepad;
 mod installer;
+mod library;
 mod model;
+mod modnet;
 mod repos;
 mod rpc;
 mod runner;
 mod secrets;
+mod sounds;
 mod steamgriddb;
+mod sync;
+mod updater;
 
 use db::Db;
 use installer::BoxDir;
+use library::Library;
 use model::*;
 use repos::{GitHub, RepoRef};
 use serde::Deserialize;
@@ -41,12 +48,20 @@ struct Core {
     db: Db,
     http: reqwest::Client,
     data: PathBuf,
+    /// A made-up name for this computer, to tell play time and backups apart.
+    device: String,
     keys: Mutex<HashMap<&'static str, String>>,
     /// Boxes that are being installed, updated or removed right now.
     busy: Mutex<HashSet<String>>,
     running: Mutex<HashSet<String>>,
     offers: Mutex<HashMap<String, Offer>>,
     checking: tokio::sync::Mutex<()>,
+    syncing: tokio::sync::Mutex<()>,
+    sounds: sounds::Sounds,
+    /// Menu sounds of the module that is chosen in the settings.
+    custom_sounds: Mutex<sounds::Set>,
+    /// A newer OpenClient, if there is one.
+    app_update: Mutex<Option<(Release, Asset)>>,
     /// Wakes the background check early when its setting changes.
     wake: tokio::sync::Notify,
 }
@@ -68,8 +83,23 @@ impl Core {
         let _ = self.app.emit("log", json!({ "id": id, "line": line.into() }));
     }
 
+    fn sound_on(&self) -> bool { self.db.setting("sound_on").as_deref() != Some("0") }
+    fn volume(&self) -> u8 { self.db.setting("sound_volume").and_then(|v| v.parse().ok()).unwrap_or(70) }
     fn auto_check(&self) -> bool { self.db.setting("check_on_start").as_deref() != Some("0") }
-    fn dir(&self, id: &str) -> BoxDir { BoxDir(self.data.join("apps").join(id)) }
+    fn libraries(&self) -> Vec<Library> {
+        self.db.setting("libraries").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    }
+    fn save_libraries(&self, l: &[Library]) -> R<()> { self.db.set_setting("libraries", &serde_json::to_string(l).map_err(|e| e.to_string())?) }
+    fn default_library(&self) -> String { self.db.setting("library_default").unwrap_or_else(|| library::MAIN.into()) }
+    fn library_path(&self, id: Option<&str>) -> PathBuf {
+        let all = self.libraries();
+        all.iter().find(|l| Some(l.id.as_str()) == id).or(all.first()).map(|l| l.path.clone()).unwrap_or_else(|| self.data.join(library::FOLDER))
+    }
+    /// The folder of an app, in whichever storage location it lives.
+    fn dir(&self, id: &str) -> BoxDir {
+        let lib = self.db.get(id).ok().and_then(|b| b.library);
+        BoxDir(self.library_path(lib.as_deref()).join(id))
+    }
     fn art_dir(&self, id: &str) -> PathBuf { self.data.join("artwork").join(id) }
     fn key(&self, k: &str) -> Option<String> { self.keys.lock().unwrap().get(k).cloned() }
     fn github(&self) -> GitHub<'_> { GitHub { http: &self.http, token: self.key(GITHUB_KEY) } }
@@ -93,8 +123,24 @@ impl Core {
             let module = match &e.module {
                 None => None,
                 Some(def) => {
-                    let code = self.github().file(r, &def.entry).await?.ok_or_else(|| format!("{} is missing from the repo.", def.entry))?;
-                    Some((def.clone(), installer::sha256(code.as_bytes()), code))
+                    let missing = |p: &str| format!("{p} is missing from the repo.");
+                    let code = if def.entry.is_empty() { String::new() } else { self.github().file(r, &def.entry).await?.ok_or_else(|| missing(&def.entry))? };
+                    let mut print = installer::sha256(code.as_bytes());
+                    let mut files = vec![];
+                    for (name, path) in &def.sounds {
+                        let data = self.github().bytes(r, path).await?.ok_or_else(|| missing(path))?;
+                        if !sounds::playable(&data) { return Err(format!("{path} isn't a .wav or .ogg sound of at most 1 MB.")) }
+                        // The sounds count for the fingerprint too, so new ones need a new approval.
+                        print = installer::sha256(format!("{print}{name}{}", installer::sha256(&data)).as_bytes());
+                        files.push((name.clone(), data));
+                    }
+                    if !files.is_empty() {
+                        let dir = self.data.join("sounds").join(&id);
+                        let _ = fs::remove_dir_all(&dir);
+                        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                        for (n, d) in files { fs::write(dir.join(n), d).map_err(|e| e.to_string())?; }
+                    }
+                    Some((def.clone(), print, code))
                 }
             };
             let apply = |b: &mut AppBox| {
@@ -104,6 +150,8 @@ impl Core {
                 let source = e.source.as_ref().and_then(|s| RepoRef::parse(&s.repo).ok());
                 b.source = source.as_ref().map(RepoRef::full);
                 b.pinned_tag = source.and_then(|s| s.git_ref);
+                if let Some(d) = e.source.as_ref().and_then(|s| s.develop_repo.as_ref()).and_then(|d| RepoRef::parse(d).ok()) { b.develop_repo = d.full(); }
+                b.backup = e.backup.clone();
                 b.asset_match = e.source.as_ref().and_then(|s| s.asset_match.get(&platform_key()).or(s.asset_match.get(OS)).cloned());
                 b.sgdb_name = e.steamgriddb.game_name.clone().unwrap_or(e.name.clone());
                 if b.sgdb_id.is_none() { b.sgdb_id = e.steamgriddb.steamgriddb_id; }
@@ -143,8 +191,8 @@ impl Core {
         for mut repo in self.db.repos()?.into_iter().filter(|r| only_repo.is_none_or(|o| o == r.id)) {
             let mut error = self.refresh_repo(&repo).await.err();
             for b in self.db.boxes()?.into_iter().filter(|b| b.repo_id == repo.id) {
-                let Some(src) = &b.source else { continue };
-                match self.github().release(src, b.pinned_tag.as_deref()).await {
+                if b.source.is_none() { continue }
+                match self.github().newest(&b).await {
                     Ok(rel) => self.db.edit(&b.id, |b| { b.latest = rel; b.checked_at = Some(now()); })?,
                     Err(e) => error = Some(e),
                 }
@@ -160,12 +208,19 @@ impl Core {
         Ok(problems)
     }
 
-    async fn install(&self, id: &str) -> R<()> {
+    /// `library` is where a new app goes. An installed one stays where it is.
+    async fn install(&self, id: &str, library: Option<String>) -> R<()> {
         let _busy = self.claim(id)?;
         let b = self.db.get(id)?;
-        let src = b.source.clone().ok_or("There is nothing to install for this box.")?;
-        let rel = self.github().release(&src, b.pinned_tag.as_deref()).await?.ok_or("This project hasn't published a release yet.")?;
-        let asset = repos::choose(&rel.assets, b.asset_match.as_deref()).cloned()
+        if b.source.is_none() { return Err("There is nothing to install for this box.".into()) }
+        if b.installed.is_none() {
+            let lib = library.unwrap_or_else(|| self.default_library());
+            self.db.edit(id, |b| b.library = Some(lib))?;
+        }
+        // Say it now, and not after a long download.
+        library::writable(&self.library_path(self.db.get(id)?.library.as_deref()))?;
+        let rel = self.github().newest(&b).await?.ok_or("This project hasn't published a release yet.")?;
+        let asset = repos::file_for(&b, &rel).cloned()
             .ok_or("This release has no download that fits this computer. You can pick a file in Settings.")?;
         self.log(id, format!("Release {}: {}", rel.tag, asset.name));
 
@@ -188,7 +243,7 @@ impl Core {
         let _ = self.app.emit("progress", json!({ "id": id, "stage": "", "done": 0, "total": 0 }));
         let sha256 = result.inspect_err(|e| self.log(id, e.clone()))?;
         let executable = self.executables(&b).into_iter().next();
-        let inst = Installed { version: rel.tag.clone(), asset: asset.name, sha256, verified, executable };
+        let inst = Installed { version: rel.tag.clone(), asset: asset.name, sha256, verified, executable, develop: rel.prerelease };
         self.log(id, format!("SHA-256 {} ({})", inst.sha256, if inst.verified { "matches the published hash" } else { "the project didn't publish a hash to compare with" }));
         self.log(id, format!("Installed {}", inst.version));
         self.db.edit(id, |b| {
@@ -231,7 +286,7 @@ impl Core {
     async fn update_many(&self, pick: impl Fn(&AppBox) -> bool) -> R<Vec<String>> {
         let mut problems = vec![];
         for b in self.db.boxes()?.into_iter().filter(|b| repos::has_update(b) && pick(b)) {
-            if let Err(e) = self.install(&b.id).await { problems.push(format!("{}: {e}", b.name)); }
+            if let Err(e) = self.install(&b.id, None).await { problems.push(format!("{}: {e}", b.name)); }
         }
         Ok(problems)
     }
@@ -251,19 +306,93 @@ impl Core {
         for kind in steamgriddb::KINDS {
             // One missing or odd image shouldn't stop the others.
             let Some(img) = steamgriddb::images(&self.http, &key, game, kind).await?.into_iter().next() else { continue };
-            if let Ok(p) = steamgriddb::fetch(&self.http, &img.url).await.and_then(|x| steamgriddb::store(&self.art_dir(id), kind, &x)) {
-                found.push((kind.to_string(), p.to_string_lossy().into_owned()));
-            }
+            if let Ok(x) = steamgriddb::fetch(&self.http, &img.url).await { found.push((kind, x, img.url)); }
         }
-        self.db.edit(id, |b| { b.sgdb_id = Some(game); b.artwork.extend(found); })?;
+        for (kind, x, url) in found { self.set_art(id, kind, &x, url)?; }
+        self.db.edit(id, |b| b.sgdb_id = Some(game))?;
         self.changed();
         Ok(())
+    }
+
+    /// Saves an image, and remembers where it came from.
+    fn set_art(&self, id: &str, kind: &str, data: &[u8], src: String) -> R<()> {
+        let p = steamgriddb::store(&self.art_dir(id), kind, data)?.to_string_lossy().into_owned();
+        self.db.edit(id, |b| { b.artwork.insert(kind.into(), p); b.art_src.insert(kind.into(), src); })
+    }
+
+    /// Adds a repo and its boxes.
+    async fn add(self: &Arc<Self>, input: &str, asset: Option<String>) -> R<()> {
+        let r = self.new_repo(input)?;
+        let mut repo = Repo { id: r.id(), owner: r.owner.clone(), name: r.name.clone(), git_ref: r.git_ref.clone(), mode: "bare".into(), title: r.name.clone(), error: None };
+        if let Some(m) = self.github().manifest(&r).await? {
+            repo.mode = "manifest".into();
+            repo.title = m.name.clone();
+            self.db.save_repo(&repo)?;
+            if let Err(e) = self.sync_manifest(&r, &m).await {
+                self.db.delete_repo(&repo.id)?;
+                return Err(e);
+            }
+            self.check(Some(&repo.id)).await?;
+        } else {
+            let rel = self.github().release(&r.full(), r.git_ref.as_deref()).await?.ok_or("This project hasn't published a release yet.")?;
+            self.db.save_repo(&repo)?;
+            self.db.insert_box(&AppBox {
+                id: repo.id.clone(), repo_id: repo.id.clone(), kind: "app".into(), name: r.name.clone(),
+                source: Some(r.full()), pinned_tag: r.git_ref.clone(),
+                asset_match: asset.map(|a| repos::pattern_for(&a, &rel.tag)),
+                sgdb_name: r.name.replace(['-', '_'], " "),
+                latest: Some(rel), checked_at: Some(now()), added_at: now(),
+                ..Default::default()
+            })?;
+        }
+        self.log_repo(&repo, true);
+        self.changed();
+        let me = self.clone();
+        tauri::async_runtime::spawn(async move {
+            for b in me.db.boxes().unwrap_or_default().iter().filter(|b| b.repo_id == repo.id) {
+                // A backup may have brought artwork already.
+                if me.db.get(&b.id).is_ok_and(|b| b.art_src.is_empty()) { let _ = me.auto_art(&b.id).await; }
+            }
+        });
+        Ok(())
+    }
+
+    /// Is there a newer OpenClient? Copies built from source don't update themselves.
+    async fn check_app(&self) -> R<()> {
+        let Some(now) = updater::current() else { return Ok(()) };
+        let list = self.github().list(updater::REPO).await?.unwrap_or_default();
+        *self.app_update.lock().unwrap() = updater::newer(list, &now, updater::kind(), std::env::consts::ARCH);
+        self.changed();
+        Ok(())
+    }
+
+    /// Reads the chosen menu sounds from disk.
+    fn load_sounds(&self) {
+        let id = self.db.setting("sound_set").unwrap_or_default();
+        let on = self.db.get(&id).ok().and_then(|b| b.module).is_some_and(|m| m.enabled);
+        let mut set = sounds::Set::new();
+        if on {
+            for e in fs::read_dir(self.data.join("sounds").join(&id)).into_iter().flatten().flatten() {
+                if let Ok(d) = fs::read(e.path()) { set.insert(e.file_name().to_string_lossy().into_owned(), d.into()); }
+            }
+        }
+        *self.custom_sounds.lock().unwrap() = set;
     }
 
     /// Starts the app and watches it in the background until it closes.
     fn launch(self: &Arc<Self>, id: &str, extra: &[String]) -> R<()> {
         if self.busy.lock().unwrap().contains(id) { return Err("Wait until the update is finished.".into()) }
-        if !self.running.lock().unwrap().insert(id.into()) { return Err("It's already running.".into()) }
+        if !self.running.lock().unwrap().insert(id.into()) {
+            if extra.is_empty() { return Err("It's already running.".into()) }
+            // A module wants something from an app that's already open. Apps like PrismLauncher pass
+            // that on to their open window and then close, so there's nothing for us to keep track of.
+            let mut child = runner::launch(&self.db.get(id)?, &self.dir(id).current(), extra)?;
+            for out in [child.stdout.take().map(|x| Box::new(x) as Box<dyn std::io::Read + Send>), child.stderr.take().map(|x| Box::new(x) as _)].into_iter().flatten() {
+                std::thread::spawn(move || for _ in BufReader::new(out).split(b'\n').map_while(Result::ok) {});
+            }
+            std::thread::spawn(move || child.wait());
+            return Ok(());
+        }
         let started = self.db.get(id).and_then(|b| runner::launch(&b, &self.dir(id).current(), extra).map(|c| (b, c)));
         let (b, mut child) = started.inspect_err(|_| { self.running.lock().unwrap().remove(id); })?;
         self.db.edit(id, |b| b.last_played = Some(now()))?;
@@ -278,12 +407,29 @@ impl Core {
         }
         let (me, id, t) = (self.clone(), id.to_string(), Instant::now());
         std::thread::spawn(move || {
-            let ok = child.wait().is_ok_and(|s| s.success());
+            // Count the seconds, and save them every minute so that a crash or power cut costs you little.
+            let (mut unsaved, mut tick) = (0f64, Instant::now());
+            let save = |unsaved: &mut f64| {
+                let whole = unsaved.floor();
+                if whole >= 1.0 && me.db.edit(&id, |b| *b.playtime.entry(me.device.clone()).or_default() += whole as u64).is_ok() { *unsaved -= whole; }
+            };
+            let ok = loop {
+                match child.try_wait() { Ok(Some(s)) => break s.success(), Err(_) => break false, Ok(None) => {} }
+                std::thread::sleep(Duration::from_millis(500));
+                // A long gap means the computer was asleep. That isn't playing.
+                let gap = tick.elapsed().as_secs_f64();
+                tick = Instant::now();
+                if gap < 10.0 { unsaved += gap; }
+                if unsaved >= 60.0 { save(&mut unsaved); }
+            };
+            unsaved += tick.elapsed().as_secs_f64().min(1.0);
+            save(&mut unsaved);
             me.running.lock().unwrap().remove(&id);
             let secs = t.elapsed().as_secs();
             me.log(&id, format!("Closed after {secs} s{}", if ok { "" } else { " with an error" }));
             let _ = me.app.emit("ended", json!({ "id": id, "name": b.name, "failed": !ok && secs < 20, "canRollback": b.can_go_back() }));
             me.changed();
+            me.sync_later(Some(id));
         });
         Ok(())
     }
@@ -301,7 +447,10 @@ fn get_state(c: St) -> R<Value> {
     let (busy, running) = (c.busy.lock().unwrap().clone(), c.running.lock().unwrap().clone());
     let boxes: R<Vec<Value>> = c.db.boxes()?.into_iter().map(|b| {
         let mut v = serde_json::to_value(&b).map_err(|e| e.to_string())?;
-        let file = b.latest.as_ref().and_then(|l| repos::choose(&l.assets, b.asset_match.as_deref())).map(|a| a.name.clone());
+        let file = b.latest.as_ref().and_then(|l| repos::file_for(&b, l)).map(|a| a.name.clone());
+        v["played"] = json!(b.played());
+        v["folder"] = json!(b.installed.as_ref().map(|_| c.dir(&b.id).0));
+        v["save_folders"] = json!(c.save_folders(&b).iter().map(|f| &f.root).collect::<Vec<_>>());
         v["files"] = json!(b.latest.as_ref().map(installable).unwrap_or_default());
         v["has_update"] = json!(repos::has_update(&b));
         v["file"] = json!(file);
@@ -317,6 +466,14 @@ fn get_state(c: St) -> R<Value> {
         "boxes": boxes?, "repos": c.db.repos()?, "os": OS,
         "keys": { "sgdb": c.key(SGDB_KEY).is_some(), "github": c.key(GITHUB_KEY).is_some() },
         "checkOnStart": c.auto_check(),
+        "libraries": c.libraries(), "libraryDefault": c.default_library(),
+        "sound": { "on": c.sound_on(), "volume": c.volume(), "set": c.db.setting("sound_set").unwrap_or_default() },
+        "backup": { "folder": c.backup_folder(), "last": c.db.setting("last_sync").and_then(|s| serde_json::from_str::<Value>(&s).ok()) },
+        "app": {
+            "version": updater::current().unwrap_or_else(|| concat!("v", env!("CARGO_PKG_VERSION"), ", built from source").into()),
+            "canUpdate": updater::current().is_some(), "byHand": updater::kind() == updater::Kind::Deb,
+            "update": c.app_update.lock().unwrap().as_ref().map(|(r, a)| json!({ "tag": r.tag, "size": a.size, "page": r.page })),
+        },
         "lastCheck": c.db.setting("last_check").and_then(|s| s.parse::<i64>().ok()),
     }))
 }
@@ -327,6 +484,8 @@ struct Patch {
     appearance: Option<Appearance>,
     favorite: Option<bool>,
     module_settings: Option<Value>,
+    no_backup: Option<bool>,
+    save_dirs: Option<std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>>,
 }
 
 #[tauri::command]
@@ -339,6 +498,9 @@ fn edit_box(c: St, id: String, patch: Patch) -> R<()> {
         if let Some(x) = patch.settings { b.settings = x }
         if let Some(x) = patch.appearance { b.appearance = x }
         if let Some(x) = patch.favorite { b.favorite = x }
+        if let Some(x) = patch.no_backup { b.no_backup = x }
+        if let Some(x) = patch.save_dirs { b.save_dirs = x }
+        b.changed_at = now();
         if let (Some(x), Some(m)) = (patch.module_settings, &mut b.module) { m.settings = x }
     })?;
     c.changed();
@@ -396,44 +558,26 @@ async fn preview_repo(c: St<'_>, input: String) -> R<Value> {
 
 #[tauri::command]
 async fn add_repo(c: St<'_>, input: String, asset: Option<String>) -> R<()> {
-    let r = c.new_repo(&input)?;
-    let mut repo = Repo { id: r.id(), owner: r.owner.clone(), name: r.name.clone(), git_ref: r.git_ref.clone(), mode: "bare".into(), title: r.name.clone(), error: None };
-
-    if let Some(m) = c.github().manifest(&r).await? {
-        repo.mode = "manifest".into();
-        repo.title = m.name.clone();
-        c.db.save_repo(&repo)?;
-        if let Err(e) = c.sync_manifest(&r, &m).await {
-            c.db.delete_repo(&repo.id)?;
-            return Err(e);
-        }
-        c.check(Some(&repo.id)).await?;
-    } else {
-        let rel = c.github().release(&r.full(), r.git_ref.as_deref()).await?.ok_or("This project hasn't published a release yet.")?;
-        c.db.save_repo(&repo)?;
-        c.db.insert_box(&AppBox {
-            id: repo.id.clone(), repo_id: repo.id.clone(), kind: "app".into(), name: r.name.clone(),
-            source: Some(r.full()), pinned_tag: r.git_ref.clone(),
-            asset_match: asset.map(|a| repos::pattern_for(&a, &rel.tag)),
-            sgdb_name: r.name.replace(['-', '_'], " "),
-            latest: Some(rel), checked_at: Some(now()), added_at: now(),
-            ..Default::default()
-        })?;
-    }
-    c.changed();
-    let c = c.inner().clone();
-    tauri::async_runtime::spawn(async move {
-        for b in c.db.boxes().unwrap_or_default().iter().filter(|b| b.repo_id == repo.id) { let _ = c.auto_art(&b.id).await; }
-    });
+    c.add(&input, asset).await?;
+    c.sync_later(None);
     Ok(())
 }
 
 #[tauri::command]
 async fn remove_repo(c: St<'_>, id: String) -> R<()> {
+    // Make sure the newest saves are in the backup before they're deleted here.
+    c.sync(None).await?;
     let boxes: Vec<_> = c.db.boxes()?.into_iter().filter(|b| b.repo_id == id).collect();
     let _busy = boxes.iter().map(|b| c.claim(&b.id)).collect::<R<Vec<_>>>()?;
-    for b in &boxes { delete_dirs(&[c.dir(&b.id).0, c.art_dir(&b.id)])?; }
-    c.db.delete_repo(&id)
+    for b in &boxes {
+        delete_dirs(&[c.dir(&b.id).0, c.art_dir(&b.id), c.data.join("sounds").join(&b.id)])?;
+        for k in ["saves", "synced"] { c.db.set_setting(&format!("{k}:{}", b.id), "")?; }
+    }
+    if let Some(r) = c.db.repos()?.iter().find(|r| r.id == id) { c.log_repo(r, false); }
+    c.db.delete_repo(&id)?;
+    c.load_sounds();
+    c.sync_later(None);
+    Ok(())
 }
 
 fn delete_dirs(dirs: &[PathBuf]) -> R<()> {
@@ -447,7 +591,37 @@ async fn check_updates(c: St<'_>, repo: Option<String>) -> R<Vec<String>> { c.ch
 // ---------------------------------------------------------------- commands: apps
 
 #[tauri::command]
-async fn install_box(c: St<'_>, id: String) -> R<()> { c.install(&id).await }
+async fn install_box(c: St<'_>, id: String, library: Option<String>) -> R<()> {
+    let new = c.db.get(&id)?.installed.is_none();
+    c.install(&id, library).await?;
+    if new { c.sync(Some(&id)).await.map(|_| ()) } else { Ok(()) }
+}
+
+/// Turns develop versions on or off for one app. `repo` is where they're published; empty = find out.
+#[tauri::command]
+async fn set_develop(c: St<'_>, id: String, on: bool, repo: Option<String>) -> R<()> {
+    let mut b = c.db.get(&id)?;
+    let src = b.source.clone().ok_or("This box has nothing to install.")?;
+    b.prerelease = on;
+    if on {
+        match repo.as_deref().map(str::trim) {
+            Some(r) if !r.is_empty() => b.develop_repo = RepoRef::parse(r)?.full(),
+            Some(_) => b.develop_repo = c.github().develop_repo(&src).await?,
+            None if b.develop_repo.is_empty() => b.develop_repo = c.github().develop_repo(&src).await?,
+            None => {}
+        }
+    }
+    let latest = c.github().newest(&b).await?;
+    c.db.edit(&id, |x| {
+        x.prerelease = on;
+        x.develop_repo = b.develop_repo;
+        x.latest = latest;
+        x.checked_at = Some(now());
+        x.changed_at = now();
+    })?;
+    c.changed();
+    Ok(())
+}
 
 #[tauri::command]
 async fn update_all(c: St<'_>) -> R<Vec<String>> {
@@ -472,6 +646,7 @@ async fn rollback_box(c: St<'_>, id: String) -> R<()> {
 
 #[tauri::command]
 async fn uninstall_box(c: St<'_>, id: String) -> R<()> {
+    c.sync(Some(&id)).await?;
     let _busy = c.claim(&id)?;
     delete_dirs(&[c.dir(&id).0])?;
     c.db.edit(&id, |b| { b.installed = None; b.previous = None; b.trusted = false; b.settings.executable = None; })
@@ -484,6 +659,7 @@ async fn launch_box(c: St<'_>, id: String, confirmed: bool) -> R<bool> {
         if !confirmed { return Ok(false) }
         c.db.edit(&id, |b| b.trusted = true)?;
     }
+    c.sync_before_play(&id).await;
     c.launch(&id, &[])?;
     Ok(true)
 }
@@ -491,7 +667,7 @@ async fn launch_box(c: St<'_>, id: String, confirmed: bool) -> R<bool> {
 /// Remembers which release file to use, now and for future versions.
 #[tauri::command]
 fn choose_file(c: St, id: String, asset: String) -> R<()> {
-    c.db.edit(&id, |b| if let Some(l) = &b.latest { b.asset_match = Some(repos::pattern_for(&asset, &l.tag)) })?;
+    c.db.edit(&id, |b| if let Some(l) = &b.latest { b.asset_match = Some(repos::pattern_for(&asset, &l.tag)); b.changed_at = now(); })?;
     c.changed();
     Ok(())
 }
@@ -521,19 +697,18 @@ async fn art_images(c: St<'_>, game: i64, kind: String) -> R<Vec<steamgriddb::Im
 async fn art_set(c: St<'_>, id: String, kind: String, url: Option<String>, path: Option<String>, game: Option<i64>) -> R<()> {
     c.db.get(&id)?;
     if !steamgriddb::KINDS.contains(&kind.as_str()) { return Err("Unknown artwork type.".into()) }
-    let bytes = match (url, path) {
-        (Some(u), _) => Some(steamgriddb::fetch(&c.http, &u).await?),
-        (_, Some(p)) => Some(fs::read(p).map_err(|e| format!("Can't open that image: {e}"))?),
-        _ => None,
-    };
-    let saved = match bytes {
-        Some(b) => Some(steamgriddb::store(&c.art_dir(&id), &kind, &b)?.to_string_lossy().into_owned()),
-        None => { steamgriddb::clear(&c.art_dir(&id), &kind); None }
-    };
-    c.db.edit(&id, |b| {
-        match saved { Some(p) => { b.artwork.insert(kind, p); } None => { b.artwork.remove(&kind); } }
-        if game.is_some() { b.sgdb_id = game }
-    })?;
+    match (url, path) {
+        (Some(u), _) => c.set_art(&id, &kind, &steamgriddb::fetch(&c.http, &u).await?, u)?,
+        (_, Some(p)) => {
+            let data = fs::read(p).map_err(|e| format!("Can't open that image: {e}"))?;
+            c.set_art(&id, &kind, &data, format!("file:{}", installer::sha256(&data)))?;
+        }
+        _ => {
+            steamgriddb::clear(&c.art_dir(&id), &kind);
+            c.db.edit(&id, |b| { b.artwork.remove(&kind); b.art_src.remove(&kind); })?;
+        }
+    }
+    c.db.edit(&id, |b| { if game.is_some() { b.sgdb_id = game } b.changed_at = now(); })?;
     c.changed();
     Ok(())
 }
@@ -547,6 +722,11 @@ fn module_enable(c: St, id: String, on: bool, sha256: String) -> R<()> {
         Some(m) if !on || m.code_sha256 == sha256 => { m.enabled = on; Ok(()) }
         _ => Err("The module changed in the meantime. Look at it again first.".to_string()),
     })??;
+    // Turned on a module with sounds? Then you probably want to hear them.
+    let has_sounds = c.db.get(&id)?.module.is_some_and(|m| !m.def.sounds.is_empty());
+    let current = c.db.setting("sound_set").unwrap_or_default();
+    if has_sounds && (on || current == id) { c.db.set_setting("sound_set", if on { &id } else { "" })?; }
+    c.load_sounds();
     c.changed();
     Ok(())
 }
@@ -557,6 +737,12 @@ async fn module_rpc(c: St<'_>, id: String, method: String, params: Value) -> R<V
     let m = b.module.as_ref().ok_or("This box has no module.")?;
     match rpc::handle(m, &c.dir(&id).current(), &method, &params)? {
         rpc::Reply::Value(v) => Ok(v),
+        rpc::Reply::Fetch(url) => modnet::fetch(m, &url).await,
+        rpc::Reply::Download(d) => c.module_download(&b, m, d).await,
+        rpc::Reply::Import(i) => c.module_import(&b, m, i).await,
+        rpc::Reply::Files => Ok(c.module_files(&b, m)),
+        rpc::Reply::Remove { root, path } => c.module_remove(&b, m, &root, &path),
+        rpc::Reply::OpenUrl(u) => open_url(&u).map(|_| json!(true)),
         rpc::Reply::Spawn(args) => {
             if !b.trusted { return Err("Launch the app yourself once first.".into()) }
             c.launch(&id, &args).map(|_| json!(true))
@@ -600,6 +786,130 @@ fn module_page(c: &Core, path: &str) -> Option<String> {
     Some(format!("<!doctype html><meta charset=utf-8><script>{}</script><script>{code}\n</script>", include_str!("module_bridge.js")))
 }
 
+/// Opens a web page in your normal browser.
+fn open_url(url: &str) -> R<()> {
+    for mut c in open::commands(url) {
+        runner::clean_env(&mut c);
+        c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+        if let Ok(mut child) = c.spawn() { std::thread::spawn(move || child.wait()); return Ok(()) }
+    }
+    Err("Couldn't open your browser.".into())
+}
+
+// ---------------------------------------------------------------- commands: storage
+
+#[tauri::command]
+async fn library_add(c: St<'_>, path: String) -> R<()> {
+    let path = library::from_choice(&PathBuf::from(path))?;
+    let mut all = c.libraries();
+    if all.iter().any(|l| l.path == path) { return Err("That location is already in the list.".into()) }
+    all.push(Library { id: sync::new_id(), path });
+    c.save_libraries(&all)?;
+    c.changed();
+    Ok(())
+}
+
+#[tauri::command]
+fn library_default(c: St, id: String) -> R<()> {
+    if !c.libraries().iter().any(|l| l.id == id) { return Err("That location is gone.".into()) }
+    c.db.set_setting("library_default", &id)?;
+    c.changed();
+    Ok(())
+}
+
+/// Only takes it off the list. It has to be empty, so this never deletes anything.
+#[tauri::command]
+fn library_remove(c: St, id: String) -> R<()> {
+    let mut all = c.libraries();
+    if id == library::MAIN { return Err("The first location can't be removed.".into()) }
+    let used = c.db.boxes()?.iter().filter(|b| b.installed.is_some() && b.library.as_deref() == Some(&id)).count();
+    if used > 0 { return Err(format!("There are still {used} apps in it. Move them first.")) }
+    all.retain(|l| l.id != id);
+    c.save_libraries(&all)?;
+    if c.default_library() == id { c.db.set_setting("library_default", library::MAIN)?; }
+    c.changed();
+    Ok(())
+}
+
+#[tauri::command]
+async fn move_box(c: St<'_>, id: String, library: String) -> R<()> {
+    let _busy = c.claim(&id)?;
+    let to = c.libraries().into_iter().find(|l| l.id == library).ok_or("That location is gone.")?;
+    library::writable(&to.path)?;
+    let (from, to) = (c.dir(&id).0, to.path.join(&id));
+    if from == to { return Ok(()) }
+    let _ = c.app.emit("progress", json!({ "id": id, "stage": "Moving", "done": 0, "total": 0 }));
+    let done = tokio::task::spawn_blocking(move || library::move_dir(&from, &to)).await.map_err(|e| e.to_string())?;
+    let _ = c.app.emit("progress", json!({ "id": id, "stage": "", "done": 0, "total": 0 }));
+    // Look where it is now: it can be moved and still give an error about the old copy.
+    if c.libraries().iter().find(|l| l.id == library).is_some_and(|l| l.path.join(&id).join("current").exists()) { c.db.edit(&id, |b| b.library = Some(library))?; }
+    done
+}
+
+// ---------------------------------------------------------------- commands: backup
+
+#[tauri::command]
+async fn cloud_folders() -> Vec<sync::Suggestion> { tokio::task::spawn_blocking(sync::cloud_folders).await.unwrap_or_default() }
+
+#[tauri::command]
+async fn backup_inspect(folder: String) -> R<Value> {
+    tokio::task::spawn_blocking(move || backup::inspect(&PathBuf::from(folder))).await.map_err(|e| e.to_string())?
+}
+
+/// Starts backing up to a folder, and gets what's already there. None = stop; the backup itself stays.
+#[tauri::command]
+async fn backup_set(c: St<'_>, folder: Option<String>) -> R<()> {
+    let old = c.db.setting(backup::SETTING).unwrap_or_default();
+    c.db.set_setting(backup::SETTING, folder.as_deref().unwrap_or(""))?;
+    c.db.set_setting("last_sync", "")?;
+    if folder.is_some() {
+        if let Err(e) = c.sync(None).await { c.db.set_setting(backup::SETTING, &old)?; c.changed(); return Err(e) }
+    }
+    c.changed();
+    Ok(())
+}
+
+#[tauri::command]
+async fn backup_now(c: St<'_>) -> R<()> { c.sync(None).await.map(|_| ()) }
+
+// ---------------------------------------------------------------- commands: sound, OpenClient itself
+
+#[tauri::command]
+fn play_sound(c: St, name: String) { if c.sound_on() { c.sounds.play(&name, &c.custom_sounds.lock().unwrap(), c.volume()); } }
+
+#[tauri::command]
+fn set_sound(c: St, on: Option<bool>, volume: Option<u8>, set: Option<String>) -> R<()> {
+    if let Some(x) = on { c.db.set_setting("sound_on", if x { "1" } else { "0" })?; }
+    if let Some(x) = volume { c.db.set_setting("sound_volume", &x.min(100).to_string())?; }
+    if let Some(x) = set { c.db.set_setting("sound_set", &x)?; c.load_sounds(); }
+    c.changed();
+    Ok(())
+}
+
+#[tauri::command]
+async fn app_check(c: St<'_>) -> R<()> { c.check_app().await }
+
+/// Downloads the new OpenClient, puts it in place and starts it.
+#[tauri::command]
+async fn app_update(c: St<'_>) -> R<()> {
+    let (rel, asset) = c.app_update.lock().unwrap().clone().ok_or("OpenClient is already up to date.")?;
+    if updater::kind() == updater::Kind::Deb { return open_url(&rel.page) }
+    let idle = || if c.busy.lock().unwrap().is_empty() && c.running.lock().unwrap().is_empty() { Ok(()) } else { Err("Close your apps and wait for downloads to finish first.".to_string()) };
+    idle()?;
+    let want = asset.digest.as_deref().and_then(|d| d.strip_prefix("sha256:")).ok_or("GitHub gives no fingerprint for this file, so it can't be checked.")?.to_string();
+    let file = c.data.join("downloads").join(repos::slug(&rel.tag)).join(&asset.name);
+    installer::download(&c.http, &asset, &file, &|done, total| { let _ = c.app.emit("progress", json!({ "id": "openclient", "stage": "Downloading", "done": done, "total": total })); }).await?;
+    if !installer::sha256_file(&file)?.eq_ignore_ascii_case(&want) {
+        let _ = fs::remove_file(&file);
+        return Err("The download is damaged or was changed: its SHA-256 doesn't match. Nothing was updated.".into());
+    }
+    idle()?; // you may have started something while it was downloading
+    let _ = c.sync(None).await;
+    updater::apply(&file, updater::kind())?;
+    c.app.exit(0);
+    Ok(())
+}
+
 // ---------------------------------------------------------------- start
 
 pub fn run() {
@@ -621,14 +931,40 @@ pub fn run() {
             let data = test_dir.map(PathBuf::from).unwrap_or(app.path().data_dir()?.join("openclient"));
             fs::create_dir_all(data.join("artwork"))?;
             app.asset_protocol_scope().allow_directory(data.join("artwork"), true)?;
+            let db = Db::open(&data.join("openclient.db"))?;
+            let device = db.setting("device").unwrap_or_else(sync::new_id);
+            db.set_setting("device", &device)?;
             let core = Arc::new(Core {
-                app: h.clone(),
-                db: Db::open(&data.join("openclient.db"))?,
+                app: h.clone(), db, device,
+                sounds: sounds::Sounds::start(), custom_sounds: Default::default(), app_update: Default::default(), syncing: Default::default(),
                 http: reqwest::Client::builder().user_agent(concat!("OpenClient/", env!("CARGO_PKG_VERSION")))
                     .connect_timeout(Duration::from_secs(15)).build()?,
                 data, keys: Default::default(), busy: Default::default(), running: Default::default(),
                 offers: Default::default(), checking: Default::default(), wake: Default::default(),
             });
+            // First start: choose where apps go. Later starts: use what's in the settings.
+            let mut libs = core.libraries();
+            let next_to = if cfg!(debug_assertions) { None } else { library::install_dir() };
+            if libs.is_empty() {
+                let path = library::default_path(next_to, &core.data);
+                fs::create_dir_all(&path)?;
+                libs.push(Library { id: library::MAIN.into(), path: path.clone() });
+                let old = core.data.join("apps");
+                if old.is_dir() && !library::adopt_old(&old, &path) {
+                    // They're on another drive. Leave them there, as a second location.
+                    libs.push(Library { id: "old".into(), path: old });
+                    let moved = |b: &AppBox| path.join(&b.id).exists();
+                    for b in core.db.boxes()? { if b.installed.is_some() && !moved(&b) { core.db.edit(&b.id, |b| b.library = Some("old".into()))?; } }
+                }
+                core.save_libraries(&libs)?;
+            } else if !libs[0].path.exists() {
+                // You moved the OpenClient folder, and the apps came along.
+                if let Some(p) = next_to.map(|d| d.join(library::FOLDER)).filter(|p| p.is_dir()) { libs[0].path = p; core.save_libraries(&libs)?; }
+            }
+            updater::clean();
+            // Installers of OpenClient itself. App downloads are loose files here, and those can still be continued.
+            for e in fs::read_dir(core.data.join("downloads")).into_iter().flatten().flatten() { if e.path().is_dir() { let _ = fs::remove_dir_all(e.path()); } }
+            core.load_sounds();
             for b in core.db.boxes()? { if b.installed.is_some() { core.dir(&b.id).recover(); } }
             app.manage(core.clone());
 
@@ -644,11 +980,18 @@ pub fn run() {
                     if let Ok(Some(k)) = tokio::task::spawn_blocking(move || secrets::load(&dir, name)).await { core.keys.lock().unwrap().insert(name, k); }
                 }
                 core.changed();
+                // Saves from your other computers can arrive at any moment, so look every 15 minutes.
+                let me = core.clone();
+                tauri::async_runtime::spawn(async move { loop {
+                    let _ = me.sync(None).await;
+                    tokio::time::sleep(Duration::from_secs(15 * 60)).await;
+                } });
                 loop {
                     if core.auto_check() {
                         // Restarting often shouldn't eat up GitHub's hourly limit.
                         let last = core.db.setting("last_check").and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
                         if now() - last > 30 * 60 { let _ = core.check(None).await; }
+                        let _ = core.check_app().await;
                         let _ = core.update_many(|b| b.settings.auto_update).await;
                     }
                     let _ = tokio::time::timeout(Duration::from_secs(6 * 3600), core.wake.notified()).await;
@@ -659,7 +1002,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_state, edit_box, set_check_on_start, set_key, preview_repo, add_repo, remove_repo, check_updates,
             install_box, update_all, rollback_box, uninstall_box, launch_box, choose_file, launch_options,
-            art_auto, art_search, art_images, art_set, module_enable, module_rpc, run_script
+            art_auto, art_search, art_images, art_set, module_enable, module_rpc, run_script,
+            set_develop, library_add, library_default, library_remove, move_box, cloud_folders, backup_inspect, backup_set, backup_now,
+            play_sound, set_sound, app_check, app_update
         ])
         .run(tauri::generate_context!())
         .expect("OpenClient couldn't start");

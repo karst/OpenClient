@@ -5,9 +5,20 @@ Add `"$schema"` with the address of [openclient-repo.schema.json](../schemas/ope
 
 Each entry becomes a box. `source` says what to install, and `module` adds its own screens. Both are optional.
 
+If the project publishes snapshots in another repo, name it in `source.develop_repo`. The "Develop versions" switch then uses it.
+
+`backup` says which files are saves, when the app keeps them outside its own folder or mixes them with downloads:
+
+```json
+"backup": {
+  "folders": { "user": { "windows": ["{documents}/MyGame"], "linux": ["~/.config/MyGame"] } },
+  "include": ["save/**", "track/**"]
+}
+```
+
 ## Modules
 
-A module is one JavaScript file. It runs in a sealed frame: no internet, no files, no access to OpenClient's page.
+A module is one JavaScript file. It runs in a sealed frame: no internet, no files, no access to OpenClient's page. For those it asks OpenClient, which checks the permissions you approved.
 It can't draw by itself. It describes what it wants, and OpenClient draws that in its own style, so it works with a controller right away.
 
 ```js
@@ -17,14 +28,16 @@ openclient.render({
   tabs: [{ id: "mods", title: "Mods", blocks: [
     { type: "heading", text: "Your mods" },
     { type: "text", text: "Pick one to start." },
-    { type: "list", id: "play", items: [{ id: "a", title: "Mod A", subtitle: "1.0", action: "Play" }] },
+    { type: "list", id: "play", items: [{ id: "a", title: "Mod A", subtitle: "1.0", action: "Play", more: [{ id: "remove", label: "Remove" }] }] },
+    { type: "input", id: "search", label: "Search", value: "" },
+    { type: "select", id: "sort", label: "Sort by", value: "new", options: [{ id: "new", title: "Newest" }] },
     { type: "toggle", id: "beta", label: "Beta versions", value: false },
     { type: "progress", label: "Syncing", value: 0.4 },
     { type: "button", id: "refresh", label: "Refresh" },
   ] }],
 });
 
-openclient.on("action", ({ id, item, value }) => { /* a button, list item or toggle was used */ });
+openclient.on("action", ({ id, item, value, action }) => { /* something was used. "action" is the id of a button from "more" */ });
 openclient.on("refresh", () => { /* settings changed, or the app was installed, started or closed */ });
 ```
 
@@ -38,9 +51,32 @@ openclient.on("refresh", () => { /* settings changed, or the app was installed, 
 | `system.info` | none | `{ os }` |
 | `fs.list { root, path }` | `fs:<root>_read` | `[{ name, dir }]`, or `null` if the folder doesn't exist |
 | `fs.readText { root, path }` | `fs:<root>_read` | The file's text, up to 1 MB |
-| `process.launch { args }` | `process:spawn` | Starts this box's own app |
+| `fs.download { url, root, path, sha256, sha512, unpack, ref }` | `net:<host>` and `fs:<root>_write` | Saves a file and returns the new paths. The hashes are optional. With `unpack: ["park"]`, `path` is a folder and only those types come out of the zip |
+| `fs.rename { root, from, to }` | `fs:<root>_write` | Never overwrites |
+| `fs.remove { root, path }` | `fs:<root>_write` | Only for files this module downloaded |
+| `fs.import { root, path, types }` | `fs:<root>_write` | Lets the user pick a file, and copies it into the folder `path` |
+| `files.list` | none | Everything this module downloaded: `[{ root, path, url, ref, here }]`. `here` is false after a restore: download it again |
+| `net.fetch { url }` | `net:<host>` | The page's text, up to 5 MB. Only https |
+| `ui.openUrl { url }` | `net:<host>` | Opens the page in the user's browser |
+| `process.launch { args }` | `process:spawn` | Starts this box's own app. `{name}` in an argument becomes the full path of that folder |
 | `steamos.deckyStatus` | `steamos:decky:status` | `{ supported, installed, version }` |
 | `steamos.offerScript { id }` | `steamos:scripts` | Shows a declared script to the user, who decides |
 
+Files from `fs.download` are left out of backups, because they can be downloaded again. `ref` is a note to yourself about how.
+Programs (`.exe`, `.sh` and so on) are always refused.
+
 Folders and scripts must be listed under `paths` and `scripts` in the manifest, so the user sees them before saying yes.
 If the code, permissions, folders or scripts change, the module turns off until the user approves it again.
+
+## Sounds
+
+A module can replace the menu sounds, with or without code of its own. Leave out the ones you don't want to change.
+
+```json
+"module": {
+  "permissions": [],
+  "sounds": { "move": "sounds/move.wav", "select": "sounds/select.wav" }
+}
+```
+
+The names are `move`, `select`, `back`, `tab`, `toggle`, `launch`, `done` and `error`. Use .wav or .ogg files of at most 1 MB.

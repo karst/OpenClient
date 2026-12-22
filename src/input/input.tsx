@@ -1,6 +1,7 @@
 // One input system for keyboard, mouse and controller. All of them end up as the same few actions.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { play, soundOf } from "../sound";
 import { pickNext, type Dir } from "./nav";
 
 export type Action = "back" | "menu" | "filter" | "filterBack" | "sort" | "art" | "options" | "search";
@@ -33,9 +34,10 @@ function move(dir: Dir) {
   }
   const others = all.filter((e) => e !== now);
   const i = pickNext(now.getBoundingClientRect(), others.map((e) => e.getBoundingClientRect()), dir);
-  if (i >= 0) show(others[i]);
+  if (i >= 0) { show(others[i]); play("move"); }
 }
-const send = (a: Action) => top()?.on(a);
+const ACTION_SOUND = { back: "back", menu: "select", filter: "tab", filterBack: "tab", sort: "tab", art: "select", options: "select", search: "select" } as const;
+const send = (a: Action) => { play(ACTION_SOUND[a]); top()?.on(a); };
 
 const ARROWS: Record<string, Dir> = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
 const KEYS: Record<string, Action> = { Escape: "back", F1: "menu", F2: "filter", F3: "sort", F4: "art", F6: "options", F7: "search" };
@@ -62,7 +64,7 @@ export function useInput(): Mode {
         // Keep Tab inside the open window.
         const t = targets(), i = t.indexOf(el as HTMLElement);
         e.preventDefault();
-        if (t.length) show(t[(i + (e.shiftKey ? -1 : 1) + t.length) % t.length]);
+        if (t.length) { show(t[(i + (e.shiftKey ? -1 : 1) + t.length) % t.length]); play("move"); }
       } else if ((e.ctrlKey || e.metaKey) && e.key === "f") { e.preventDefault(); send("search"); }
     };
     // Moving the mouse over something focuses it, so mouse and controller never disagree.
@@ -71,7 +73,12 @@ export function useInput(): Mode {
       toKeyboard();
       if (isField(document.activeElement)) return;
       const el = (e.target as Element).closest?.<HTMLElement>("[data-f]");
-      if (el && el !== document.activeElement && top()?.el.contains(el)) el.focus({ preventScroll: true });
+      if (el && el !== document.activeElement && top()?.el.contains(el)) { el.focus({ preventScroll: true }); play("move"); }
+    };
+    // Mouse, Enter and the A button all end up as a click, so one place is enough for their sound.
+    const click = (e: MouseEvent) => {
+      const el = (e.target as Element).closest?.("[data-f]"), sound = el && soundOf(el);
+      if (sound) play(sound);
     };
     const menu = (e: MouseEvent) => {
       if (isField(e.target as Element)) return;
@@ -95,6 +102,7 @@ export function useInput(): Mode {
     addEventListener("focusin", remember);
     addEventListener("keydown", key);
     addEventListener("mousemove", hover);
+    addEventListener("click", click, true);
     addEventListener("contextmenu", menu);
     const pad = listen<{ button: string; style: Mode }>("pad", ({ payload: { button, style } }) => {
       setMode(style);
@@ -108,7 +116,7 @@ export function useInput(): Mode {
     return () => {
       watch.disconnect();
       removeEventListener("focusin", remember);
-      removeEventListener("keydown", key); removeEventListener("mousemove", hover); removeEventListener("contextmenu", menu);
+      removeEventListener("keydown", key); removeEventListener("mousemove", hover); removeEventListener("click", click, true); removeEventListener("contextmenu", menu);
       pad.then((off) => off());
     };
   }, []);

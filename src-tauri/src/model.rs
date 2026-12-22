@@ -1,6 +1,7 @@
 //! The shapes of the data that travels between SQLite, Rust and the React UI.
 //! `#[derive(Serialize, Deserialize)]` lets serde turn a struct into JSON and back for us.
 
+use crate::sync::Timed;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -33,6 +34,12 @@ pub struct Release {
     pub tag: String,
     pub page: String,
     pub assets: Vec<Asset>,
+    /// A test version, such as a beta, snapshot or nightly.
+    #[serde(default)]
+    pub prerelease: bool,
+    /// When it was published, like "2026-12-21T20:15:00Z". Text in this form sorts by date.
+    #[serde(default)]
+    pub date: String,
 }
 
 /// What is unpacked on disk for a box.
@@ -44,6 +51,9 @@ pub struct Installed {
     /// True when the hash was compared with one that the project published.
     pub verified: bool,
     pub executable: Option<String>,
+    /// A develop version, from before you switched back to normal releases.
+    #[serde(default)]
+    pub develop: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -72,7 +82,7 @@ impl Default for BoxSettings {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Appearance {
     pub tint: Option<String>,
@@ -119,10 +129,60 @@ pub struct AppBox {
     pub appearance: Appearance,
     /// grid / hero / logo / icon -> file on disk
     pub artwork: BTreeMap<String, String>,
+    /// Where each image came from: "https://..." or "file:<sha256>.<type>" for your own.
+    pub art_src: BTreeMap<String, String>,
     pub module: Option<Module>,
+
+    /// Which storage location it's in. None = the main one.
+    pub library: Option<String>,
+    /// computer -> seconds played there
+    pub playtime: BTreeMap<String, u64>,
+    /// Also offer betas, snapshots and nightlies.
+    pub prerelease: bool,
+    /// Some projects publish those in another repo ("owner/name"). Empty = the same repo.
+    pub develop_repo: String,
+    /// Don't back up this app's saves.
+    pub no_backup: bool,
+    /// Save folders the user added: name -> system -> path
+    pub save_dirs: BTreeMap<String, BTreeMap<String, String>>,
+    /// Save folders and rules from the repo's manifest.
+    pub backup: BackupDef,
+    /// Files that the module downloaded: "folder/path" -> where from
+    pub fetched: BTreeMap<String, Timed<Fetched>>,
+    /// When the settings last changed, so that sync knows which computer has the newest ones.
+    pub changed_at: i64,
+}
+
+/// A file that a module downloaded. It can be downloaded again, so backups skip it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Fetched {
+    pub root: String,
+    pub path: String,
+    pub url: String,
+    pub sha256: String,
+    /// A note from the module to itself, so it knows how to get this file again.
+    #[serde(rename = "ref")]
+    pub reference: Value,
+    pub gone: bool,
+}
+
+/// The "backup" part of openclient-repo.json.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BackupDef {
+    /// name -> system -> list of paths. The first one that exists is used.
+    pub folders: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    /// Only files that match one of these. Empty = everything.
+    pub include: Vec<String>,
+    pub exclude: Vec<String>,
+    /// Leave out the app's own folder.
+    pub skip_app_folder: bool,
 }
 
 impl AppBox {
+    pub fn played(&self) -> u64 { self.playtime.values().sum() }
+
     /// Is there an older version to fall back on? Not if the kept one is the one the user went back from.
     pub fn can_go_back(&self) -> bool {
         self.previous.as_ref().is_some_and(|p| self.skipped.as_ref() != Some(&p.version))
@@ -152,6 +212,8 @@ pub struct ModuleDef {
     pub paths: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     pub scripts: Vec<ScriptDef>,
     pub settings_schema: Option<Value>,
+    /// Replaces menu sounds: name -> .wav or .ogg file in the repo
+    pub sounds: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -185,6 +247,8 @@ pub struct ManifestEntry {
     pub steamgriddb: SgdbHint,
     pub source: Option<Source>,
     pub module: Option<ModuleDef>,
+    #[serde(default)]
+    pub backup: BackupDef,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -201,6 +265,9 @@ pub struct Source {
     pub repo: String,
     #[serde(default)]
     pub asset_match: BTreeMap<String, String>,
+    /// Where develop versions are published, if that's another repo.
+    #[serde(default)]
+    pub develop_repo: Option<String>,
 }
 
 /// "linux", "windows" or "macos"

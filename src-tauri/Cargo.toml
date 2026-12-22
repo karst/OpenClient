@@ -1,6 +1,6 @@
 [package]
 name = "openclient"
-version = "0.1.0"
+version = "0.2.0"
 description = "A barebones launcher that keeps open-source apps up to date"
 license = "MIT"
 edition = "2021"
@@ -28,6 +28,9 @@ flate2 = "1"
 liblzma = { version = "0.4", features = ["static"] }
 shell-words = "1"
 gilrs = "0.11"
+rodio = { version = "0.23.0", default-features = false, features = ["playback", "wav", "vorbis"] }
+open = "5.4.5"
+dirs = "7"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "3", features = ["async-secret-service", "tokio", "crypto-rust"] }

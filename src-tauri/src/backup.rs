@@ -1,0 +1,319 @@
+//! Connects sync.rs to the rest of OpenClient: collects what this computer knows, and applies what the others changed.
+
+use crate::{installer, model::*, repos::RepoRef, rpc, sync::*, Core, R};
+use serde_json::{json, Value};
+use std::{collections::{BTreeMap, HashMap}, fs, path::{Path, PathBuf}, sync::Arc, time::Duration};
+use tauri::Emitter;
+
+pub const SETTING: &str = "backup_folder";
+const REPO_LOG: &str = "repo_log";
+
+/// What still has to happen after the files are done, because it needs the internet.
+#[derive(Default)]
+struct Todo { add: Vec<(String, String)>, art: Vec<(String, String, String)> }
+
+/// Turns a relative or "~/" path into a full one, and refuses folders that are far too broad.
+fn save_root(p: &str, app: &Path) -> Option<PathBuf> {
+    let p = rpc::expand(p, app)?;
+    let home = dirs::home_dir();
+    (p.components().count() > 2 && home.as_deref() != Some(&p) && !home.is_some_and(|h| h.starts_with(&p))).then_some(p)
+}
+
+impl Core {
+    pub fn backup_folder(&self) -> Option<PathBuf> { self.db.setting(SETTING).filter(|s| !s.is_empty()).map(PathBuf::from) }
+
+    fn repo_log(&self) -> BTreeMap<String, Timed<RepoEntry>> {
+        self.db.setting(REPO_LOG).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    }
+
+    /// Remembers that a repo was added or removed, so the other computers can follow.
+    pub fn log_repo(&self, r: &Repo, present: bool) {
+        let mut log = self.repo_log();
+        log.insert(r.id.clone(), Timed { time: now(), value: repo_entry(r, present) });
+        let _ = self.db.set_setting(REPO_LOG, &serde_json::to_string(&log).unwrap_or_default());
+    }
+
+    /// Where this app keeps its saves on this computer.
+    pub fn save_folders(&self, b: &AppBox) -> Vec<Folder> {
+        let dir = self.dir(&b.id);
+        let app = dir.current();
+        let (include, exclude): (Vec<_>, Vec<_>) = (b.backup.include.iter().map(|p| glob(p)).collect(), b.backup.exclude.iter().map(|p| glob(p)).collect());
+        let mut out = vec![];
+        if b.installed.is_some() && app.is_dir() {
+            if !b.backup.skip_app_folder {
+                let only = Some(installer::user_files(&app, &dir.list("current")).into_iter().collect());
+                out.push(Folder { key: "app".into(), root: app.clone(), include: vec![], exclude: exclude.clone(), only });
+            }
+            // Proton gives each Windows game its own pretend user folder.
+            let user = dir.0.join("proton-prefix/pfx/drive_c/users/steamuser");
+            if user.is_dir() {
+                let include = ["Documents/**", "Saved Games/**", "AppData/Roaming/**", "AppData/LocalLow/**"].map(glob).to_vec();
+                out.push(Folder { key: "proton".into(), root: user, include, exclude: vec![glob("AppData/Roaming/Microsoft/**"), glob("**/*.exe"), glob("**/*.dll")], only: None });
+            }
+        }
+        for (name, per_os) in &b.backup.folders {
+            let all: Vec<PathBuf> = per_os.get(OS).into_iter().flatten()
+                .filter(|p| b.installed.is_some() || !p.starts_with("{app}")).filter_map(|p| save_root(p, &app)).collect();
+            if let Some(root) = all.iter().find(|p| p.is_dir()).or(all.first()) {
+                out.push(Folder { key: format!("repo-{}", crate::repos::slug(name)), root: root.clone(), include: include.clone(), exclude: exclude.clone(), only: None });
+            }
+        }
+        for (name, per_os) in &b.save_dirs {
+            if let Some(root) = per_os.get(OS).and_then(|p| save_root(p, &app)) {
+                out.push(Folder { key: format!("own-{}", crate::repos::slug(name)), root, include: vec![], exclude: vec![], only: None });
+            }
+        }
+        out
+    }
+
+    /// Syncs everything, or the saves of one app. Does nothing if no backup folder was chosen.
+    pub async fn sync(self: &Arc<Self>, only: Option<&str>) -> R<Report> {
+        let Some(folder) = self.backup_folder() else { return Ok(Report::default()) };
+        let _one_at_a_time = self.syncing.lock().await;
+        let _ = self.app.emit("syncing", true);
+        let result = self.sync_steps(&folder, only.map(str::to_string)).await;
+        let _ = self.app.emit("syncing", false);
+        let status = match &result {
+            Ok(r) => json!({ "time": now(), "up": r.up, "down": r.down, "conflicts": r.conflicts, "waiting": r.waiting, "skipped": r.skipped }),
+            Err(e) => json!({ "time": now(), "error": e }),
+        };
+        if only.is_none() || result.is_err() { self.db.set_setting("last_sync", &status.to_string())?; }
+        self.changed();
+        result
+    }
+
+    async fn sync_steps(self: &Arc<Self>, folder: &Path, only: Option<String>) -> R<Report> {
+        let mut total = Report::default();
+        // The second round is for apps that the first one added.
+        for _ in 0..2 {
+            let (me, dir, one) = (self.clone(), folder.to_path_buf(), only.clone());
+            let (r, todo) = tokio::task::spawn_blocking(move || me.sync_files(&Store::at(&dir), one.as_deref())).await.map_err(|e| e.to_string())??;
+            total.up += r.up;
+            total.down += r.down;
+            total.waiting = r.waiting;
+            total.skipped = r.skipped;
+            total.conflicts.extend(r.conflicts);
+            for (id, kind, url) in todo.art {
+                if let Ok(x) = crate::steamgriddb::fetch(&self.http, &url).await { let _ = self.set_art(&id, &kind, &x, url); }
+            }
+            let mut added = false;
+            for (id, input) in todo.add {
+                match self.add(&input, None).await {
+                    Ok(()) => added = true,
+                    Err(e) => total.skipped.push(format!("{id}: {e}")),
+                }
+            }
+            if !added { break }
+        }
+        Ok(total)
+    }
+
+    fn sync_files(&self, store: &Store, only: Option<&str>) -> R<(Report, Todo)> {
+        store.prepare()?;
+        let mut all = store.read()?;
+        // A file of our own is one of them: it holds what we knew last time.
+        let mut m = merge(&all);
+        let mut todo = Todo::default();
+        let mut total = Report::default();
+
+        // Repositories
+        let local = self.db.repos()?;
+        let mut log = self.repo_log();
+        for r in &local { log.entry(r.id.clone()).or_insert_with(|| Timed { time: 1, value: repo_entry(r, true) }); }
+        for (id, e) in &log { m.repos.entry(id.clone()).and_modify(|x| x.merge(e)).or_insert_with(|| e.clone()); }
+        let boxes = self.db.boxes()?;
+        for (id, e) in &m.repos {
+            let here = local.iter().find(|r| r.id == *id);
+            if e.value.present && here.is_none() && only.is_none() { todo.add.push((id.clone(), e.value.input.clone())); }
+            // Removed elsewhere. If one of its apps is installed here, leave that decision to you.
+            if !e.value.present && here.is_some() && only.is_none() && !boxes.iter().any(|b| b.repo_id == *id && b.installed.is_some()) { self.db.delete_repo(id)?; }
+        }
+        self.db.set_setting(REPO_LOG, &serde_json::to_string(&m.repos).map_err(|e| e.to_string())?)?;
+
+        for b in self.db.boxes()? {
+            let e = m.boxes.entry(b.id.clone()).or_default();
+            e.name = b.name.clone();
+            // Settings. Compare with what they were after the last sync, to see who changed something.
+            let meta = format!("synced:{}", b.id);
+            let base: Option<(Shared, PerOs)> = self.db.setting(&meta).and_then(|s| serde_json::from_str(&s).ok());
+            for (kind, src) in &b.art_src {
+                let Some(sha) = src.strip_prefix("file:").and_then(|s| s.split('.').next()) else { continue };
+                if let Some(d) = b.artwork.get(kind).and_then(|p| fs::read(p).ok()) { if installer::sha256(&d) == sha { store.save(sha, &d)?; } }
+            }
+            let (mine, mine_os) = (shared(&b), per_os(&b));
+            settle(&mut e.shared, &mine, base.as_ref().map(|x| &x.0), b.changed_at);
+            let slot = e.per_os.entry(OS.into()).or_default();
+            settle(slot, &mine_os, base.as_ref().map(|x| &x.1), b.changed_at);
+            let (s, os) = (e.shared.value.clone(), slot.value.clone());
+
+            for (d, n) in &b.playtime { let x = e.playtime.entry(d.clone()).or_default(); *x = (*x).max(*n); }
+            e.last_played = e.last_played.max(b.last_played);
+            e.installed = b.installed.is_some();
+            for (k, f) in &b.fetched { e.fetched.entry(k.clone()).and_modify(|x| x.merge(f)).or_insert_with(|| f.clone()); }
+            let (play, last, fetched) = (e.playtime.clone(), e.last_played, e.fetched.clone());
+            self.db.set_setting(&meta, &serde_json::to_string(&(&s, &os)).map_err(|e| e.to_string())?)?;
+            let b = self.db.edit(&b.id, |b| {
+                for (d, n) in play { let x = b.playtime.entry(d).or_default(); *x = (*x).max(n); }
+                b.last_played = b.last_played.max(last);
+                for (k, f) in fetched { b.fetched.entry(k).and_modify(|x| x.merge(&f)).or_insert(f); }
+                // Did you change something in the last second, while we were busy? Then leave it for the next sync.
+                if shared(b) == mine { apply_shared(b, &s); }
+                if per_os(b) == mine_os { apply_os(b, &os); }
+                b.clone()
+            })?;
+
+            for (kind, src) in &s.art {
+                if b.art_src.get(kind) == Some(src) && b.artwork.get(kind).is_some_and(|p| Path::new(p).exists()) { continue }
+                match src.strip_prefix("file:").and_then(|s| s.split('.').next()) {
+                    Some(sha) => if let Some(d) = store.load(sha) { let _ = self.set_art(&b.id, kind, &d, src.clone()); },
+                    None => todo.art.push((b.id.clone(), kind.clone(), src.clone())),
+                }
+            }
+            // Saves
+            if b.no_backup || only.is_some_and(|o| o != b.id) || self.busy.lock().unwrap().contains(&b.id) { continue }
+            let stop = || self.running.lock().unwrap().contains(&b.id);
+            if stop() { continue }
+            let app = self.dir(&b.id).current();
+            let ignore: HashMap<PathBuf, String> = b.fetched.values().filter(|f| !f.value.gone && safe(&f.value.path)).filter_map(|f| {
+                Some((rpc::base(&b.module.as_ref()?.def, &f.value.root, &app)?.join(&f.value.path), f.value.sha256.clone()))
+            }).collect();
+            let setting = format!("saves:{}", b.id);
+            let mut known: Known = self.db.setting(&setting).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+            let backups = self.data.join("save-backups").join(&b.id);
+            let r = sync_saves(&self.save_folders(&b), &mut known, &mut e.files, store, &backups, &ignore, &stop);
+            // Also remember what did work if something failed halfway.
+            self.db.set_setting(&setting, &serde_json::to_string(&known).map_err(|e| e.to_string())?)?;
+            match r {
+                Ok(r) => {
+                    if r.up + r.down > 0 { self.log(&b.id, format!("Saves synced: {} to the backup, {} from it", r.up, r.down)); }
+                    for c in &r.conflicts { self.log(&b.id, format!("{c} changed on two computers. The newest was kept, the other is in {}", backups.display())); }
+                    total.up += r.up;
+                    total.down += r.down;
+                    total.waiting += r.waiting;
+                    total.conflicts.extend(r.conflicts.into_iter().map(|c| format!("{}: {c}", b.name)));
+                    total.skipped.extend(r.skipped.into_iter().map(|c| format!("{}: {c}", b.name)));
+                }
+                Err(x) => total.skipped.push(format!("{}: {x}", b.name)),
+            }
+        }
+
+        m.version = 1;
+        m.device = Device { id: self.device.clone(), name: device_name(), os: OS.into() };
+        m.saved_at = now();
+        store.write(&m)?;
+        if only.is_none() {
+            all.retain(|d| d.device.id != self.device);
+            all.push(m);
+            store.clean(&all);
+        }
+        Ok((total, todo))
+    }
+
+    /// Runs after an app closed or was installed. Problems show up in the settings, not as a popup.
+    pub fn sync_later(self: &Arc<Self>, id: Option<String>) {
+        if self.backup_folder().is_none() { return }
+        let me = self.clone();
+        tauri::async_runtime::spawn(async move { let _ = me.sync(id.as_deref()).await; });
+    }
+
+    /// Gets the newest saves just before you play. Doesn't hold you up for long if the backup is slow.
+    pub async fn sync_before_play(self: &Arc<Self>, id: &str) {
+        if self.backup_folder().is_none() { return }
+        let (me, box_id) = (self.clone(), id.to_string());
+        let job = tauri::async_runtime::spawn(async move { me.sync(Some(&box_id)).await });
+        // When time is up, the job goes on. It stops by itself once the app is marked as running.
+        let _ = tokio::time::timeout(Duration::from_secs(12), job).await;
+    }
+}
+
+/// Works out which value counts: the one in the backup, or the one on this computer.
+fn settle<T: Clone + PartialEq + serde::Serialize>(there: &mut Timed<T>, mine: &T, base: Option<&T>, changed_at: i64) {
+    let changed = match base { Some(b) => b != mine, None => changed_at > 0 };
+    if there.time == 0 { *there = Timed { time: changed_at.max(1), value: mine.clone() }; return }
+    if !changed { return }
+    // Nobody else changed it since our last sync? Then ours is the newest, whatever the clocks say.
+    let after = if base == Some(&there.value) { there.time + 1 } else { 0 };
+    there.merge(&Timed { time: changed_at.max(after), value: mine.clone() });
+}
+
+/// What a backup holds, for the restore screen.
+pub fn inspect(folder: &Path) -> R<Value> {
+    let store = Store::at(folder);
+    if !store.0.join("devices").is_dir() { return Ok(json!({ "found": false })) }
+    let all = store.read()?;
+    let m = merge(&all);
+    let apps: Vec<Value> = m.boxes.iter().filter(|(id, _)| m.repos.iter().any(|(r, e)| e.value.present && (*id == r || id.starts_with(&format!("{r}--"))))).map(|(id, b)| {
+        let files: Vec<&Entry> = b.files.values().map(|f| &f.value).filter(|f| f.sha.is_some()).collect();
+        json!({ "id": id, "name": b.name, "playtime": b.playtime.values().sum::<u64>(), "installed": b.installed, "saves": files.len(), "size": files.iter().map(|f| f.size).sum::<u64>() })
+    }).collect();
+    let devices: Vec<Value> = all.iter().map(|d| json!({ "name": d.device.name, "os": d.device.os, "time": d.saved_at })).collect();
+    Ok(json!({ "found": !all.is_empty(), "apps": apps, "devices": devices, "repos": m.repos.values().filter(|r| r.value.present).count() }))
+}
+
+fn repo_entry(r: &Repo, present: bool) -> RepoEntry {
+    RepoEntry { input: format!("{}/{}{}", r.owner, r.name, r.git_ref.as_ref().map(|g| format!("@{g}")).unwrap_or_default()), title: r.title.clone(), present }
+}
+
+fn shared(b: &AppBox) -> Shared {
+    Shared {
+        favorite: b.favorite, prerelease: b.prerelease, develop_repo: b.develop_repo.clone(), auto_update: b.settings.auto_update, no_backup: b.no_backup,
+        appearance: b.appearance.clone(), sgdb_id: b.sgdb_id, art: b.art_src.clone(), save_dirs: b.save_dirs.clone(),
+        module_settings: b.module.as_ref().map(|m| m.settings.clone()).unwrap_or_default(),
+    }
+}
+
+fn apply_shared(b: &mut AppBox, s: &Shared) {
+    b.favorite = s.favorite;
+    b.prerelease = s.prerelease;
+    if RepoRef::parse(&s.develop_repo).is_ok() || s.develop_repo.is_empty() { b.develop_repo = s.develop_repo.clone(); }
+    b.settings.auto_update = s.auto_update;
+    b.no_backup = s.no_backup;
+    b.appearance = s.appearance.clone();
+    b.sgdb_id = s.sgdb_id;
+    // Images that were cleared elsewhere. Ones without a known source (from older versions) stay.
+    let was = std::mem::replace(&mut b.art_src, s.art.clone());
+    b.artwork.retain(|k, _| s.art.contains_key(k) || !was.contains_key(k));
+    b.save_dirs = s.save_dirs.clone();
+    if let Some(m) = &mut b.module { if !s.module_settings.is_null() { m.settings = s.module_settings.clone(); } }
+}
+
+fn per_os(b: &AppBox) -> PerOs {
+    PerOs { asset_match: b.asset_match.clone(), executable: b.settings.executable.clone(), args: b.settings.args.clone(), env: b.settings.env.clone() }
+}
+
+fn apply_os(b: &mut AppBox, s: &PerOs) {
+    b.asset_match = s.asset_match.clone();
+    b.settings.executable = s.executable.clone();
+    b.settings.args = s.args.clone();
+    b.settings.env = s.env.clone();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_from_two_computers_dont_undo_each_other() {
+        let mut there = Timed::<String>::default();
+        settle(&mut there, &"start".into(), None, 0);
+        assert_eq!(there.value, "start");
+        settle(&mut there, &"from a".into(), Some(&"start".to_string()), 50);
+        // b didn't touch this setting, so its old value doesn't count.
+        settle(&mut there, &"start".into(), Some(&"start".to_string()), 900);
+        assert_eq!(there.value, "from a");
+        // The clock of b is behind, but it saw a's value before changing it.
+        settle(&mut there, &"from b".into(), Some(&"from a".to_string()), 10);
+        assert_eq!(there.value, "from b");
+        // A new computer with untouched settings takes over what's there.
+        settle(&mut there, &"default".into(), None, 0);
+        assert_eq!(there.value, "from b");
+    }
+
+    #[test]
+    fn far_too_broad_save_folders_are_refused() {
+        let home = dirs::home_dir().unwrap();
+        for bad in ["/", "~/", "/home", "relative/x"] { assert!(save_root(bad, Path::new("/a/b/c")).is_none(), "{bad}"); }
+        assert_eq!(save_root("~/Games/Saves", Path::new("/")), Some(home.join("Games/Saves")));
+        assert_eq!(save_root("{app}/instances", Path::new("/a/b/c")), Some("/a/b/c/instances".into()));
+    }
+}

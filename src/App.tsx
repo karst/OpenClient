@@ -4,14 +4,15 @@ import { api, fileUrl, type Box } from "./api";
 import { BoxCard } from "./components/BoxCard";
 import { BoxModal } from "./components/BoxModal";
 import { PromptBar } from "./components/PromptBar";
-import { RepoDrawer } from "./components/RepoDrawer";
+import { SetupBackup } from "./components/Backup";
+import { RepoDrawer, type GearTab } from "./components/RepoDrawer";
 import { FILTERS, TopBar, type Filter } from "./components/TopBar";
 import { Btn, Confirm, Dialog, Gear } from "./components/ui";
 import { Layer, useInput, type Action } from "./input/input";
 import { ModuleHost } from "./modules/ModuleHost";
 import { attempt, connect, set, toast, useStore } from "./state/store";
 
-const SORTS = ["Name", "Last played", "Recently added"] as const;
+const SORTS = ["Name", "Last played", "Recently added", "Most played"] as const;
 const MATCH: Record<Filter, (b: Box) => boolean> = {
   ALL: () => true, INSTALLED: (b) => !!b.installed, UPDATES: (b) => b.has_update, FAVORITES: (b) => b.favorite, MODULES: (b) => !!b.module,
 };
@@ -20,7 +21,7 @@ export function App() {
   const { data, toast: note, offer, failed } = useStore();
   const mode = useInput();
   const [query, setQuery] = useState(""), [filter, setFilter] = useState<Filter>("ALL"), [sort, setSort] = useState(0);
-  const [gear, setGear] = useState(false), [openBox, setOpenBox] = useState<{ id: string; tab: string } | null>(null), [focused, setFocused] = useState<string | null>(null);
+  const [gear, setGear] = useState<GearTab | null>(null), [restore, setRestore] = useState(false), [openBox, setOpenBox] = useState<{ id: string; tab: string } | null>(null), [focused, setFocused] = useState<string | null>(null);
 
   useEffect(connect, []);
   useEffect(() => {
@@ -33,14 +34,14 @@ export function App() {
     const q = query.trim().toLowerCase();
     return (data?.boxes ?? [])
       .filter((b) => MATCH[filter](b) && (!q || `${b.name} ${b.source ?? ""}`.toLowerCase().includes(q)))
-      .sort((a, b) => (sort === 1 ? (b.last_played ?? 0) - (a.last_played ?? 0) : sort === 2 ? b.added_at - a.added_at : 0) || a.name.localeCompare(b.name));
+      .sort((a, b) => (sort === 1 ? (b.last_played ?? 0) - (a.last_played ?? 0) : sort === 2 ? b.added_at - a.added_at : sort === 3 ? b.played - a.played : 0) || a.name.localeCompare(b.name));
   }, [data, query, filter, sort]);
 
   if (!data) return null;
   const current = data.boxes.find((b) => b.id === focused);
   const open = (tab: string) => current && setOpenBox({ id: current.id, tab });
   const act = (a: Action) => {
-    if (a === "menu") setGear(true);
+    if (a === "menu") setGear("repos");
     else if (a === "filter" || a === "filterBack") setFilter((f) => FILTERS[(FILTERS.indexOf(f) + (a === "filter" ? 1 : -1) + FILTERS.length) % FILTERS.length]);
     else if (a === "sort") setSort((s) => (s + 1) % SORTS.length);
     else if (a === "art") open("appearance");
@@ -53,13 +54,16 @@ export function App() {
     <>
       {current?.artwork.hero && <img src={fileUrl(current.artwork.hero)} alt="" className="absolute inset-x-0 top-0 h-3/5 w-full object-cover opacity-25 [mask-image:linear-gradient(#000,transparent)]" />}
       <Layer on={act} className="relative flex h-full flex-col">
-        <TopBar {...{ query, setQuery, filter, setFilter }} openGear={() => setGear(true)} />
+        <TopBar {...{ query, setQuery, filter, setFilter }} openGear={setGear} />
         <main className="scroll flex-1 px-8 py-4">
           {data.boxes.length === 0 ? (
             <div className="grid h-full place-content-center justify-items-center gap-4 text-center">
               <h1 className="text-3xl font-extrabold">Nothing here yet</h1>
               <p className="max-w-md text-dim">Press the gear at the top right and paste a link to a GitHub project. OpenClient downloads it and keeps it up to date.</p>
-              <Btn kind="main" data-first onClick={() => setGear(true)}><Gear /> Add a repository</Btn>
+              <div className="flex flex-wrap justify-center gap-3">
+                <Btn kind="main" data-first onClick={() => setGear("repos")}><Gear /> Add a repository</Btn>
+                <Btn onClick={() => setRestore(true)}>Restore a backup</Btn>
+              </div>
             </div>
           ) : boxes.length === 0 ? <p className="pt-16 text-center text-dim">{query ? `Nothing matches "${query}".` : "No boxes in this filter."}</p> : (
             <div className="grid grid-cols-[repeat(auto-fill,minmax(168px,1fr))] gap-6">
@@ -69,7 +73,8 @@ export function App() {
         </main>
         <PromptBar mode={mode} sort={SORTS[sort]} onAction={act} onSelect={() => (document.activeElement as HTMLElement | null)?.click()} />
       </Layer>
-      {gear && <RepoDrawer onClose={() => setGear(false)} />}
+      {gear && <RepoDrawer start={gear} onClose={() => setGear(null)} />}
+      {restore && <SetupBackup onClose={() => setRestore(false)} />}
       {shown && <BoxModal key={shown.id} box={shown} start={openBox!.tab} onClose={() => setOpenBox(null)} />}
       {failed && (
         <Confirm title={`${failed.name} didn't start properly`} yes="Go back a version" onClose={() => set({ failed: null })} onYes={async () => { if (await attempt(api.rollback(failed.id).then(() => true))) toast("Went back to the previous version"); }}>

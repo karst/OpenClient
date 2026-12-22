@@ -5,7 +5,9 @@ export type Block =
   | { type: "button"; id: string; label: string }
   | { type: "toggle"; id: string; label: string; value: boolean }
   | { type: "progress"; label: string; value: number }
-  | { type: "list"; id: string; items: { id: string; title: string; subtitle: string; action: string }[] };
+  | { type: "list"; id: string; items: { id: string; title: string; subtitle: string; action: string; more: { id: string; label: string }[] }[] }
+  | { type: "input"; id: string; label: string; value: string }
+  | { type: "select"; id: string; label: string; value: string; options: { id: string; title: string }[] };
 export type ModuleUi = { badge: string; actions: { id: string; label: string }[]; tabs: { id: string; title: string; blocks: Block[] }[] };
 
 const text = (v: unknown, max = 200) => (typeof v === "string" ? v.slice(0, max) : typeof v === "number" ? String(v) : "");
@@ -20,8 +22,11 @@ function block(b: Record<string, unknown>): Block | null {
     case "progress": return { type: "progress", label, value: Math.min(1, Math.max(0, Number(b.value) || 0)) };
     case "list": return id ? {
       type: "list", id,
-      items: list(b.items, 500).map((x) => ({ id: text(x.id, 500), title: text(x.title), subtitle: text(x.subtitle), action: text(x.action, 30) })),
+      items: list(b.items, 500).map((x) => ({ id: text(x.id, 500), title: text(x.title), subtitle: text(x.subtitle), action: text(x.action, 30),
+        more: list(x.more, 3).map((m) => ({ id: text(m.id), label: text(m.label, 30) })).filter((m) => m.id && m.label) })),
     } : null;
+    case "input": return id ? { type: "input", id, label, value: text(b.value) } : null;
+    case "select": return id ? { type: "select", id, label, value: text(b.value, 500), options: list(b.options, 500).map((o) => ({ id: text(o.id, 500), title: text(o.title) })) } : null;
     default: return null;
   }
 }
