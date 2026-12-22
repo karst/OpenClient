@@ -251,6 +251,65 @@
       "data": {
         "args": [
           "--user-data-path={data}"
+        ],
+        "args_last": true,
+        "find": [
+          {
+            "title": "RollerCoaster Tycoon 2",
+            "has": [
+              [
+                "Data/g1.dat"
+              ],
+              [
+                "Assets/g1.dat"
+              ]
+            ],
+            "file": "config.ini",
+            "section": "general",
+            "key": "game_path",
+            "before": {
+              "windows": [
+                "{documents}/OpenRCT2/config.ini"
+              ],
+              "linux": [
+                "~/.config/OpenRCT2/config.ini"
+              ],
+              "macos": [
+                "~/Library/Application Support/OpenRCT2/config.ini"
+              ]
+            }
+          },
+          {
+            "title": "RollerCoaster Tycoon 1",
+            "has": [
+              [
+                "Data/csg1.dat",
+                "Data/csg1i.dat"
+              ],
+              [
+                "Data/csg1.1",
+                "Data/csg1i.dat"
+              ],
+              [
+                "Data/csg1.dat",
+                "RCTdeluxe_install/Data/csg1i.dat"
+              ]
+            ],
+            "file": "config.ini",
+            "section": "general",
+            "key": "rct1_path",
+            "before": {
+              "windows": [
+                "{documents}/OpenRCT2/config.ini"
+              ],
+              "linux": [
+                "~/.config/OpenRCT2/config.ini"
+              ],
+              "macos": [
+                "~/Library/Application Support/OpenRCT2/config.ini"
+              ]
+            }
+          }
         ]
       }
     },
