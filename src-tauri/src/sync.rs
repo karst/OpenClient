@@ -265,6 +265,8 @@ pub struct Folder {
     pub only: Option<HashSet<String>>,
     /// What can be switched on and off separately: pattern, number of folders deep, title.
     pub items: Vec<(Regex, usize, String)>,
+    /// Files that only count when you added them yourself: pattern, and the folder beside them with the lists.
+    pub by_hand: Vec<(Regex, String)>,
     /// How deep to look for the things that no pattern matches.
     pub depth: usize,
 }
@@ -312,7 +314,7 @@ impl Folder {
     fn item(&self, rel: &str) -> (String, String) {
         let parts: Vec<&str> = rel.split('/').collect();
         for (re, n, title) in &self.items {
-            if parts.len() <= *n { continue }
+            if parts.len() <= *n || self.is_list(rel) { continue }
             let path = parts[..*n].join("/");
             if !re.is_match(&path) { continue }
             let (first, last) = (parts[0], parts[n - 1]);
@@ -324,6 +326,22 @@ impl Folder {
         let path = parts[..self.depth.min(parts.len() - 1)].join("/");
         let title = if path.is_empty() { "Loose files".into() } else if self.items.is_empty() { path.clone() } else { format!("{path}: everything else") };
         (format!("{}/{path}", self.key), title)
+    }
+    /// Is this one of the lists themselves? Those are always part of "everything else".
+    fn is_list(&self, rel: &str) -> bool { self.by_hand.iter().any(|(_, l)| rel.contains(&format!("/{l}/")) || rel.starts_with(&format!("{l}/"))) }
+    /// Can this file be downloaded again, because the app has it on a list? `read` remembers lists we already read.
+    fn is_listed(&self, rel: &str, read: &mut HashMap<String, Vec<String>>) -> bool {
+        if self.is_list(rel) { return false }
+        let (dir, name) = rel.rsplit_once('/').unwrap_or(("", rel));
+        let Some((_, lists)) = self.by_hand.iter().find(|(re, _)| re.is_match(rel)) else { return false };
+        let texts = read.entry(format!("{dir}/{lists}")).or_insert_with(|| {
+            fs::read_dir(self.root.join(dir).join(lists)).into_iter().flatten().flatten()
+                .filter(|e| e.metadata().is_ok_and(|m| m.is_file() && m.len() < 1 << 20))
+                .filter_map(|e| fs::read_to_string(e.path()).ok()).collect()
+        });
+        // Switched off mods have another name than on the list.
+        let name = name.strip_suffix(".disabled").unwrap_or(name);
+        texts.iter().any(|t| t.contains(&format!("\"{name}\"")) || t.contains(&format!("'{name}'")))
     }
     fn is_content(&self, rel: &str) -> bool { self.include.is_empty() && looks_like_content(rel) }
 }
@@ -375,7 +393,8 @@ fn walk(f: &Folder) -> R<Vec<Found>> {
     if !f.root.is_dir() { return Ok(all) }
     // An unreadable folder must stop us: otherwise its files would look deleted.
     deeper(&f.root, &f.root, 0, &mut all).map_err(|e| format!("Can't read {}: {e}", f.root.display()))?;
-    all.retain(|x| f.wants(&x.rel) && f.only.as_ref().is_none_or(|o| o.contains(&x.rel)));
+    let mut read = HashMap::new();
+    all.retain(|x| f.wants(&x.rel) && !f.is_listed(&x.rel, &mut read) && f.only.as_ref().is_none_or(|o| o.contains(&x.rel)));
     Ok(all)
 }
 
@@ -443,6 +462,11 @@ pub fn sync_saves(folders: &[Folder], known: &mut Known, files: &mut Files, item
         let off = |k: &String| k.strip_prefix(&prefix).is_some_and(|r| safe(r) && !on(r));
         files.retain(|k, _| !off(k));
         known.retain(|k, _| !off(k));
+        // The same for what turned out to be on a list: it no longer needs a copy, but nobody deleted it.
+        let mut read = HashMap::new();
+        let mut listed = |k: &String| k.strip_prefix(&prefix).is_some_and(|r| safe(r) && f.is_listed(r, &mut read));
+        files.retain(|k, _| !listed(k));
+        known.retain(|k, _| !listed(k));
 
         let (mut here, mut leave) = (BTreeMap::new(), HashSet::new());
         for x in all {
@@ -626,7 +650,7 @@ mod tests {
             let store = Store::at(&self.cloud);
             store.prepare().unwrap();
             let mut all = merge(&store.read().unwrap());
-            let f = Folder { key: "app".into(), root: self.dir.join("game"), include: self.include.clone(), exclude: vec![], only: self.only.clone(), items: vec![(glob("worlds/*"), 2, "World".into())], depth: 1 };
+            let f = Folder { key: "app".into(), root: self.dir.join("game"), include: self.include.clone(), exclude: vec![], only: self.only.clone(), items: vec![(glob("worlds/*"), 2, "World".into())], by_hand: vec![(glob("mods/*.jar*"), ".index".into())], depth: 1 };
             let b = all.boxes.entry("g".into()).or_default();
             for (id, on) in self.choose.drain(..) { b.items.insert(id.into(), Timed { time: 50, value: on }); }
             let r = sync_saves(&[f], &mut self.known, &mut b.files, &mut b.items, &Job { store: &store, backups: &self.dir.join("backups"), ignore, limit: self.limit, deleted: &self.deleted, stop: &|| false }).unwrap();
@@ -765,6 +789,31 @@ mod tests {
         a.sync();
         b.sync();
         assert_eq!(b.read("worlds/One/level.dat").unwrap(), "one more");
+    }
+
+    #[test]
+    fn only_files_that_you_added_yourself_are_copied() {
+        let t = tempfile::tempdir().unwrap();
+        let (mut a, mut b) = (Pc::new(t.path(), "a"), Pc::new(t.path(), "b"));
+        a.include = vec![glob("mods/*.jar*"), glob("mods/.index/**")];
+        b.include = a.include.clone();
+        a.write("mods/own.jar", "own", 1);
+        a.write("mods/shop.jar", "shop", 1);
+        a.write("mods/off.jar.disabled", "off", 1);
+        a.write("mods/.index/shop.pw.toml", "filename = 'shop.jar'", 1);
+        a.write("mods/.index/off.pw.toml", "filename = \"off.jar\"", 1);
+        a.sync();
+        b.sync();
+        assert_eq!(b.read("mods/own.jar").as_deref(), Some("own"));
+        assert!(!b.dir.join("game/mods/shop.jar").exists() && !b.dir.join("game/mods/off.jar.disabled").exists(), "these can be downloaded again");
+        assert!(b.dir.join("game/mods/.index/shop.pw.toml").exists());
+        // Recognized later: the backup lets go of it, and nobody loses the file.
+        a.write("mods/.index/own.pw.toml", "filename = 'own.jar'", 2);
+        a.sync();
+        b.sync(); // gets the list now, and only uses it the next time
+        b.sync();
+        assert_eq!((a.read("mods/own.jar").as_deref(), b.read("mods/own.jar").as_deref()), (Some("own"), Some("own")));
+        assert!(!a.known.keys().chain(b.known.keys()).any(|k| k.ends_with("own.jar")), "no longer in the backup");
     }
 
     #[test]

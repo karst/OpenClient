@@ -29,12 +29,12 @@ function Picture({ box, src, className, alt = "" }: { box: string; src: Src; cla
   return <div ref={ref} className={`shrink-0 overflow-hidden bg-raised ${className}`}>{data && <img src={data} alt={alt} className="size-full object-cover" />}</div>;
 }
 
-function Editor({ label, value, onSave }: { label: string; value: string; onSave: (v: string) => void }) {
+function Editor({ label, value, save, onSave }: { label: string; value: string; save: string; onSave: (v: string) => void }) {
   const [draft, setDraft] = useState<string | null>(null), changed = draft !== null && draft !== value;
   return (
     <div className="my-2 flex flex-col items-start gap-3">
       <textarea data-f className="field w-full" rows={14} aria-label={label} placeholder={label} value={draft ?? value} onChange={(e) => setDraft(e.target.value)} />
-      <Btn kind="main" disabled={!changed} onClick={() => { onSave(draft!); setDraft(null); }}>{changed ? "Save" : "Saved"}</Btn>
+      <Btn kind="main" disabled={save ? !(draft ?? value).trim() : !changed} onClick={() => { onSave(draft ?? value); setDraft(null); }}>{save || (changed || !value ? "Save" : "Saved")}</Btn>
     </div>
   );
 }
@@ -75,7 +75,7 @@ export function Blocks({ box, tile, blocks }: { box: string; tile?: string; bloc
           case "progress": return <div key={i} className="py-2">{b.label}<div className="mt-1 h-1.5 rounded bg-line"><div className="h-full rounded bg-accent" style={{ width: `${b.value * 100}%` }} /></div></div>;
           case "input": return <Row key={id} title={b.label}><TextField label={b.label} value={b.value} onSave={(value) => act(b.id, { value })} /></Row>;
           case "select": return <Row key={id} title={b.label}><Choice title={b.label} value={b.value} options={b.options.map((o) => ({ id: o.id, name: o.title }))} onPick={(value) => act(b.id, { value })} /></Row>;
-          case "editor": return <Editor key={id} label={b.label} value={b.value} onSave={(value) => act(b.id, { value })} />;
+          case "editor": return <Editor key={id} label={b.label} value={b.value} save={b.save} onSave={(value) => act(b.id, { value })} />;
           case "log": return <Log key={id} text={b.text} />;
           case "secret": return <Secret key={id} box={box} name={b.id} />;
           case "images": return (

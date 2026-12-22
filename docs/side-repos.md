@@ -38,6 +38,8 @@ Does it need the files of another game? Then `data.find` fills in where they are
 
 Every folder that matches one of the `items` gets its own switch in the backup settings, with its size.
 
+Does the app keep a list of what it downloaded, in a folder beside the downloads? Then `"by_hand": [{ "match": "mods/*.jar", "lists": ".index" }]` backs up only the files that no list mentions by name: the ones the user added.
+
 ## Modules
 
 A module is one JavaScript file. It runs in a sealed frame: no internet, no files, no access to OpenClient's page. For those it asks OpenClient, which checks the permissions you approved.
@@ -82,7 +84,7 @@ A module without one, like a tool or a sound set, isn't in the library. Its tabs
 | `fs.readText { root, path }` | `fs:<root>_read` | The file's text, up to 1 MB |
 | `fs.download { url, root, path, sha256, sha512, unpack, ref }` | `net:<host>` and `fs:<root>_write` | Saves a file and returns the new paths. The hashes are optional. `replaces` names an older file to delete afterwards. `folder_with: "level.dat"` takes the whole folder with that file out of a zip. With `unpack: ["park"]`, `path` is a folder and only those types come out of the zip |
 | `fs.writeText { root, path, text }` | `fs:<root>_write` | Also `fs.writeBytes { data }` with base64 |
-| `fs.readBytes { root, path }` | `fs:<root>_read` | Base64, up to 5 MB. `fs.readText` takes `tail: 5000` for only the end of a log |
+| `fs.readBytes { root, path }` | `fs:<root>_read` | Base64, up to 5 MB. With `offset` and `length` you get a part of a larger file. `fs.readText` takes `tail: 5000` for only the end of a log |
 | `fs.delete { root, paths }` | `fs:<root>_delete` | OpenClient asks the user first. Gives `false` if they say no |
 | `backup.items`, `backup.choose { item, on }` | `backup:choose` | What's in the backup of this app |
 | `secrets.list` | none | Which keys are filled in: `{ curseforge: true }`. Never the key itself |
@@ -95,7 +97,8 @@ A module without one, like a tool or a sound set, isn't in the library. Its tabs
 | `library.unpin { id }` | `library:shortcuts` | Takes it away |
 | `library.pins { ids }` | `library:shortcuts` | Which of these ids have a tile now |
 | `files.list` | none | Everything this module downloaded: `[{ root, path, url, ref, here }]`. `here` is false after a restore: download it again |
-| `net.fetch { url }` | `net:<host>` | The page's text, up to 5 MB. Only https |
+| `net.fetch { url, json }` | `net:<host>` | The page's text, up to 5 MB. Only https. With `json` it sends that along (POST) |
+| `fs.hash { root, path }` | `fs:<root>_read` | `{ sha1, sha512, murmur2 }`: fingerprints to look a file up with |
 | `ui.openUrl { url }` | `net:<host>` | Opens the page in the user's browser |
 | `process.launch { args }` | `process:spawn` | Starts this box's own app. `{name}` in an argument becomes the full path of that folder |
 | `steamos.deckyStatus` | `steamos:decky:status` | `{ supported, installed, version }` |
@@ -116,6 +119,29 @@ Does a site need a personal key? Declare it, and OpenClient adds it to your `net
 ```
 
 The user pastes the key in a `secret` block or under Settings > Modules. Your module can't read it, and it's never in a backup.
+
+## Apps that aren't on GitHub
+
+Some projects publish on their own website. If that has a JSON page about the newest version, use `"type": "web_release"` with a `feed`:
+
+```json
+"source": { "type": "web_release", "repo": "owner/name", "asset_match": { "windows_x86_64": "-x64\\.7z$" },
+  "feed": { "url": "https://game.org/latest.json", "hosts": ["dl.game.org"], "page": "https://game.org/download",
+            "version": "tag", "date": "date", "files": "downloads", "file_url": "url" } }
+```
+
+`version`, `date`, `files` and `file_url` are the names that the page uses. OpenClient only downloads from `hosts`, over https.
+
+## A folder that the user chooses, and their own games
+
+List it in `paths` as `"games": { "windows": ["{folder:games}"], "linux": ["{folder:games}"] }`. Then `ui.pickFolder { name: "games", title }` lets the user choose it, and it works like any other path.
+
+With `"own_games": { "folder": "games", "include": ["**/*.iso"] }` under `backup`, and the permission `games:backup`, the user can copy games to the backup folder one by one:
+
+- `games.list` gives `{ folder, backup, games: [{ path, size, here, saved, busy }] }`
+- `games.save { path }` copies one to the backup, `games.forget { path }` removes that copy, `games.get { path }` brings it to this computer
+
+OpenClient shows a warning before the first copy. This never happens by itself, and deleting a game on one computer doesn't touch the others.
 
 ## One thing at a time
 

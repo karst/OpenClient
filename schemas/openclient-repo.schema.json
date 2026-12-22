@@ -85,7 +85,11 @@
           ],
           "properties": {
             "type": {
-              "const": "github_release"
+              "enum": [
+                "github_release",
+                "web_release"
+              ],
+              "description": "web_release: the project publishes on its own website. repo is then only used to recognize it, and feed is required."
             },
             "repo": {
               "type": "string",
@@ -101,6 +105,50 @@
             "develop_repo": {
               "type": "string",
               "description": "owner/repo where betas, snapshots or nightlies are published, if that's another repo"
+            },
+            "feed": {
+              "type": "object",
+              "description": "For web_release: a JSON page that tells what the newest version is",
+              "required": [
+                "url",
+                "hosts",
+                "page",
+                "version",
+                "files",
+                "file_url"
+              ],
+              "properties": {
+                "url": {
+                  "type": "string"
+                },
+                "develop_url": {
+                  "type": "string",
+                  "description": "The same for develop versions"
+                },
+                "hosts": {
+                  "$ref": "#/$defs/list",
+                  "description": "Downloads may only come from these sites"
+                },
+                "page": {
+                  "type": "string",
+                  "description": "The download page for people"
+                },
+                "version": {
+                  "type": "string",
+                  "description": "The name of the field with the version"
+                },
+                "date": {
+                  "type": "string"
+                },
+                "files": {
+                  "type": "string",
+                  "description": "The name of the field with the list of files"
+                },
+                "file_url": {
+                  "type": "string",
+                  "description": "The name of the field with the address, in every file"
+                }
+              }
             }
           }
         },
@@ -158,6 +206,45 @@
                     "type": "string",
                     "description": "Like */saves/*"
                   }
+                }
+              }
+            },
+            "by_hand": {
+              "type": "array",
+              "description": "Downloads that the app keeps a list of. Only files that aren't on a list are backed up: the ones the user added.",
+              "items": {
+                "type": "object",
+                "required": [
+                  "match",
+                  "lists"
+                ],
+                "properties": {
+                  "match": {
+                    "type": "string",
+                    "description": "Like */mods/*.jar"
+                  },
+                  "lists": {
+                    "type": "string",
+                    "description": "The folder beside those files with the lists, like .index"
+                  }
+                }
+              }
+            },
+            "own_games": {
+              "type": "object",
+              "description": "Games that the user owns. The user can copy them to the backup one by one, after a warning. Needs games:backup.",
+              "required": [
+                "folder",
+                "include"
+              ],
+              "properties": {
+                "folder": {
+                  "type": "string",
+                  "description": "One of module.paths"
+                },
+                "include": {
+                  "$ref": "#/$defs/list",
+                  "description": "Like **/*.iso"
                 }
               }
             }
@@ -249,7 +336,7 @@
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "^(process:spawn|library:shortcuts|backup:choose|steamos:decky:status|steamos:scripts|fs:.+_(read|write|delete)|net:[a-z0-9.-]+)$"
+            "pattern": "^(process:spawn|library:shortcuts|backup:choose|games:backup|steamos:decky:status|steamos:scripts|fs:.+_(read|write|delete)|net:[a-z0-9.-]+)$"
           }
         },
         "paths": {

@@ -7,7 +7,7 @@ export type Block =
   | { type: "progress"; label: string; value: number }
   | { type: "list"; id: string; items: Item[] }
   | { type: "images"; id: string; items: { id: string; title: string; image: Picture; more: More[] }[] }
-  | { type: "editor"; id: string; label: string; value: string }
+  | { type: "editor"; id: string; label: string; value: string; save: string }
   | { type: "log"; text: string }
   | { type: "secret"; id: string }
   | { type: "input"; id: string; label: string; value: string }
@@ -47,7 +47,7 @@ function block(b: Record<string, unknown>): Block | null {
     case "input": return id ? { type: "input", id, label, value: text(b.value) } : null;
     case "select": return id ? { type: "select", id, label, value: text(b.value, 500), options: list(b.options, 1000).map((o) => ({ id: text(o.id, 500), title: text(o.title) })) } : null;
     case "images": return id ? { type: "images", id, items: list(b.items, 200).map((x) => ({ id: text(x.id, 500), title: text(x.title), image: picture(x.image), more: more(x.more) })) } : null;
-    case "editor": return id ? { type: "editor", id, label, value: text(b.value, 100_000) } : null;
+    case "editor": return id ? { type: "editor", id, label, value: text(b.value, 100_000), save: text(b.save, 30) } : null;
     case "log": return { type: "log", text: text(b.text, 1_000_000) };
     case "secret": return id ? { type: "secret", id } : null;
     default: return null;

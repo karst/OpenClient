@@ -119,6 +119,9 @@ pub fn extract(file: &Path, name: &str, dest: &Path) -> R<()> {
         tar::Archive::new(flate2::read::GzDecoder::new(f)).unpack(dest).map_err(|e| bad(&e))
     } else if low.ends_with(".tar.xz") || low.ends_with(".txz") {
         tar::Archive::new(liblzma::read::XzDecoder::new(f)).unpack(dest).map_err(|e| bad(&e))
+    } else if low.ends_with(".7z") {
+        drop(f);
+        un7z(file, dest).map_err(|e| bad(&e))
     } else {
         // A single program (AppImage or .exe). Only keep the last part of the name.
         let base = Path::new(name).file_name().ok_or("Strange file name.")?;
@@ -127,6 +130,22 @@ pub fn extract(file: &Path, name: &str, dest: &Path) -> R<()> {
         make_executable(&to);
         Ok(())
     }
+}
+
+/// Like the others, but this library leaves checking the names to us.
+fn un7z(file: &Path, dest: &Path) -> R<()> {
+    let mut escaped = None;
+    sevenz_rust2::decompress_file_with_extract_fn(file, dest, |entry, reader, _| {
+        let rel = entry.name().replace('\\', "/");
+        let rel = rel.trim_end_matches('/');
+        if !crate::sync::safe(rel) { escaped = Some(rel.to_string()); return Ok(false) }
+        let to = dest.join(rel);
+        if entry.is_directory() { fs::create_dir_all(&to)?; return Ok(true) }
+        if let Some(d) = to.parent() { fs::create_dir_all(d)?; }
+        std::io::copy(reader, &mut File::create(&to)?)?;
+        Ok(true)
+    }).map_err(|e| e.to_string())?;
+    match escaped { Some(n) => Err(format!("it contains a file with a strange name: {n}")), None => Ok(()) }
 }
 
 #[cfg(unix)]
@@ -335,6 +354,18 @@ mod tests {
         p
     }
     fn read(d: &BoxDir, p: &str) -> String { fs::read_to_string(d.current().join(p)).unwrap_or_else(|_| "<missing>".into()) }
+
+    #[test]
+    fn unpacks_7z() {
+        let t = tempfile::tempdir().unwrap();
+        fs::create_dir_all(t.path().join("in/App-x64/Sys")).unwrap();
+        fs::write(t.path().join("in/App-x64/App.exe"), vec![5; 100_000]).unwrap();
+        fs::write(t.path().join("in/App-x64/Sys/a.ini"), "x").unwrap();
+        let z = t.path().join("a.7z");
+        sevenz_rust2::compress_to_path(t.path().join("in"), &z).unwrap();
+        extract(&z, "App.7z", &t.path().join("out")).unwrap();
+        assert_eq!((fs::read(t.path().join("out/App-x64/App.exe")).unwrap().len(), fs::read_to_string(t.path().join("out/App-x64/Sys/a.ini")).unwrap().as_str()), (100_000, "x"));
+    }
 
     #[test]
     fn update_keeps_saves_and_rollback_restores() {

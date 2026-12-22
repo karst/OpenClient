@@ -165,6 +165,7 @@ impl GitHub<'_> {
 
     /// The version this box should have, depending on whether it follows develop versions.
     pub async fn newest(&self, b: &AppBox) -> R<Option<Release>> {
+        if let Some(f) = &b.feed { return self.from_feed(f, b.prerelease).await.map(Some) }
         let Some(src) = &b.source else { return Ok(None) };
         if !b.prerelease || b.pinned_tag.is_some() { return self.release(src, b.pinned_tag.as_deref()).await }
         let mut all = self.list(src).await?.ok_or_else(|| format!("GitHub can't find {src}."))?;
@@ -176,6 +177,17 @@ impl GitHub<'_> {
         // The very newest build may still be uploading its files. Then take the one before it.
         let ready = all.iter().position(|r| file_for(b, r).is_some()).unwrap_or(0);
         Ok(all.into_iter().nth(ready))
+    }
+
+    /// The newest version according to the project's own website.
+    async fn from_feed(&self, f: &Feed, develop: bool) -> R<Release> {
+        let develop = develop && !f.develop_url.is_empty();
+        let u = reqwest::Url::parse(if develop { &f.develop_url } else { &f.url }).map_err(|_| "The address for new versions is wrong.")?;
+        let host = u.host_str().unwrap_or("The site").to_string();
+        let r = self.http.get(crate::modnet::route(&u)).timeout(std::time::Duration::from_secs(20)).send().await.map_err(net)?;
+        if !r.status().is_success() { return Err(format!("{host} answered with error {}.", r.status())) }
+        let v = r.json().await.map_err(|_| format!("{host} sent something that OpenClient doesn't understand."))?;
+        read_feed(f, &v, develop)
     }
 
     /// Finds out where a project publishes its develop versions: in the same repo (empty text),
@@ -214,6 +226,20 @@ impl GitHub<'_> {
     }
 }
 
+fn read_feed(f: &Feed, v: &serde_json::Value, develop: bool) -> R<Release> {
+    let text = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let tag = text(&f.version);
+    if tag.is_empty() || tag.len() > 60 { return Err("The website doesn't say what the newest version is.".into()) }
+    let assets = v.get(&f.files).and_then(|x| x.as_array()).into_iter().flatten().filter_map(|x| {
+        let u = reqwest::Url::parse(x.get(&f.file_url)?.as_str()?).ok()?;
+        // A changed or hacked website still can't send you to another one.
+        if u.scheme() != "https" || !f.hosts.iter().any(|h| u.host_str() == Some(h)) { return None }
+        let name = u.path_segments()?.next_back().filter(|n| !n.is_empty() && !n.contains('%'))?.to_string();
+        Some(Asset { name, url: crate::modnet::route(&u), size: 0, digest: None })
+    }).collect();
+    Ok(Release { tag, page: f.page.clone(), assets, prerelease: develop, date: text(&f.date) })
+}
+
 pub fn net(e: reqwest::Error) -> String {
     if e.is_connect() || e.is_timeout() {
         "Can't reach the internet, or the server isn't answering.".into()
@@ -236,8 +262,15 @@ pub fn parse_manifest(text: &str) -> R<Manifest> {
             return Err(format!("openclient-repo.json: unknown kind \"{}\".", e.kind));
         }
         if let Some(s) = &e.source {
-            if s.kind != "github_release" {
-                return Err(format!("openclient-repo.json: unknown source type \"{}\".", s.kind));
+            match (s.kind.as_str(), &s.feed) {
+                ("github_release", None) => {}
+                ("web_release", Some(f)) => {
+                    let https = |u: &str| reqwest::Url::parse(u).is_ok_and(|u| u.scheme() == "https" && u.host_str().is_some_and(|h| h.contains('.')));
+                    if !https(&f.url) || !(f.develop_url.is_empty() || https(&f.develop_url)) || !https(&f.page) || f.hosts.is_empty() || [&f.version, &f.files, &f.file_url].iter().any(|x| x.is_empty()) {
+                        return Err("openclient-repo.json: \"feed\" needs https addresses, hosts, version, files and file_url.".into());
+                    }
+                }
+                _ => return Err(format!("openclient-repo.json: unknown source type \"{}\".", s.kind)),
             }
             RepoRef::parse(&s.repo)?;
             if let Some(d) = &s.develop_repo { RepoRef::parse(d)?; }
@@ -397,6 +430,16 @@ mod tests {
 
     fn a(n: &str) -> Asset {
         Asset { name: n.into(), url: String::new(), size: 1, digest: None }
+    }
+
+    #[test]
+    fn reads_versions_from_a_website() {
+        let f = Feed { hosts: vec!["dl.game.org".into()], page: "https://game.org".into(), version: "shortrev".into(), date: "date".into(), files: "artifacts".into(), file_url: "url".into(), ..Default::default() };
+        let v = serde_json::json!({ "shortrev": "2609b", "date": "2026-11-08", "artifacts": [
+            { "url": "https://dl.game.org/releases/game-x64.7z" }, { "url": "https://evil.org/game-x64.7z" }, { "url": "http://dl.game.org/x.7z" }, { "system": "?" }] });
+        let r = read_feed(&f, &v, false).unwrap();
+        assert_eq!((r.tag.as_str(), r.assets.len(), r.assets[0].name.as_str()), ("2609b", 1, "game-x64.7z"));
+        assert!(read_feed(&f, &serde_json::json!({}), false).is_err());
     }
 
     #[test]

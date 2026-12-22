@@ -1,7 +1,7 @@
 // Runs every enabled module in its own invisible, locked-down frame.
 // sandbox="allow-scripts" means: it may run code, but can't touch our page, storage or windows.
 import { useEffect, useRef } from "react";
-import { api, moduleUrl, type Box } from "../api";
+import { api, origin, moduleUrl, type Box } from "../api";
 import { set, toast, type Question } from "../state/store";
 import { cleanUi } from "./ui";
 
@@ -31,8 +31,17 @@ async function request(box: Box, method: string, params: Record<string, unknown>
     return true;
   }
   try { return await api.moduleRpc(box.id, method, params); } catch (e) {
+    if (String(e) === "own-games") {
+      const yes = await ask({
+        title: "Copy games to your backup?", yes: "I understand, copy it", lines: [],
+        text: "Only do this with games that you own and copied yourself. Storing them may be against the rules of your cloud service, like Google Drive, Dropbox or OneDrive. The service could block or delete the files, or limit your account. Never share this folder with anyone. Backing up games is at your own risk. OpenClient asks this once.",
+      });
+      if (!yes) return false;
+      await api.agreeOwnGames();
+      return api.moduleRpc(box.id, method, params);
+    }
     if (String(e) !== "untrusted") throw e;
-    const yes = await ask({ title: `Run ${box.name}?`, yes: "Run it", lines: [], text: `This program was downloaded from github.com/${box.source}. It can do anything on this computer that you can. Only run it if you trust that project. OpenClient asks this once per app.` });
+    const yes = await ask({ title: `Run ${box.name}?`, yes: "Run it", lines: [], text: `This program was downloaded from ${origin(box)}. It can do anything on this computer that you can. Only run it if you trust that project. OpenClient asks this once per app.` });
     if (!yes) return false;
     await api.trust(box.id);
     return api.moduleRpc(box.id, method, params);
@@ -66,7 +75,7 @@ function Frame({ box: now }: { box: Box }) {
     };
   }, [id, name]);
   // Let the module react when its settings or the installed app change.
-  const signal = JSON.stringify([now.module!.settings, now.installed?.version, now.running, now.secrets]);
+  const signal = JSON.stringify([now.module!.settings, now.installed?.version, now.running, now.secrets, now.copying]);
   const first = useRef(true);
   useEffect(() => { if (first.current) first.current = false; else tell(id, "refresh"); }, [id, signal]);
   return <iframe ref={ref} sandbox="allow-scripts" title={name} aria-hidden tabIndex={-1} className="absolute size-0 border-0" />;

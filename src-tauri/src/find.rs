@@ -134,7 +134,7 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let (classic, real, data) = (t.path().join("a classic"), t.path().join("my \"game\""), t.path().join("data"));
         for (d, f) in [(&classic, "Assets/g1.dat"), (&real, "DATA/G1.DAT")] { let p = d.join(f); fs::create_dir_all(p.parent().unwrap()).unwrap(); fs::write(p, "x").unwrap(); }
-        let at = Place { app: t.path().join("app"), data: Some(data.clone()) };
+        let at = Place { app: t.path().join("app"), data: Some(data.clone()), ..Default::default() };
         let games = || vec![classic.clone(), real.clone()];
         fs::create_dir_all(&data).unwrap();
         fs::write(data.join("config.ini"), "[general]\nlanguage = en-GB\ngame_path = \"\"\n[sound]\nvolume = 5\n").unwrap();
@@ -146,7 +146,7 @@ mod tests {
         fs::write(data.join("config.ini"), ini_set(&text, "general", "game_path", &classic.to_string_lossy())).unwrap();
         assert!(fill_from(&[def(t.path())], &at, games).is_empty());
         // Nothing to find, or not our folder: change nothing.
-        let empty = Place { app: at.app.clone(), data: Some(t.path().join("new")) };
+        let empty = Place { app: at.app.clone(), data: Some(t.path().join("new")), ..Default::default() };
         assert!(fill_from(&[def(t.path())], &empty, Vec::new).is_empty() && !t.path().join("new").exists());
         assert!(fill_from(&[def(t.path())], &Place { data: None, ..at }, games).is_empty());
     }
@@ -160,7 +160,7 @@ mod tests {
         fs::create_dir_all(&app).unwrap();
         fs::write(app.join("old.ini"), ini_set("", "general", "game_path", &game.to_string_lossy())).unwrap();
         let d = FindDef { before: [(OS.to_string(), vec!["{app}/old.ini".into()])].into(), ..def(t.path()) };
-        assert_eq!(fill_from(&[d], &Place { app, data: Some(t.path().join("data")) }, Vec::new).len(), 1);
+        assert_eq!(fill_from(&[d], &Place { app, data: Some(t.path().join("data")), ..Default::default() }, Vec::new).len(), 1);
     }
 
     #[test]

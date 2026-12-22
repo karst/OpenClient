@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, fileUrl, type Box } from "../api";
+import { api, origin, fileUrl, type Box } from "../api";
 import { Layer, type Action } from "../input/input";
 import { Blocks } from "../modules/Blocks";
 import { tell } from "../modules/ModuleHost";
@@ -20,7 +20,7 @@ function Overview({ box }: { box: Box }) {
       {box.description && <p className="mb-2 max-w-prose">{box.description}</p>}
       {box.source && (
         <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5">
-          <dt className="text-dim">Source</dt><dd>github.com/{box.source}</dd>
+          <dt className="text-dim">Source</dt><dd>{origin(box)}</dd>
           <dt className="text-dim">Installed</dt><dd>{box.installed?.version ?? "No"}</dd>
           <dt className="text-dim">Newest</dt><dd>{box.latest?.tag ?? "No releases found"}{box.prerelease && <span className="text-dim"> (develop versions are on)</span>}{box.skipped && box.skipped === box.latest?.tag && <span className="text-dim"> (skipped, because you went back from it)</span>}</dd>
           {box.installed && <><dt className="text-dim">SHA-256</dt><dd className="text-sm break-all">{box.installed.sha256} <span className="text-dim">{box.installed.verified ? "(matches the published hash)" : "(the project publishes no hash to compare with)"}</span></dd></>}
@@ -91,7 +91,8 @@ export function BoxModal({ box, start, onClose }: { box: Box; start: string; onC
             )}
             <Btn className={(box.source || box.shortcut) && !inside ? "" : "ml-auto"} onClick={onClose}>Close</Btn>
           </div>
-          <div className="relative h-1 rounded bg-line/60">{box.busy && <div className="h-full rounded bg-accent" style={{ width: `${pct}%` }} />}</div>
+          {box.copying.length > 0 && p?.stage && <p className="relative mb-2 text-sm text-dim">{p.stage} {pct}%{box.copying.length > 1 ? `, and ${box.copying.length - 1} more after this` : ""}</p>}
+          <div className="relative h-1 rounded bg-line/60">{(box.busy || box.copying.length > 0) && <div className="h-full rounded bg-accent" style={{ width: `${pct}%` }} />}</div>
         </div>
         <div className="flex shrink-0 flex-wrap gap-x-1 border-b border-line px-6" role="tablist">
           {tabs.map(([id, title]) => (
@@ -109,7 +110,7 @@ export function BoxModal({ box, start, onClose }: { box: Box; start: string; onC
       {where && <InstallWhere box={box} onClose={() => setWhere(false)} />}
       {trust && (
         <Confirm title={`Run ${parent?.name ?? box.name}?`} yes="Run it" onClose={() => setTrust(false)} onYes={() => launch(true)}>
-          <p>This program was downloaded from github.com/{parent?.source ?? box.source}. It can do anything on this computer that you can. Only run it if you trust that project.</p>
+          <p>This program was downloaded from {origin(parent ?? box)}. It can do anything on this computer that you can. Only run it if you trust that project.</p>
           <p>OpenClient asks this once per app.</p>
         </Confirm>
       )}

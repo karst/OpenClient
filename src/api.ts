@@ -15,7 +15,7 @@ type ModuleInfo = {
   explained: { id: string; title: string; details: string[] }[];
 };
 export type Box = {
-  id: string; repo_id: string; kind: string; name: string; description: string; source: string | null;
+  id: string; repo_id: string; kind: string; name: string; description: string; source: string | null; feed: { hosts: string[]; page: string; develop_url: string } | null; copying: string[];
   sgdb_name: string; sgdb_id: number | null;
   latest: { tag: string } | null; file: string | null; files: Asset[];
   installed: Installed | null; previous: Installed | null; skipped: string | null;
@@ -28,6 +28,8 @@ export type Box = {
   settings: Settings; appearance: Appearance; artwork: Partial<Record<ArtKind, string>>; module: ModuleInfo | null;
   has_update: boolean; busy: boolean; running: boolean;
 };
+/** Where an app is downloaded from, in plain words. */
+export const origin = (b: Box) => b.feed ? b.feed.hosts[0] : `github.com/${b.source}`;
 export type Repo = { id: string; owner: string; name: string; git_ref: string | null; mode: string; title: string; error: string | null };
 export type State = { boxes: Box[]; repos: Repo[]; os: string; keys: { sgdb: boolean; github: boolean }; checkOnStart: boolean; lastCheck: number | null;
   backupLimit: number; containedChoice: boolean;
@@ -78,6 +80,7 @@ export const api = {
   setSound: (patch: { on?: boolean; volume?: number; set?: string }) => invoke<void>("set_sound", patch),
   moduleDelete: (id: string, root: string, paths: string[]) => invoke<void>("module_delete", { id, root, paths }),
   setModuleKey: (id: string, name: string, value: string) => invoke<void>("set_module_key", { id, name, value }),
+  agreeOwnGames: () => invoke<void>("agree_own_games"),
   trust: (id: string) => invoke<void>("trust_box", { id }),
   removeShortcut: (id: string) => invoke<void>("remove_shortcut", { id }),
   setTestBuilds: (on: boolean) => invoke<void>("set_test_builds", { on }),

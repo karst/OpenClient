@@ -108,6 +108,10 @@ pub struct AppBox {
     pub description: String,
     /// "owner/name" of the repo whose releases we install. None = nothing to install.
     pub source: Option<String>,
+    /// Where the project publishes its versions, if that isn't GitHub.
+    pub feed: Option<Feed>,
+    /// Folders that you chose yourself, on this computer: name -> path.
+    pub folders: BTreeMap<String, String>,
     /// Release tag to stay on. None = follow the newest release.
     pub pinned_tag: Option<String>,
     /// Regex that selects the right release file for this computer.
@@ -225,6 +229,27 @@ pub struct ItemDef {
     pub pattern: String,
 }
 
+/// Downloads that the app keeps a list of, in a folder next to them. What's on such a list can be downloaded
+/// again. What isn't, you added yourself, and that belongs in the backup.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ByHand {
+    /// Like "*/mods/*.jar"
+    #[serde(rename = "match")]
+    pub pattern: String,
+    /// The folder with the lists, like ".index".
+    pub lists: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OwnGames {
+    /// One of the module's "paths".
+    pub folder: String,
+    /// Like "**/*.iso"
+    pub include: Vec<String>,
+}
+
 /// The "backup" part of openclient-repo.json.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -235,6 +260,9 @@ pub struct BackupDef {
     pub include: Vec<String>,
     pub exclude: Vec<String>,
     pub items: Vec<ItemDef>,
+    pub by_hand: Vec<ByHand>,
+    /// Games that you own. Never copied by themselves, see games.rs.
+    pub own_games: Option<OwnGames>,
     /// Leave out the app's own folder.
     pub skip_app_folder: bool,
 }
@@ -329,6 +357,23 @@ pub struct SgdbHint {
     pub steamgriddb_id: Option<i64>,
 }
 
+/// A project's own website that tells in JSON what the newest version is.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Feed {
+    pub url: String,
+    pub develop_url: String,
+    /// Downloads may only come from these sites.
+    pub hosts: Vec<String>,
+    /// The page to show people.
+    pub page: String,
+    /// What the parts are called in the JSON.
+    pub version: String,
+    pub date: String,
+    pub files: String,
+    pub file_url: String,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct Source {
     #[serde(rename = "type")]
@@ -339,6 +384,8 @@ pub struct Source {
     /// Where develop versions are published, if that's another repo.
     #[serde(default)]
     pub develop_repo: Option<String>,
+    #[serde(default)]
+    pub feed: Option<Feed>,
 }
 
 /// "linux", "windows" or "macos"

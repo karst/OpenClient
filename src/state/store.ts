@@ -59,6 +59,7 @@ export function connect() {
     listen<{ id: string; line: string }>("log", ({ payload: { id, line } }) =>
       set((s) => ({ logs: { ...s.logs, [id]: [...(s.logs[id] ?? []).slice(-299), line] } }))),
     listen<boolean>("syncing", ({ payload }) => set({ syncing: payload })),
+    listen<string>("problem", ({ payload }) => toast(payload, true)),
     listen<Offer>("offer", ({ payload }) => set({ offer: payload })),
     listen<{ id: string; name: string; failed: boolean; canRollback: boolean }>("ended", ({ payload: p }) => {
       if (p.failed && p.canRollback) set({ failed: p });

@@ -13,7 +13,7 @@ const MAX_TEXT: usize = 12 << 20; // some version lists are several MB
 const MAX_FILE: usize = 300 << 20;
 
 /// Debug builds can send all module traffic to a test server.
-fn route(u: &reqwest::Url) -> String {
+pub fn route(u: &reqwest::Url) -> String {
     if cfg!(debug_assertions) {
         if let Ok(base) = std::env::var("OPENCLIENT_TEST_NET") {
             return format!("{base}/{}{}{}", u.host_str().unwrap_or(""), u.path(), u.query().map(|q| format!("?{q}")).unwrap_or_default());
@@ -23,16 +23,19 @@ fn route(u: &reqwest::Url) -> String {
 }
 
 /// `keys`: site, header, and the key you filled in.
-async fn get(m: &Module, url: &str, keys: &[(String, String, String)]) -> R<Response> {
+async fn get(m: &Module, url: &str, keys: &[(String, String, String)]) -> R<Response> { send(m, url, keys, None).await }
+
+/// With `body` it's a POST: a question that is too long for an address.
+async fn send(m: &Module, url: &str, keys: &[(String, String, String)], body: Option<&Value>) -> R<Response> {
     let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).connect_timeout(Duration::from_secs(15))
         .user_agent(concat!("OpenClient/", env!("CARGO_PKG_VERSION"), " (github.com/karst/OpenClient)")).build().map_err(|e| e.to_string())?;
     let mut u = allowed_url(m, url)?;
     for _ in 0..6 {
-        let mut q = http.get(route(&u)).timeout(Duration::from_secs(300));
+        let mut q = match body { Some(b) => http.post(route(&u)).json(b), None => http.get(route(&u)) }.timeout(Duration::from_secs(300));
         // Looked up again after every redirect, so a key never travels to another site.
         for (_, header, key) in keys.iter().filter(|k| u.host_str() == Some(k.0.as_str())) { q = q.header(header.as_str(), key.as_str()); }
         let r = q.send().await.map_err(crate::repos::net)?;
-        if r.status().is_redirection() {
+        if r.status().is_redirection() && body.is_none() {
             let to = r.headers().get("location").and_then(|l| l.to_str().ok()).ok_or("The site sent a broken redirect.")?;
             u = allowed_url(m, u.join(to).map_err(|_| "The site sent a broken redirect.")?.as_str())?;
             continue;
@@ -124,8 +127,8 @@ impl Core {
             .flat_map(|(s, key)| s.hosts.iter().map(|h| (h.clone(), s.header.clone(), key.clone()))).collect()
     }
 
-    pub async fn module_fetch(&self, b: &AppBox, m: &Module, url: &str) -> R<Value> {
-        Ok(json!(String::from_utf8_lossy(&read(get(m, url, &self.keys_for(b, m)).await?, MAX_TEXT).await?)))
+    pub async fn module_fetch(&self, b: &AppBox, m: &Module, url: &str, body: Option<&Value>) -> R<Value> {
+        Ok(json!(String::from_utf8_lossy(&read(send(m, url, &self.keys_for(b, m), body).await?, MAX_TEXT).await?)))
     }
 
     pub async fn module_image(&self, m: &Module, url: &str) -> R<Value> { rpc::data_url(&read(get(m, url, &[]).await?, MAX_TEXT).await?) }

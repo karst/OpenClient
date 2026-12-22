@@ -14,6 +14,7 @@ mod rpc;
 mod runner;
 mod secrets;
 mod find;
+mod games;
 mod shortcuts;
 mod sounds;
 mod steamgriddb;
@@ -57,6 +58,9 @@ struct Core {
     keys: Mutex<HashMap<&'static str, String>>,
     /// Keys for modules. They're never sent to the module or to our own page.
     module_keys: Mutex<HashMap<String, String>>,
+    /// Games being copied: box and path, see games.rs
+    copying: Mutex<HashSet<(String, String)>>,
+    copy_turn: Mutex<()>,
     /// Boxes that are being installed, updated or removed right now.
     busy: Mutex<HashSet<String>>,
     running: Mutex<HashSet<String>>,
@@ -110,7 +114,7 @@ impl Core {
     /// Where an app's files are: its program folder, and its own data folder if it uses that.
     fn place(&self, b: &AppBox) -> rpc::Place {
         let d = self.dir(&b.id);
-        rpc::Place { app: d.current(), data: b.is_contained().then(|| d.data()) }
+        rpc::Place { app: d.current(), data: b.is_contained().then(|| d.data()), folders: b.folders.clone() }
     }
     fn art_dir(&self, id: &str) -> PathBuf { self.data.join("artwork").join(id) }
     fn key(&self, k: &str) -> Option<String> { self.keys.lock().unwrap().get(k).cloned() }
@@ -163,6 +167,7 @@ impl Core {
                 b.source = source.as_ref().map(RepoRef::full);
                 b.pinned_tag = source.and_then(|s| s.git_ref);
                 if let Some(d) = e.source.as_ref().and_then(|s| s.develop_repo.as_ref()).and_then(|d| RepoRef::parse(d).ok()) { b.develop_repo = d.full(); }
+                b.feed = e.source.as_ref().and_then(|s| s.feed.clone());
                 b.backup = e.backup.clone();
                 b.data = e.data.clone();
                 b.asset_match = e.source.as_ref().and_then(|s| s.asset_match.get(&platform_key()).or(s.asset_match.get(OS)).cloned());
@@ -482,6 +487,7 @@ fn has_files(dir: &std::path::Path, depth: u32) -> bool {
 #[tauri::command]
 fn get_state(c: St) -> R<Value> {
     let (busy, running) = (c.busy.lock().unwrap().clone(), c.running.lock().unwrap().clone());
+    let copying = c.copying.lock().unwrap().clone();
     let boxes: R<Vec<Value>> = c.db.boxes()?.into_iter().map(|b| {
         let mut v = serde_json::to_value(&b).map_err(|e| e.to_string())?;
         let file = b.latest.as_ref().and_then(|l| repos::file_for(&b, l)).map(|a| a.name.clone());
@@ -503,6 +509,7 @@ fn get_state(c: St) -> R<Value> {
         v["file"] = json!(file);
         v["busy"] = json!(busy.contains(&b.id));
         v["running"] = json!(running.contains(&b.id));
+        v["copying"] = json!(copying.iter().filter(|(i, _)| *i == b.id).map(|(_, p)| p).collect::<Vec<_>>());
         if let Some(m) = &b.module {
             v["module"].as_object_mut().unwrap().remove("code");
             v["module"]["explained"] = json!(rpc::explain(&m.def, &c.place(&b)));
@@ -659,7 +666,7 @@ async fn set_develop(c: St<'_>, id: String, on: bool, repo: Option<String>) -> R
     let mut b = c.db.get(&id)?;
     let src = b.source.clone().ok_or("This box has nothing to install.")?;
     b.prerelease = on;
-    if on {
+    if on && b.feed.is_none() {
         match repo.as_deref().map(str::trim) {
             Some(r) if !r.is_empty() => b.develop_repo = RepoRef::parse(r)?.full(),
             Some(_) => b.develop_repo = c.github().develop_repo(&src).await?,
@@ -797,13 +804,23 @@ async fn module_rpc(c: St<'_>, id: String, method: String, params: Value) -> R<V
     let m = b.module.as_ref().ok_or("This box has no module.")?;
     match rpc::handle(m, &c.place(&b), &method, &params)? {
         rpc::Reply::Value(v) => Ok(v),
-        rpc::Reply::Fetch(url) => c.module_fetch(&b, m, &url).await,
+        rpc::Reply::Fetch(url, body) => c.module_fetch(&b, m, &url, body.as_ref()).await,
         rpc::Reply::ImageUrl(url) => c.module_image(m, &url).await,
         rpc::Reply::Info => Ok(json!({ "os": OS, "running": c.running.lock().unwrap().contains(&id), "installed": b.installed.is_some(), "backup": c.backup_folder().is_some() && !b.no_backup })),
         rpc::Reply::Secrets => {
             let have = c.module_keys.lock().unwrap();
             Ok(json!(m.def.secrets.keys().map(|n| (n.clone(), have.contains_key(&Core::secret_id(&b, n)))).collect::<HashMap<_, _>>()))
         }
+        rpc::Reply::PickFolder { name, title } => {
+            let app = c.app.clone();
+            let picked = tokio::task::spawn_blocking(move || { use tauri_plugin_dialog::DialogExt; app.dialog().file().set_title(title).blocking_pick_folder() }).await.map_err(|e| e.to_string())?;
+            let Some(p) = picked.and_then(|p| p.into_path().ok()) else { return Ok(json!(false)) };
+            c.db.edit(&id, |b| { b.folders.insert(name, p.to_string_lossy().into_owned()); })?;
+            c.changed();
+            Ok(json!(true))
+        }
+        rpc::Reply::Games => { let c = c.inner().clone(); tokio::task::spawn_blocking(move || c.games(&b)).await.map_err(|e| e.to_string())? }
+        rpc::Reply::Game { how, path } => c.game_copy(&b, &how, &path).map(|_| json!(true)),
         rpc::Reply::BackupItems => items_of(c.inner().clone(), id).await.map(|v| json!(v)),
         rpc::Reply::BackupChoose { item, on } => choose_item(&c, &id, item, on).map(|_| json!(true)),
         rpc::Reply::OpenFolder(p) => open_url(&p.to_string_lossy()).map(|_| json!(true)),
@@ -1018,6 +1035,10 @@ fn choose_item(c: &Arc<Core>, id: &str, item: String, on: bool) -> R<()> {
     Ok(())
 }
 
+/// You read the warning about games in a cloud folder, and want it anyway.
+#[tauri::command]
+fn agree_own_games(c: St) -> R<()> { c.db.set_setting(games::AGREED, "1") }
+
 #[tauri::command]
 fn backup_limit(c: St, mb: u64) -> R<()> { c.db.set_setting("backup_limit", &mb.to_string())?; c.changed(); Ok(()) }
 
@@ -1118,7 +1139,7 @@ pub fn run() {
                 sounds: sounds::Sounds::start(), custom_sounds: Default::default(), app_update: Default::default(), syncing: Default::default(),
                 http: reqwest::Client::builder().user_agent(concat!("OpenClient/", env!("CARGO_PKG_VERSION")))
                     .connect_timeout(Duration::from_secs(15)).build()?,
-                data, keys: Default::default(), module_keys: Default::default(), busy: Default::default(), running: Default::default(),
+                data, keys: Default::default(), module_keys: Default::default(), copying: Default::default(), copy_turn: Default::default(), busy: Default::default(), running: Default::default(),
                 offers: Default::default(), checking: Default::default(), wake: Default::default(),
             });
             // First start: choose where apps go. Later starts: use what's in the settings.
@@ -1198,7 +1219,7 @@ pub fn run() {
             install_box, update_all, rollback_box, uninstall_box, launch_box, choose_file, launch_options,
             art_auto, art_search, art_images, art_set, module_enable, module_rpc, run_script,
             set_develop, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, backup_set, backup_now,
-            play_sound, set_sound, remove_shortcut, set_test_builds, trust_box, module_delete, set_module_key, app_check, app_update
+            play_sound, set_sound, remove_shortcut, set_test_builds, trust_box, module_delete, set_module_key, agree_own_games, app_check, app_update
         ])
         .run(tauri::generate_context!())
         .expect("OpenClient couldn't start");

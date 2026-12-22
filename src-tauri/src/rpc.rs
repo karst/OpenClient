@@ -5,6 +5,7 @@ use crate::model::{Module, ModuleDef, Shortcut, OS};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use sha2::Digest;
 use std::{fs, path::{Path, PathBuf}};
 
 type R<T> = Result<T, String>;
@@ -25,7 +26,7 @@ fn net_host(perm: &str) -> Option<&str> {
 
 pub fn check_permission_name(p: &str, def: &ModuleDef) -> R<()> {
     let ok = match p {
-        "process:spawn" | "steamos:decky:status" | "library:shortcuts" | "backup:choose" => true,
+        "process:spawn" | "steamos:decky:status" | "library:shortcuts" | "backup:choose" | "games:backup" => true,
         "steamos:scripts" => !def.scripts.is_empty(),
         _ => net_host(p).is_some() || fs_root(p).or(fs_write(p)).or(fs_delete(p)).is_some_and(|r| def.paths.contains_key(r)),
     };
@@ -37,12 +38,19 @@ fn home() -> Option<PathBuf> {
 }
 
 /// Where one app lives on this computer.
-#[derive(Clone, Debug)]
-pub struct Place { pub app: PathBuf, /** None = the app uses its usual folders. */ pub data: Option<PathBuf> }
+#[derive(Clone, Debug, Default)]
+pub struct Place {
+    pub app: PathBuf,
+    /// None = the app uses its usual folders.
+    pub data: Option<PathBuf>,
+    /// Folders that you chose yourself.
+    pub folders: std::collections::BTreeMap<String, String>,
+}
 
 /// "{data}", "~/x", "%APPDATA%/x", "{documents}/x" and "{app}/x" (this box's own installed folder) -> full path
 pub fn expand(p: &str, at: &Place) -> Option<PathBuf> {
     if let Some(r) = p.strip_prefix("{app}/") { return Some(at.app.join(r)) }
+    if let Some(n) = p.strip_prefix("{folder:").and_then(|p| p.strip_suffix('}')) { return at.folders.get(n).map(PathBuf::from) }
     if p == "{data}" { return at.data.clone() }
     if let Some(r) = p.strip_prefix("{data}/") { return Some(at.data.as_ref()?.join(r)) }
     if let Some(r) = p.strip_prefix("{documents}/") { return Some(dirs::document_dir().or_else(|| Some(home()?.join("Documents")))?.join(r)) }
@@ -77,6 +85,7 @@ pub fn explain(def: &ModuleDef, at: &Place) -> Vec<Value> {
     def.permissions.iter().filter(|p| net_host(p).is_none()).map(|p| {
         let (title, details) = match p.as_str() {
             "process:spawn" => ("Start this box's own app, with options it chooses".into(), vec![]),
+            "games:backup" => ("Copy games to your backup folder, if you switch that on for a game".into(), vec![]),
             "library:shortcuts" => ("Add tiles to your main page".into(), vec![]),
             "backup:choose" => ("See what is backed up from this app, and switch it on or off".into(), vec![]),
             "steamos:decky:status" => ("Check whether Decky Loader is installed".into(), vec![]),
@@ -86,7 +95,9 @@ pub fn explain(def: &ModuleDef, at: &Place) -> Vec<Value> {
                 let write = fs_write(p);
                 let n = write.or(fs_root(p)).or(fs_delete(p)).unwrap_or(p);
                 let mut d: Vec<String> = declared_paths(def, n, at).iter().map(|p| p.display().to_string()).collect();
-                if d.is_empty() { d.push("Nothing on this system".into()) }
+                // Say so while you haven't chosen it yet, and also that it can change.
+                let yours = def.paths.get(n).and_then(|m| m.get(OS)).is_some_and(|l| l.iter().any(|p| p.starts_with("{folder:")));
+                if d.is_empty() { d.push(if yours { "The folder that you choose" } else { "Nothing on this system" }.into()) }
                 (if fs_delete(p).is_some() { format!("Delete things in the \"{n}\" folder. OpenClient asks you every time") }
                     else if write.is_some() { format!("Add, change and rename files in the \"{n}\" folder") } else { format!("Read all files in the \"{n}\" folder") }, d)
             }
@@ -109,8 +120,9 @@ fn arg<'a>(p: &'a Value, k: &str) -> R<&'a str> {
 #[derive(Debug, PartialEq)]
 pub enum Reply {
     Value(Value), Spawn(Vec<String>), Script(usize),
-    Fetch(String), OpenUrl(String), Files, Download(Download), Import(Import), Remove { root: String, path: String },
+    Fetch(String, /** Sent along, as JSON. */ Option<Value>), OpenUrl(String), Files, Download(Download), Import(Import), Remove { root: String, path: String },
     Info, Secrets, BackupItems, BackupChoose { item: String, on: bool }, OpenFolder(PathBuf), ImageUrl(String),
+    PickFolder { name: String, title: String }, Games, Game { how: String, path: String },
     /// None = take the tile away again
     Pin { id: String, shortcut: Option<Shortcut> }, Pins,
 }
@@ -190,6 +202,27 @@ fn small(p: &Path, max: u64) -> R<Vec<u8>> {
     fs::read(p).map_err(|e| e.to_string())
 }
 
+/// MurmurHash2 (public domain, by Austin Appleby) with seed 1, over everything except tabs, line ends and spaces.
+/// Some mod sites know their files by this number.
+fn murmur2(data: &[u8]) -> u32 {
+    const M: u32 = 0x5bd1_e995;
+    let d: Vec<u8> = data.iter().copied().filter(|b| !matches!(b, 9 | 10 | 13 | 32)).collect();
+    let mut h = 1 ^ d.len() as u32;
+    let four = d.chunks_exact(4);
+    let rest = four.remainder();
+    for c in four {
+        let mut k = u32::from_le_bytes(c.try_into().unwrap()).wrapping_mul(M);
+        k = (k ^ (k >> 24)).wrapping_mul(M);
+        h = h.wrapping_mul(M) ^ k;
+    }
+    if !rest.is_empty() {
+        for (i, b) in rest.iter().enumerate() { h ^= (*b as u32) << (8 * i); }
+        h = h.wrapping_mul(M);
+    }
+    h = (h ^ (h >> 13)).wrapping_mul(M);
+    h ^ (h >> 15)
+}
+
 /// Turns a picture into text that an <img> understands. Anything else is refused.
 pub fn data_url(d: &[u8]) -> R<Value> {
     let kind = match d {
@@ -229,7 +262,24 @@ pub fn handle(m: &Module, at: &Place, method: &str, params: &Value) -> R<Reply> 
             // Only folders: "opening" a file could run it.
             return Ok(Reply::OpenFolder(if p.is_dir() { p } else { p.parent().ok_or("Strange path.")?.into() }));
         }
-        "fs.readBytes" => json!(STANDARD.encode(small(&readable(m, at, params)?, 5 << 20)?)),
+        "fs.readBytes" => match params.get("length").and_then(Value::as_u64) {
+            // Just a part, like the first bytes of a file of several GB.
+            Some(n) => {
+                use std::io::{Read, Seek, SeekFrom};
+                let mut f = fs::File::open(readable(m, at, params)?).map_err(|e| e.to_string())?;
+                f.seek(SeekFrom::Start(params.get("offset").and_then(Value::as_u64).unwrap_or(0))).map_err(|e| e.to_string())?;
+                let mut d = vec![];
+                f.take(n.min(5 << 20)).read_to_end(&mut d).map_err(|e| e.to_string())?;
+                json!(STANDARD.encode(d))
+            }
+            None => json!(STANDARD.encode(small(&readable(m, at, params)?, 5 << 20)?)),
+        },
+        // Sites can look up a file by its fingerprint, without the file itself leaving this computer.
+        "fs.hash" => {
+            let data = small(&readable(m, at, params)?, 500 << 20)?;
+            let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+            json!({ "sha1": hex(&sha1::Sha1::digest(&data)), "sha512": hex(&sha2::Sha512::digest(&data)), "murmur2": murmur2(&data) })
+        }
         "fs.writeText" | "fs.writeBytes" => {
             let p = target(m, at, arg(params, "root")?, arg(params, "path")?)?;
             let data = if method == "fs.writeText" { arg(params, "text")?.as_bytes().to_vec() } else { STANDARD.decode(arg(params, "data")?).map_err(|_| "\"data\" must be base64.")? };
@@ -322,9 +372,18 @@ pub fn handle(m: &Module, at: &Place, method: &str, params: &Value) -> R<Reply> 
             if title.is_empty() { return Err("\"title\" is missing.".into()) }
             return Ok(Reply::Pin { id: id.clone(), shortcut: Some(Shortcut { parent: String::new(), key: id, title, subtitle: short("subtitle"), args, artwork: short("artwork") }) });
         }
+        // The user picks the folder, so a module can't choose one for them.
+        "ui.pickFolder" => {
+            let name = arg(params, "name")?;
+            need(m, &format!("fs:{name}_read"))?;
+            if !m.def.paths.get(name).and_then(|p| p.get(OS)).is_some_and(|l| l.contains(&format!("{{folder:{name}}}"))) { return Err("That folder can't be chosen.".into()) }
+            return Ok(Reply::PickFolder { name: name.into(), title: arg(params, "title").unwrap_or("Choose a folder").chars().take(100).collect() });
+        }
+        "games.list" => { need(m, "games:backup")?; return Ok(Reply::Games) }
+        "games.save" | "games.forget" | "games.get" => { need(m, "games:backup")?; return Ok(Reply::Game { how: method[6..].into(), path: arg(params, "path")?.into() }) }
         "library.pins" => { need(m, "library:shortcuts")?; return Ok(Reply::Pins) }
         "files.list" => return Ok(Reply::Files),
-        "net.fetch" => { let u = arg(params, "url")?; allowed_url(m, u)?; return Ok(Reply::Fetch(u.into())) }
+        "net.fetch" => { let u = arg(params, "url")?; allowed_url(m, u)?; return Ok(Reply::Fetch(u.into(), params.get("json").filter(|j| !j.is_null()).cloned())) }
         "ui.openUrl" => { let u = arg(params, "url")?; return Ok(Reply::OpenUrl(allowed_url(m, u)?.into())) }
         _ => return Err(format!("Unknown request \"{method}\".")),
     };
@@ -335,7 +394,7 @@ pub fn handle(m: &Module, at: &Place, method: &str, params: &Value) -> R<Reply> 
 mod tests {
     use super::*;
 
-    fn root() -> Place { Place { app: "/".into(), data: None } }
+    fn root() -> Place { Place { app: "/".into(), data: None, ..Default::default() } }
 
     fn module(dir: &str, perms: &[&str]) -> Module {
         let mut m = Module { enabled: true, ..Default::default() };
@@ -344,6 +403,11 @@ mod tests {
         m
     }
 
+    #[test]
+    fn fingerprints_match_those_of_other_programs() {
+        // The outcomes of two other implementations.
+        assert_eq!((murmur2(b"abc"), murmur2(b"hello world\n")), (1621425345, 2824650221));
+    }
     #[test]
     fn reads_only_what_was_approved() {
         let t = tempfile::tempdir().unwrap();
@@ -406,7 +470,7 @@ mod tests {
     fn own_folder_wins_over_old_ones_elsewhere() {
         let t = tempfile::tempdir().unwrap();
         let list = ["{data}/saves".to_string(), t.path().to_string_lossy().into_owned()];
-        let own = Place { app: "/a".into(), data: Some("/a/data".into()) };
+        let own = Place { app: "/a".into(), data: Some("/a/data".into()), ..Default::default() };
         assert_eq!(expand_all(&list, &own), [PathBuf::from("/a/data/saves")], "even though the old one exists and this one doesn't yet");
         assert_eq!(expand_all(&list, &root()), [t.path().to_path_buf()]);
     }

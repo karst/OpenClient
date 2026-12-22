@@ -8,13 +8,14 @@ import { Btn, Choice, Confirm, Dialog, Row, size, TextField, Toggle } from "./ui
 function Develop({ box }: { box: Box }) {
   const [busy, setBusy] = useState(false);
   const change = async (on: boolean, repo?: string) => { setBusy(true); await attempt(api.setDevelop(box.id, on, repo)); setBusy(false); };
+  if (box.feed && !box.feed.develop_url) return null;
   if (box.pinned_tag) return <Row title="Develop versions" hint={`This box stays on ${box.pinned_tag}, because its repo was added with that version`}><span className="text-dim">Off</span></Row>;
   return (
     <>
       <Row title="Develop versions" hint={busy ? "Looking for them..." : "Also get betas, snapshots and nightly builds. They're newer, but can break, and saves made in them may not open in the normal version."}>
         <Toggle label="Develop versions" on={box.prerelease} onChange={(on) => !busy && change(on)} />
       </Row>
-      {(box.prerelease || box.develop_repo) && <Row title="Develop versions come from" hint="Leave empty to let OpenClient find them"><TextField label="Repo for develop versions" value={box.develop_repo} placeholder={box.source ?? ""} onSave={(r) => change(true, r)} /></Row>}
+      {!box.feed && (box.prerelease || box.develop_repo) && <Row title="Develop versions come from" hint="Leave empty to let OpenClient find them"><TextField label="Repo for develop versions" value={box.develop_repo} placeholder={box.source ?? ""} onSave={(r) => change(true, r)} /></Row>}
     </>
   );
 }

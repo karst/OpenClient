@@ -53,36 +53,39 @@ impl Core {
         let at = self.place(b);
         let app = dir.current();
         let items: Vec<_> = b.backup.items.iter().map(|i| (glob(&i.pattern), i.pattern.split('/').count(), i.title.clone())).collect();
-        let (include, exclude): (Vec<_>, Vec<_>) = (b.backup.include.iter().map(|p| glob(p)).collect(), b.backup.exclude.iter().map(|p| glob(p)).collect());
+        let by_hand: Vec<_> = b.backup.by_hand.iter().map(|h| (glob(&h.pattern), h.lists.clone())).collect();
+        let (mut include, exclude): (Vec<_>, Vec<_>) = (b.backup.include.iter().map(|p| glob(p)).collect(), b.backup.exclude.iter().map(|p| glob(p)).collect());
+        // Without "include" everything already counts.
+        if !include.is_empty() { include.extend(by_hand.iter().map(|(re, _)| re.clone())); }
         let mut out = vec![];
         if b.installed.is_some() && app.is_dir() {
             if !b.backup.skip_app_folder {
                 let only = Some(installer::user_files(&app, &dir.list("current")).into_iter().collect());
-                out.push(Folder { key: "app".into(), root: app.clone(), include: vec![], exclude: exclude.clone(), only, items: vec![], depth: 1 });
+                out.push(Folder { key: "app".into(), root: app.clone(), include: vec![], exclude: exclude.clone(), only, items: vec![], by_hand: vec![], depth: 1 });
             }
             // Proton gives each Windows game its own pretend user folder.
             let user = dir.0.join("proton-prefix/pfx/drive_c/users/steamuser");
             if user.is_dir() {
                 let include = ["Documents/**", "Saved Games/**", "AppData/Roaming/**", "AppData/LocalLow/**"].map(glob).to_vec();
-                out.push(Folder { key: "proton".into(), root: user, include, exclude: vec![glob("AppData/Roaming/Microsoft/**"), glob("**/*.exe"), glob("**/*.dll")], only: None, items: vec![], depth: 3 });
+                out.push(Folder { key: "proton".into(), root: user, include, exclude: vec![glob("AppData/Roaming/Microsoft/**"), glob("**/*.exe"), glob("**/*.dll")], only: None, items: vec![], by_hand: vec![], depth: 3 });
             }
         }
         // The app's own data folder, unless the manifest says exactly where to look.
         if let Some(data) = at.data.as_ref().filter(|d| d.is_dir() && b.backup.folders.is_empty()) {
             let mut exclude = exclude.clone();
             exclude.extend(["cache/**", "wine/drive_c/windows/**", "wine/drive_c/Program Files*/**", "AppData/Local/Temp/**"].map(glob));
-            out.push(Folder { key: "data".into(), root: data.clone(), include: include.clone(), exclude, only: None, items: items.clone(), depth: 2 });
+            out.push(Folder { key: "data".into(), root: data.clone(), include: include.clone(), exclude, only: None, items: items.clone(), by_hand: by_hand.clone(), depth: 2 });
         }
         for (name, per_os) in &b.backup.folders {
             let list: Vec<String> = per_os.get(OS).into_iter().flatten().filter(|p| b.installed.is_some() || !(p.starts_with("{app}") || p.starts_with("{data}"))).cloned().collect();
             let all: Vec<PathBuf> = rpc::expand_all(&list, &at).into_iter().filter_map(save_root).collect();
             if let Some(root) = all.iter().find(|p| p.is_dir()).or(all.first()) {
-                out.push(Folder { key: format!("repo-{}", crate::repos::slug(name)), root: root.clone(), include: include.clone(), exclude: exclude.clone(), only: None, items: items.clone(), depth: 1 });
+                out.push(Folder { key: format!("repo-{}", crate::repos::slug(name)), root: root.clone(), include: include.clone(), exclude: exclude.clone(), only: None, items: items.clone(), by_hand: by_hand.clone(), depth: 1 });
             }
         }
         for (name, per_os) in &b.save_dirs {
             if let Some(root) = per_os.get(OS).and_then(|p| rpc::expand(p, &at)).and_then(save_root) {
-                out.push(Folder { key: format!("own-{}", crate::repos::slug(name)), root, include: vec![], exclude: vec![], only: None, items: vec![], depth: 1 });
+                out.push(Folder { key: format!("own-{}", crate::repos::slug(name)), root, include: vec![], exclude: vec![], only: None, items: vec![], by_hand: vec![], depth: 1 });
             }
         }
         out
@@ -386,7 +389,7 @@ mod tests {
     #[test]
     fn far_too_broad_save_folders_are_refused() {
         let home = dirs::home_dir().unwrap();
-        let at = rpc::Place { app: "/a/b/c".into(), data: None };
+        let at = rpc::Place { app: "/a/b/c".into(), data: None, ..Default::default() };
         for bad in ["/", "~/", "/home", "relative/x"] { assert!(rpc::expand(bad, &at).and_then(save_root).is_none(), "{bad}"); }
         assert_eq!(rpc::expand("~/Games/Saves", &at).and_then(save_root), Some(home.join("Games/Saves")));
         assert_eq!(rpc::expand("{app}/instances", &at).and_then(save_root), Some("/a/b/c/instances".into()));
