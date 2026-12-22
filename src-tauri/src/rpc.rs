@@ -4,7 +4,7 @@
 use crate::model::{Module, ModuleDef, OS};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{fs, path::{Path, PathBuf}};
+use std::{fs, path::PathBuf};
 
 type R<T> = Result<T, String>;
 
@@ -33,9 +33,15 @@ fn home() -> Option<PathBuf> {
     std::env::var_os(if OS == "windows" { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
 }
 
-/// "~/x", "%APPDATA%/x", "{documents}/x" and "{app}/x" (this box's own installed folder) -> full path
-pub fn expand(p: &str, app: &Path) -> Option<PathBuf> {
-    if let Some(r) = p.strip_prefix("{app}/") { return Some(app.join(r)) }
+/// Where one app lives on this computer.
+#[derive(Clone, Debug)]
+pub struct Place { pub app: PathBuf, /** None = the app uses its usual folders. */ pub data: Option<PathBuf> }
+
+/// "{data}", "~/x", "%APPDATA%/x", "{documents}/x" and "{app}/x" (this box's own installed folder) -> full path
+pub fn expand(p: &str, at: &Place) -> Option<PathBuf> {
+    if let Some(r) = p.strip_prefix("{app}/") { return Some(at.app.join(r)) }
+    if p == "{data}" { return at.data.clone() }
+    if let Some(r) = p.strip_prefix("{data}/") { return Some(at.data.as_ref()?.join(r)) }
     if let Some(r) = p.strip_prefix("{documents}/") { return Some(dirs::document_dir().or_else(|| Some(home()?.join("Documents")))?.join(r)) }
     if let Some(r) = p.strip_prefix("~/") { return Some(home()?.join(r)) }
     if let Some((var, r)) = p.strip_prefix('%').and_then(|s| s.split_once("%/")) {
@@ -45,18 +51,24 @@ pub fn expand(p: &str, app: &Path) -> Option<PathBuf> {
     p.is_absolute().then_some(p)
 }
 
-pub fn declared_paths(def: &ModuleDef, name: &str, app: &Path) -> Vec<PathBuf> {
-    def.paths.get(name).and_then(|m| m.get(OS)).into_iter().flatten().filter_map(|p| expand(p, app)).collect()
+pub fn declared_paths(def: &ModuleDef, name: &str, at: &Place) -> Vec<PathBuf> {
+    expand_all(def.paths.get(name).and_then(|m| m.get(OS)).map(Vec::as_slice).unwrap_or_default(), at)
+}
+
+/// If the app keeps its files in its own folder, then only that one counts, and not an old one elsewhere.
+pub fn expand_all(list: &[String], at: &Place) -> Vec<PathBuf> {
+    let own = at.data.is_some() && list.iter().any(|p| p.starts_with("{data}"));
+    list.iter().filter(|p| !own || p.starts_with("{data}")).filter_map(|p| expand(p, at)).collect()
 }
 
 /// The folder behind a name: the first declared one that exists, or else the first one.
-pub fn base(def: &ModuleDef, name: &str, app: &Path) -> Option<PathBuf> {
-    let all = declared_paths(def, name, app);
+pub fn base(def: &ModuleDef, name: &str, at: &Place) -> Option<PathBuf> {
+    let all = declared_paths(def, name, at);
     all.iter().find(|p| p.is_dir()).or(all.first()).cloned()
 }
 
 /// What the approval screen shows for each permission, in plain words.
-pub fn explain(def: &ModuleDef, app: &Path) -> Vec<Value> {
+pub fn explain(def: &ModuleDef, at: &Place) -> Vec<Value> {
     // One line for the internet, with all the sites below it.
     let hosts: Vec<&str> = def.permissions.iter().filter_map(|p| net_host(p)).collect();
     def.permissions.iter().filter(|p| net_host(p).is_none()).map(|p| {
@@ -68,7 +80,7 @@ pub fn explain(def: &ModuleDef, app: &Path) -> Vec<Value> {
             _ => {
                 let write = fs_write(p);
                 let n = write.or(fs_root(p)).unwrap_or(p);
-                let mut d: Vec<String> = declared_paths(def, n, app).iter().map(|p| p.display().to_string()).collect();
+                let mut d: Vec<String> = declared_paths(def, n, at).iter().map(|p| p.display().to_string()).collect();
                 if d.is_empty() { d.push("Nothing on this system".into()) }
                 (if write.is_some() { format!("Add and rename files in the \"{n}\" folder, and delete what it added itself") } else { format!("Read all files in the \"{n}\" folder") }, d)
             }
@@ -122,9 +134,9 @@ pub fn allowed_url(m: &Module, url: &str) -> R<reqwest::Url> {
 const PROGRAMS: [&str; 18] = ["exe", "dll", "com", "scr", "msi", "bat", "cmd", "ps1", "vbs", "lnk", "url", "hta", "sh", "desktop", "so", "dylib", "appimage", "app"];
 
 /// Checks where a module wants to write, and returns the full path.
-pub fn target(m: &Module, app: &Path, root: &str, path: &str) -> R<PathBuf> {
+pub fn target(m: &Module, at: &Place, root: &str, path: &str) -> R<PathBuf> {
     need(m, &format!("fs:{root}_write"))?;
-    let base = base(&m.def, root, app).ok_or("That folder doesn't exist on this system.")?;
+    let base = base(&m.def, root, at).ok_or("That folder doesn't exist on this system.")?;
     if !crate::sync::safe(path) { return Err("That path is outside the allowed folder.".into()) }
     // Windows drops dots and spaces at the end, so "a.exe." would become a program after all.
     if path.split('/').any(|p| p.ends_with(['.', ' '])) { return Err("Names can't end with a dot or a space.".into()) }
@@ -135,7 +147,7 @@ pub fn target(m: &Module, app: &Path, root: &str, path: &str) -> R<PathBuf> {
     Ok(full)
 }
 
-pub fn handle(m: &Module, app: &Path, method: &str, params: &Value) -> R<Reply> {
+pub fn handle(m: &Module, at: &Place, method: &str, params: &Value) -> R<Reply> {
     if !m.enabled { return Err("This module is turned off.".into()) }
     let value = match method {
         "settings.get" => m.settings.clone(),
@@ -145,7 +157,7 @@ pub fn handle(m: &Module, app: &Path, method: &str, params: &Value) -> R<Reply> 
             need(m, &format!("fs:{root}_read"))?;
             let path = params.get("path").and_then(Value::as_str).unwrap_or("");
             // Use the first declared folder that exists (e.g. normal install, then Flatpak).
-            let base = declared_paths(&m.def, root, app).into_iter().find(|p| p.is_dir());
+            let base = declared_paths(&m.def, root, at).into_iter().find(|p| p.is_dir());
             let Some(base) = base else {
                 return if method == "fs.list" { Ok(Reply::Value(Value::Null)) } else { Err("That folder doesn't exist.".into()) };
             };
@@ -166,7 +178,7 @@ pub fn handle(m: &Module, app: &Path, method: &str, params: &Value) -> R<Reply> 
             let mut args: Vec<String> = serde_json::from_value(args).map_err(|_| "\"args\" must be a list of texts.")?;
             // "{saves}/a.park" becomes the full path, which the module itself never gets to see.
             for name in m.def.paths.keys().filter(|n| need(m, &format!("fs:{n}_read")).is_ok()) {
-                if let Some(b) = base(&m.def, name, app) { for a in &mut args { *a = a.replace(&format!("{{{name}}}"), &b.to_string_lossy()); } }
+                if let Some(b) = base(&m.def, name, at) { for a in &mut args { *a = a.replace(&format!("{{{name}}}"), &b.to_string_lossy()); } }
             }
             return Ok(Reply::Spawn(args));
         }
@@ -185,7 +197,7 @@ pub fn handle(m: &Module, app: &Path, method: &str, params: &Value) -> R<Reply> 
         }
         "fs.rename" => {
             let (root, from, to) = (arg(params, "root")?, arg(params, "from")?, arg(params, "to")?);
-            let (from, to) = (target(m, app, root, from)?, target(m, app, root, to)?);
+            let (from, to) = (target(m, at, root, from)?, target(m, at, root, to)?);
             if !from.is_file() { return Err("That file doesn't exist.".into()) }
             if to.exists() { return Err("There is already a file with that name.".into()) }
             fs::rename(from, to).map_err(|e| format!("Can't rename it: {e}"))?;
@@ -193,18 +205,18 @@ pub fn handle(m: &Module, app: &Path, method: &str, params: &Value) -> R<Reply> 
         }
         "fs.remove" => {
             let (root, path) = (arg(params, "root")?, arg(params, "path")?);
-            target(m, app, root, path)?;
+            target(m, at, root, path)?;
             return Ok(Reply::Remove { root: root.into(), path: path.into() });
         }
         "fs.download" => {
             let d: Download = serde_json::from_value(params.clone()).map_err(|e| format!("fs.download: {e}"))?;
             allowed_url(m, &d.url)?;
-            target(m, app, &d.root, &d.path)?;
+            target(m, at, &d.root, &d.path)?;
             return Ok(Reply::Download(d));
         }
         "fs.import" => {
             let i: Import = serde_json::from_value(params.clone()).map_err(|e| format!("fs.import: {e}"))?;
-            target(m, app, &i.root, &i.path)?;
+            target(m, at, &i.root, &i.path)?;
             return Ok(Reply::Import(i));
         }
         "files.list" => return Ok(Reply::Files),
@@ -218,6 +230,8 @@ pub fn handle(m: &Module, app: &Path, method: &str, params: &Value) -> R<Reply> 
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    fn root() -> Place { Place { app: "/".into(), data: None } }
 
     fn module(dir: &str, perms: &[&str]) -> Module {
         let mut m = Module { enabled: true, ..Default::default() };
@@ -234,7 +248,7 @@ mod tests {
         fs::write(t.path().join("secret"), "s").unwrap();
         let dir = t.path().join("d");
         let dir = dir.to_str().unwrap();
-        let read = |m: &Module, p: &str| handle(m, Path::new("/"), "fs.readText", &json!({ "root": "data", "path": p }));
+        let read = |m: &Module, p: &str| handle(m, &root(), "fs.readText", &json!({ "root": "data", "path": p }));
         let ok = module(dir, &["fs:data_read"]);
         assert_eq!(read(&ok, "a.cfg").unwrap(), Reply::Value(json!("name=A")));
         assert!(read(&ok, "../secret").is_err());
@@ -246,10 +260,10 @@ mod tests {
     fn refuses_everything_else() {
         let m = module("/tmp", &["fs:data_read"]);
         for method in ["process.launch", "steamos.deckyStatus", "steamos.offerScript", "shell.exec"] {
-            assert!(handle(&m, Path::new("/"), method, &json!({ "id": "x" })).is_err(), "{method}");
+            assert!(handle(&m, &root(), method, &json!({ "id": "x" })).is_err(), "{method}");
         }
         let m = module("/tmp", &["process:spawn"]);
-        assert_eq!(handle(&m, Path::new("/"), "process.launch", &json!({ "args": ["--launch", "a b"] })).unwrap(), Reply::Spawn(vec!["--launch".into(), "a b".into()]));
+        assert_eq!(handle(&m, &root(), "process.launch", &json!({ "args": ["--launch", "a b"] })).unwrap(), Reply::Spawn(vec!["--launch".into(), "a b".into()]));
     }
 
     #[test]
@@ -271,9 +285,9 @@ mod tests {
         fs::write(dir.join("b.jar"), "y").unwrap();
         std::os::unix::fs::symlink(t.path(), dir.join("out")).unwrap();
         let m = module(dir.to_str().unwrap(), &["fs:data_read", "fs:data_write"]);
-        for bad in ["../x.txt", "/etc/x", "out/x.txt", "a.exe", "x/run.SH", "a.exe.", "c:x"] { assert!(target(&m, Path::new("/"), "data", bad).is_err(), "{bad}"); }
-        assert!(target(&m, Path::new("/"), "data", "new/folder/x.js").is_ok());
-        let ren = |m: &Module, a: &str, b: &str| handle(m, Path::new("/"), "fs.rename", &json!({ "root": "data", "from": a, "to": b }));
+        for bad in ["../x.txt", "/etc/x", "out/x.txt", "a.exe", "x/run.SH", "a.exe.", "c:x"] { assert!(target(&m, &root(), "data", bad).is_err(), "{bad}"); }
+        assert!(target(&m, &root(), "data", "new/folder/x.js").is_ok());
+        let ren = |m: &Module, a: &str, b: &str| handle(m, &root(), "fs.rename", &json!({ "root": "data", "from": a, "to": b }));
         assert!(ren(&m, "a.jar", "b.jar").is_err(), "never overwrites");
         assert!(ren(&m, "a.jar", "a.exe").is_err());
         assert!(ren(&module(dir.to_str().unwrap(), &["fs:data_read"]), "a.jar", "c.jar").is_err());
@@ -281,6 +295,15 @@ mod tests {
         assert!(dir.join("a.jar.disabled").exists());
         let spawn = module(dir.to_str().unwrap(), &["process:spawn", "fs:data_read"]);
         let want = format!("{}/x.park", dir.display());
-        assert_eq!(handle(&spawn, Path::new("/"), "process.launch", &json!({ "args": ["{data}/x.park", "{other}"] })).unwrap(), Reply::Spawn(vec![want, "{other}".into()]));
+        assert_eq!(handle(&spawn, &root(), "process.launch", &json!({ "args": ["{data}/x.park", "{other}"] })).unwrap(), Reply::Spawn(vec![want, "{other}".into()]));
+    }
+
+    #[test]
+    fn own_folder_wins_over_old_ones_elsewhere() {
+        let t = tempfile::tempdir().unwrap();
+        let list = ["{data}/saves".to_string(), t.path().to_string_lossy().into_owned()];
+        let own = Place { app: "/a".into(), data: Some("/a/data".into()) };
+        assert_eq!(expand_all(&list, &own), [PathBuf::from("/a/data/saves")], "even though the old one exists and this one doesn't yet");
+        assert_eq!(expand_all(&list, &root()), [t.path().to_path_buf()]);
     }
 }

@@ -139,6 +139,43 @@
             "skip_app_folder": {
               "type": "boolean",
               "description": "Don't look in the app's own folder"
+            },
+            "items": {
+              "type": "array",
+              "description": "What the user can switch on and off separately. Each one is a folder.",
+              "items": {
+                "type": "object",
+                "required": [
+                  "title",
+                  "match"
+                ],
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "description": "Like World"
+                  },
+                  "match": {
+                    "type": "string",
+                    "description": "Like */saves/*"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "data": {
+          "type": "object",
+          "description": "How to tell the app to keep its files in its own folder. {data} becomes the full path of that folder.",
+          "properties": {
+            "args": {
+              "$ref": "#/$defs/list",
+              "description": "Options for the program, like --user-data-path={data}"
+            },
+            "env": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
             }
           }
         }
@@ -163,7 +200,7 @@
         },
         "paths": {
           "type": "object",
-          "description": "Folders for fs:<name>_read and fs:<name>_write. Start a path with ~/, %APPDATA%/, {documents}/ or {app}/ (the box's own folder). The first one that exists is used.",
+          "description": "Folders for fs:<name>_read and fs:<name>_write. Start a path with {data}/ (the app's own data folder), ~/, %APPDATA%/, {documents}/ or {app}/ (the program's folder). If the app keeps its files in its own folder, the {data} path is used. Otherwise it's the first one that exists.",
           "additionalProperties": {
             "type": "object",
             "properties": {

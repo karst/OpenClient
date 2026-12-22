@@ -2,6 +2,7 @@
 //! the React side with `invoke("name", { ... })`. They return `Result`: Ok = data, Err = message for the user.
 
 mod backup;
+mod cloud;
 mod db;
 mod gamepad;
 mod installer;
@@ -101,6 +102,11 @@ impl Core {
         let lib = self.db.get(id).ok().and_then(|b| b.library);
         BoxDir(self.library_path(lib.as_deref()).join(id))
     }
+    /// Where an app's files are: its program folder, and its own data folder if it uses that.
+    fn place(&self, b: &AppBox) -> rpc::Place {
+        let d = self.dir(&b.id);
+        rpc::Place { app: d.current(), data: b.is_contained().then(|| d.data()) }
+    }
     fn art_dir(&self, id: &str) -> PathBuf { self.data.join("artwork").join(id) }
     fn key(&self, k: &str) -> Option<String> { self.keys.lock().unwrap().get(k).cloned() }
     fn github(&self) -> GitHub<'_> { GitHub { http: &self.http, token: self.key(GITHUB_KEY) } }
@@ -153,6 +159,7 @@ impl Core {
                 b.pinned_tag = source.and_then(|s| s.git_ref);
                 if let Some(d) = e.source.as_ref().and_then(|s| s.develop_repo.as_ref()).and_then(|d| RepoRef::parse(d).ok()) { b.develop_repo = d.full(); }
                 b.backup = e.backup.clone();
+                b.data = e.data.clone();
                 b.asset_match = e.source.as_ref().and_then(|s| s.asset_match.get(&platform_key()).or(s.asset_match.get(OS)).cloned());
                 b.sgdb_name = e.steamgriddb.game_name.clone().unwrap_or(e.name.clone());
                 if b.sgdb_id.is_none() { b.sgdb_id = e.steamgriddb.steamgriddb_id; }
@@ -217,6 +224,9 @@ impl Core {
         if b.source.is_none() { return Err("There is nothing to install for this box.".into()) }
         if b.installed.is_none() {
             let lib = library.unwrap_or_else(|| self.default_library());
+            // Files from before you uninstalled it move along to the new place.
+            let (old, new) = (self.dir(id).0, self.library_path(Some(&lib)).join(id));
+            if old != new && old.exists() { tokio::task::spawn_blocking(move || library::move_dir(&old, &new)).await.map_err(|e| e.to_string())??; }
             self.db.edit(id, |b| b.library = Some(lib))?;
         }
         // Say it now, and not after a long download.
@@ -445,6 +455,10 @@ fn installable(r: &Release) -> Vec<Value> {
     r.assets.iter().filter(|a| repos::supported(&a.name)).map(|a| json!({ "name": a.name, "size": a.size })).collect()
 }
 
+fn has_files(dir: &std::path::Path, depth: u32) -> bool {
+    fs::read_dir(dir).into_iter().flatten().flatten().any(|e| e.file_type().is_ok_and(|t| !t.is_dir() || (depth > 0 && has_files(&e.path(), depth - 1))))
+}
+
 #[tauri::command]
 fn get_state(c: St) -> R<Value> {
     let (busy, running) = (c.busy.lock().unwrap().clone(), c.running.lock().unwrap().clone());
@@ -452,6 +466,12 @@ fn get_state(c: St) -> R<Value> {
         let mut v = serde_json::to_value(&b).map_err(|e| e.to_string())?;
         let file = b.latest.as_ref().and_then(|l| repos::file_for(&b, l)).map(|a| a.name.clone());
         v["played"] = json!(b.played());
+        let data = c.dir(&b.id).data();
+        v["contained"] = json!(b.is_contained());
+        v["data_folder"] = json!(data);
+        // Did the app really put something there? Not every app listens.
+        v["data_used"] = json!(has_files(&data, 5));
+        v["has_files"] = json!(c.dir(&b.id).0.exists());
         v["folder"] = json!(b.installed.as_ref().map(|_| c.dir(&b.id).0));
         v["save_folders"] = json!(c.save_folders(&b).iter().map(|f| &f.root).collect::<Vec<_>>());
         v["files"] = json!(b.latest.as_ref().map(installable).unwrap_or_default());
@@ -461,7 +481,7 @@ fn get_state(c: St) -> R<Value> {
         v["running"] = json!(running.contains(&b.id));
         if let Some(m) = &b.module {
             v["module"].as_object_mut().unwrap().remove("code");
-            v["module"]["explained"] = json!(rpc::explain(&m.def, &c.dir(&b.id).current()));
+            v["module"]["explained"] = json!(rpc::explain(&m.def, &c.place(&b)));
         }
         Ok(v)
     }).collect();
@@ -470,6 +490,7 @@ fn get_state(c: St) -> R<Value> {
         "keys": { "sgdb": c.key(SGDB_KEY).is_some(), "github": c.key(GITHUB_KEY).is_some() },
         "checkOnStart": c.auto_check(),
         "libraries": c.libraries(), "libraryDefault": c.default_library(),
+        "backupLimit": c.backup_limit(), "containedChoice": c.db.setting("contained_choice").as_deref() == Some("ask"),
         "sound": { "on": c.sound_on(), "volume": c.volume(), "set": c.db.setting("sound_set").unwrap_or_default() },
         "backup": { "folder": c.backup_folder(), "last": c.db.setting("last_sync").and_then(|s| serde_json::from_str::<Value>(&s).ok()) },
         "app": {
@@ -488,6 +509,7 @@ struct Patch {
     favorite: Option<bool>,
     module_settings: Option<Value>,
     no_backup: Option<bool>,
+    contained: Option<bool>,
     save_dirs: Option<std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>>,
 }
 
@@ -502,6 +524,7 @@ fn edit_box(c: St, id: String, patch: Patch) -> R<()> {
         if let Some(x) = patch.appearance { b.appearance = x }
         if let Some(x) = patch.favorite { b.favorite = x }
         if let Some(x) = patch.no_backup { b.no_backup = x }
+        if patch.contained.is_some() { b.contained = patch.contained }
         if let Some(x) = patch.save_dirs { b.save_dirs = x }
         b.changed_at = now();
         if let (Some(x), Some(m)) = (patch.module_settings, &mut b.module) { m.settings = x }
@@ -648,10 +671,11 @@ async fn rollback_box(c: St<'_>, id: String) -> R<()> {
 }
 
 #[tauri::command]
-async fn uninstall_box(c: St<'_>, id: String) -> R<()> {
+/// `wipe` also deletes its saves and settings. Otherwise they wait for the next install.
+async fn uninstall_box(c: St<'_>, id: String, wipe: bool) -> R<()> {
     c.sync(Some(&id)).await?;
     let _busy = c.claim(&id)?;
-    delete_dirs(&[c.dir(&id).0])?;
+    if wipe { delete_dirs(&[c.dir(&id).0])?; } else { c.dir(&id).uninstall()?; }
     c.db.edit(&id, |b| { b.installed = None; b.previous = None; b.trusted = false; b.settings.executable = None; })
 }
 
@@ -738,7 +762,7 @@ fn module_enable(c: St, id: String, on: bool, sha256: String) -> R<()> {
 async fn module_rpc(c: St<'_>, id: String, method: String, params: Value) -> R<Value> {
     let b = c.db.get(&id)?;
     let m = b.module.as_ref().ok_or("This box has no module.")?;
-    match rpc::handle(m, &c.dir(&id).current(), &method, &params)? {
+    match rpc::handle(m, &c.place(&b), &method, &params)? {
         rpc::Reply::Value(v) => Ok(v),
         rpc::Reply::Fetch(url) => modnet::fetch(m, &url).await,
         rpc::Reply::Download(d) => c.module_download(&b, m, d).await,
@@ -825,8 +849,8 @@ fn library_default(c: St, id: String) -> R<()> {
 fn library_remove(c: St, id: String) -> R<()> {
     let mut all = c.libraries();
     if id == library::MAIN { return Err("The first location can't be removed.".into()) }
-    let used = c.db.boxes()?.iter().filter(|b| b.installed.is_some() && b.library.as_deref() == Some(&id)).count();
-    if used > 0 { return Err(format!("There are still {used} apps in it. Move them first.")) }
+    let used = c.db.boxes()?.iter().filter(|b| c.dir(&b.id).0.exists() && b.library.as_deref() == Some(&id)).count();
+    if used > 0 { return Err(format!("There are still {used} apps in it, or saves of apps you uninstalled. Move them first.")) }
     all.retain(|l| l.id != id);
     c.save_libraries(&all)?;
     if c.default_library() == id { c.db.set_setting("library_default", library::MAIN)?; }
@@ -871,6 +895,50 @@ async fn backup_set(c: St<'_>, folder: Option<String>) -> R<()> {
     c.changed();
     Ok(())
 }
+
+/// Everything of one app that you can switch on or off, with its size.
+#[tauri::command]
+async fn backup_items(c: St<'_>, id: String) -> R<Vec<sync::Item>> {
+    let c = c.inner().clone();
+    tokio::task::spawn_blocking(move || {
+        let b = c.db.get(&id)?;
+        let mut v = sync::list_items(&c.save_folders(&b), &b.backup_items, &c.downloads(&b))?;
+        v.sort_by_key(|i| std::cmp::Reverse(i.size));
+        Ok(v)
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn backup_choose(c: St<'_>, id: String, item: String, on: bool) -> R<()> {
+    c.db.edit(&id, |b| { b.backup_items.insert(item.clone(), sync::Timed { time: now(), value: on }); })?;
+    // It's answered, so don't show the question again while the sync is still busy.
+    if let Some(mut last) = c.db.setting("last_sync").and_then(|s| serde_json::from_str::<Value>(&s).ok()) {
+        if let Some(a) = last["ask"].as_array_mut() { a.retain(|a| a["box"] != json!(id) || a["item"]["id"] != json!(item)); }
+        c.db.set_setting("last_sync", &last.to_string())?;
+    }
+    c.changed();
+    c.sync_later(None);
+    Ok(())
+}
+
+#[tauri::command]
+fn backup_limit(c: St, mb: u64) -> R<()> { c.db.set_setting("backup_limit", &mb.to_string())?; c.changed(); Ok(()) }
+
+/// For apps you already used before own folders existed: switch them over, or leave them as they are.
+#[tauri::command]
+fn contained_choice(c: St, switch: bool) -> R<()> {
+    if switch { for b in c.db.boxes()? { if b.contained == Some(false) { c.db.edit(&b.id, |b| { b.contained = None; b.changed_at = now(); })?; } } }
+    c.db.set_setting("contained_choice", "done")?;
+    c.changed();
+    Ok(())
+}
+
+#[tauri::command]
+fn cloud_apps() -> Vec<cloud::App> { cloud::available() }
+#[tauri::command]
+fn cloud_page(id: String) -> R<()> { open_url(cloud::page(&id)?) }
+#[tauri::command]
+async fn cloud_install(id: String) -> R<()> { tokio::task::spawn_blocking(move || cloud::install(&id)).await.map_err(|e| e.to_string())? }
 
 #[tauri::command]
 async fn backup_now(c: St<'_>) -> R<()> { c.sync(None).await.map(|_| ()) }
@@ -969,6 +1037,13 @@ pub fn run() {
             for e in fs::read_dir(core.data.join("downloads")).into_iter().flatten().flatten() { if e.path().is_dir() { let _ = fs::remove_dir_all(e.path()); } }
             core.load_sounds();
             for b in core.db.boxes()? { if b.installed.is_some() { core.dir(&b.id).recover(); } }
+            // Apps you already played keep using their old folders until you say otherwise,
+            // or it would look as if their saves were gone.
+            if core.db.setting("contained_choice").is_none() {
+                let used: Vec<_> = core.db.boxes()?.into_iter().filter(|b| b.installed.is_some() && b.last_played.is_some() && b.contained.is_none()).collect();
+                for b in &used { core.db.edit(&b.id, |b| b.contained = Some(false))?; }
+                core.db.set_setting("contained_choice", if used.is_empty() { "done" } else { "ask" })?;
+            }
             core.join_twins();
             app.manage(core.clone());
 
@@ -1007,7 +1082,7 @@ pub fn run() {
             get_state, edit_box, set_check_on_start, set_key, preview_repo, add_repo, remove_repo, check_updates,
             install_box, update_all, rollback_box, uninstall_box, launch_box, choose_file, launch_options,
             art_auto, art_search, art_images, art_set, module_enable, module_rpc, run_script,
-            set_develop, library_add, library_default, library_remove, move_box, cloud_folders, backup_inspect, backup_set, backup_now,
+            set_develop, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, backup_set, backup_now,
             play_sound, set_sound, app_check, app_update
         ])
         .run(tauri::generate_context!())

@@ -7,7 +7,7 @@ import { PromptBar } from "./components/PromptBar";
 import { SetupBackup } from "./components/Backup";
 import { RepoDrawer, type GearTab } from "./components/RepoDrawer";
 import { FILTERS, TopBar, type Filter } from "./components/TopBar";
-import { Btn, Confirm, Dialog, Gear } from "./components/ui";
+import { Btn, Confirm, Dialog, Gear, size } from "./components/ui";
 import { Layer, useInput, type Action } from "./input/input";
 import { ModuleHost } from "./modules/ModuleHost";
 import { attempt, connect, set, toast, useStore } from "./state/store";
@@ -23,6 +23,7 @@ export function App() {
   const [query, setQuery] = useState(""), [filter, setFilter] = useState<Filter>("ALL"), [sort, setSort] = useState(0);
   const [gear, setGear] = useState<GearTab | null>(null), [restore, setRestore] = useState(false), [openBox, setOpenBox] = useState<{ id: string; tab: string } | null>(null), [focused, setFocused] = useState<string | null>(null);
 
+  const [later, setLater] = useState<string[]>([]); // questions you closed without an answer, until the next start
   useEffect(connect, []);
   useEffect(() => {
     const f11 = async (e: KeyboardEvent) => { if (e.key === "F11") { const w = getCurrentWindow(); w.setFullscreen(!(await w.isFullscreen())); } };
@@ -49,6 +50,9 @@ export function App() {
     else if (a === "search") document.getElementById("search")?.focus();
     else if (a === "back") { if (query) setQuery(""); else setFilter("ALL"); document.querySelector<HTMLElement>("[data-box]")?.focus(); }
   };
+  const playing = data.boxes.some((b) => b.running);
+  const ask = playing ? undefined : data.backup.last?.ask?.find((a) => !later.includes(a.box + a.item.id) && data.boxes.some((b) => b.id === a.box));
+  const answer = (on: boolean) => ask && attempt(api.backupChoose(ask.box, ask.item.id, on));
   const shown = openBox && data.boxes.find((b) => b.id === openBox.id);
   return (
     <>
@@ -80,6 +84,26 @@ export function App() {
         <Confirm title={`${failed.name} didn't start properly`} yes="Go back a version" onClose={() => set({ failed: null })} onYes={async () => { if (await attempt(api.rollback(failed.id).then(() => true))) toast("Went back to the previous version"); }}>
           <p>It closed with an error right after starting. You can go back to the version you had before the update. Your saves come along, and this version is skipped until a newer one is out.</p>
         </Confirm>
+      )}
+      {data.containedChoice && (
+        <Dialog title="Apps now keep their files in their own folder" onClose={() => attempt(api.containedChoice(false))}>
+          <p className="text-dim">New apps store their saves and settings in OpenClientApps, instead of in Documents or AppData. You already played these: {data.boxes.filter((b) => b.installed && !b.contained).map((b) => b.name).join(", ")}.</p>
+          <p className="text-dim">Switch them too? They start fresh in their new folder. Your old files stay where they are, and you can switch back per app in its Settings.</p>
+          <div className="flex flex-wrap justify-end gap-3">
+            <Btn data-first onClick={() => attempt(api.containedChoice(false))}>Leave them as they are</Btn>
+            <Btn kind="main" onClick={() => attempt(api.containedChoice(true))}>Switch them too</Btn>
+          </div>
+        </Dialog>
+      )}
+      {ask && (
+        <Dialog key={ask.box + ask.item.id} title={`Back up "${ask.item.title}"?`} onClose={() => setLater((l) => [...l, ask.box + ask.item.id])}>
+          <p className="text-dim">This is new in {ask.name} and it's {size(ask.item.size)}. If you say yes, everything that's added to it later goes along without asking again.</p>
+          <div className="flex flex-wrap justify-end gap-3">
+            <Btn onClick={() => setLater((l) => [...l, ask.box + ask.item.id])}>Ask me later</Btn>
+            <Btn onClick={() => answer(false)}>No</Btn>
+            <Btn kind="main" data-first onClick={() => answer(true)}>Back it up</Btn>
+          </div>
+        </Dialog>
       )}
       {offer && (
         <Dialog wide title={`Run "${offer.title}"?`} onClose={() => set({ offer: null })}>

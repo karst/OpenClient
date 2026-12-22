@@ -184,6 +184,10 @@ pub struct BoxDir(pub PathBuf);
 
 impl BoxDir {
     pub fn current(&self) -> PathBuf { self.0.join("current") }
+    /// Settings and saves of the app. Outside "current", so an update never has to copy them.
+    pub fn data(&self) -> PathBuf { self.0.join("data") }
+    /// Your files from the program folder, waiting for the app to be installed again.
+    fn kept(&self) -> PathBuf { self.0.join("kept") }
     fn previous(&self) -> PathBuf { self.0.join("previous") }
     pub fn list(&self, which: &str) -> PathBuf { self.0.join(format!("{which}.files.json")) }
 
@@ -209,15 +213,33 @@ impl BoxDir {
                     copy_file(&self.current().join(&p), &fresh.join(&p))?;
                 }
                 self.shelve_current()?;
+            } else if self.kept().is_dir() {
+                for p in list_files(&self.kept()).keys() { copy_file(&self.kept().join(p), &fresh.join(p))?; }
             }
             if let Err(e) = fs::rename(&fresh, self.current()) {
                 self.recover();
                 return Err(format!("Can't put the new version in place: {e}"));
             }
+            let _ = fs::remove_dir_all(self.kept());
             fs::write(self.list("current"), shipped).map_err(io_err("Can't save the file list"))
         })();
         let _ = fs::remove_dir_all(&staging);
         result
+    }
+
+    /// Removes the program, but keeps everything that's yours.
+    pub fn uninstall(&self) -> R<()> {
+        let e = io_err("Can't uninstall it. Is the app still running?");
+        if self.current().is_dir() {
+            for p in user_files(&self.current(), &self.list("current")) {
+                let (from, to) = (self.current().join(&p), self.kept().join(&p));
+                fs::create_dir_all(to.parent().unwrap()).map_err(&e)?;
+                fs::rename(from, to).map_err(&e)?;
+            }
+        }
+        for d in ["current", "previous", "staging"] { let d = self.0.join(d); if d.exists() { fs::remove_dir_all(d).map_err(&e)?; } }
+        for w in ["current", "previous"] { let _ = fs::remove_file(self.list(w)); }
+        Ok(())
     }
 
     fn shelve_current(&self) -> R<()> {
@@ -337,6 +359,22 @@ mod tests {
         assert_eq!(fs::read_to_string(b.join("saves/1.sav")).unwrap(), "level 1");
         d.rollback().unwrap();
         assert_eq!(read(&d, "game"), "two");
+    }
+
+    #[test]
+    fn uninstalling_keeps_your_files() {
+        let t = tempfile::tempdir().unwrap();
+        let d = BoxDir(t.path().join("box"));
+        let z = zip_with(t.path(), &[("g/game", "one"), ("g/options.ini", "default")]);
+        d.install(&z, "a.zip").unwrap();
+        fs::create_dir_all(d.data()).unwrap();
+        fs::write(d.data().join("world"), "w").unwrap();
+        fs::write(d.current().join("1.sav"), "level 1").unwrap();
+        d.uninstall().unwrap();
+        assert!(!d.current().exists() && d.data().join("world").exists());
+        d.install(&z, "a.zip").unwrap();
+        assert_eq!((read(&d, "1.sav").as_str(), read(&d, "game").as_str()), ("level 1", "one"));
+        assert!(!d.kept().exists());
     }
 
     #[test]

@@ -110,10 +110,10 @@ impl Core {
                 list.into_iter().map(|(n, x)| (format!("{}/{n}", d.path), x)).collect()
             }
         };
-        let app = self.dir(&b.id).current();
+        let at = self.place(b);
         let mut done = vec![];
         for (path, data) in files {
-            write(&rpc::target(m, &app, &d.root, &path)?, &data)?;
+            write(&rpc::target(m, &at, &d.root, &path)?, &data)?;
             let f = Fetched { root: d.root.clone(), path: path.clone(), url: d.url.clone(), sha256: crate::installer::sha256(&data), reference: d.reference.clone(), gone: false };
             self.db.edit(&b.id, |b| b.fetched.insert(format!("{}/{path}", d.root), Timed { time: now(), value: f }))?;
             done.push(path);
@@ -134,11 +134,11 @@ impl Core {
         let Some(p) = picked.and_then(|p| p.into_path().ok()) else { return Ok(Value::Null) };
         if fs::metadata(&p).map_err(|e| e.to_string())?.len() > MAX_FILE as u64 { return Err("That file is too large.".into()) }
         let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let dir = self.dir(&b.id).current();
+        let at = self.place(b);
         let mut done = vec![];
         for (n, data) in unpack(fs::read(&p).map_err(|e| e.to_string())?, &name, &i.types)? {
             let path = format!("{}/{n}", i.path);
-            write(&rpc::target(m, &dir, &i.root, &path)?, &data)?;
+            write(&rpc::target(m, &at, &i.root, &path)?, &data)?;
             done.push(path);
         }
         Ok(json!(done))
@@ -146,10 +146,10 @@ impl Core {
 
     /// Everything the module downloaded before, also on your other computers.
     pub fn module_files(&self, b: &AppBox, m: &Module) -> Value {
-        let app = self.dir(&b.id).current();
+        let at = self.place(b);
         json!(b.fetched.values().filter(|f| !f.value.gone).map(|f| {
             let f = &f.value;
-            let here = rpc::base(&m.def, &f.root, &app).is_some_and(|d| crate::sync::safe(&f.path) && d.join(&f.path).is_file());
+            let here = rpc::base(&m.def, &f.root, &at).is_some_and(|d| crate::sync::safe(&f.path) && d.join(&f.path).is_file());
             json!({ "root": f.root, "path": f.path, "url": f.url, "ref": f.reference, "here": here })
         }).collect::<Vec<_>>())
     }
@@ -158,7 +158,7 @@ impl Core {
     pub fn module_remove(&self, b: &AppBox, m: &Module, root: &str, path: &str) -> R<Value> {
         let key = format!("{root}/{path}");
         if !b.fetched.get(&key).is_some_and(|f| !f.value.gone) { return Err("This module didn't download that file, so it can't delete it.".into()) }
-        let p = rpc::target(m, &self.dir(&b.id).current(), root, path)?;
+        let p = rpc::target(m, &self.place(b), root, path)?;
         if p.is_file() { fs::remove_file(&p).map_err(|e| format!("Can't delete it: {e}"))?; }
         self.db.edit(&b.id, |b| if let Some(f) = b.fetched.get_mut(&key) { f.value.gone = true; f.time = now(); })?;
         Ok(json!(true))

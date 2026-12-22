@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { api, type Box, type Settings } from "../api";
+import { api, type Box, type Item, type Settings } from "../api";
 import { fields } from "../modules/ui";
 import { attempt, toast, useStore } from "../state/store";
 import { pickFolder } from "./Folders";
-import { Btn, Choice, Confirm, Row, size, TextField, Toggle } from "./ui";
+import { Btn, Choice, Confirm, Dialog, Row, size, TextField, Toggle } from "./ui";
 
 function Develop({ box }: { box: Box }) {
   const [busy, setBusy] = useState(false);
@@ -19,8 +19,42 @@ function Develop({ box }: { box: Box }) {
   );
 }
 
+/** Every world, park folder and so on, with a switch. */
+export function BackupChoice({ box, onClose }: { box: Box; onClose: () => void }) {
+  const [items, setItems] = useState<Item[] | null>(null);
+  useEffect(() => { attempt(api.backupItems(box.id)).then((i) => setItems(i ?? [])); }, [box.id]);
+  const total = (items ?? []).filter((i) => i.on !== false).reduce((n, i) => n + i.size, 0);
+  const change = async (i: Item, on: boolean) => {
+    if (await attempt(api.backupChoose(box.id, i.id, on).then(() => true))) setItems((all) => all!.map((x) => (x.id === i.id ? { ...x, on } : x)));
+  };
+  return (
+    <Dialog wide title={`What to back up from ${box.name}`} onClose={onClose}>
+      {!items ? <p className="text-dim">Adding up sizes...</p> : !items.length ? <p className="text-dim">There's nothing yet. It shows up here once the app has saved something.</p> : (
+        <>
+          <p className="text-dim">Now {size(total)} in total. Turning something off removes it from the backup, for all your computers. Nothing is deleted from the computers themselves.</p>
+          <div>{items.map((i) => <Row key={i.id} title={i.title} hint={`${size(i.size)}, ${i.files} file${i.files === 1 ? "" : "s"}${i.on === null ? ". New" : ""}`}><Toggle label={`Back up ${i.title}`} on={i.on !== false} onChange={(on) => change(i, on)} /></Row>)}</div>
+        </>
+      )}
+      <div className="flex justify-end"><Btn data-first onClick={onClose}>Done</Btn></div>
+    </Dialog>
+  );
+}
+
+function OwnFolder({ box }: { box: Box }) {
+  const hint = !box.contained ? "It uses its usual folders, like Documents or AppData."
+    : box.data_used ? box.data_folder
+    : box.last_played ? "This app hasn't put anything in its own folder yet. Some apps always use their usual folders. If so, add them under Save folders."
+    : "Settings and saves stay together with the app, instead of in Documents or AppData.";
+  return (
+    <Row title="Keep files in its own folder" hint={<span className="break-all">{hint}</span>}>
+      <Toggle label="Keep files in its own folder" on={box.contained} onChange={(contained) => { attempt(api.edit(box.id, { contained })); toast(`${contained ? "It starts fresh in its own folder." : "It uses its usual folders again."} Files in the other place stay there.`); }} />
+    </Row>
+  );
+}
+
 function Saves({ box }: { box: Box }) {
   const { data } = useStore(), os = data!.os;
+  const [choose, setChoose] = useState(false);
   const add = async () => {
     const p = await pickFolder(`Where does ${box.name} keep its saves?`);
     // The last part of the path is the folder's name in the backup, so other computers can recognise it.
@@ -31,20 +65,21 @@ function Saves({ box }: { box: Box }) {
   const own = Object.entries(box.save_dirs);
   return (
     <>
-      <Row title="Back up saves" hint={data!.backup.folder ? "Everything the app makes in its own folder, plus the folders below" : "Starts once you choose a backup folder in the Gear menu"}><Toggle label="Back up saves" on={!box.no_backup} onChange={(on) => attempt(api.edit(box.id, { no_backup: !on }))} /></Row>
+      <Row title="Back up saves" hint={data!.backup.folder ? "You choose what. New things are added by themselves, and large ones ask first" : "Starts once you choose a backup folder in the Gear menu"}>{!box.no_backup && <Btn onClick={() => setChoose(true)}>Choose what</Btn>}<Toggle label="Back up saves" on={!box.no_backup} onChange={(on) => attempt(api.edit(box.id, { no_backup: !on }))} /></Row>
       {!box.no_backup && (
         <Row title="Save folders" hint={[...new Set(box.save_folders)].map((f) => <span key={f} className="block break-all">{f}</span>)}>
           {own.map(([name, where]) => <Btn key={name} onClick={() => remove(name)} title={where[os]}>Remove {name}{where[os] ? "" : " (not set on this computer)"}</Btn>)}
           <Btn onClick={add}>Add a folder</Btn>
         </Row>
       )}
+      {choose && <BackupChoice box={box} onClose={() => setChoose(false)} />}
     </>
   );
 }
 
 export function SettingsTab({ box }: { box: Box }) {
   const s = box.settings, libs = useStore().data!.libraries;
-  const synced = !!useStore().data!.backup.folder && !box.no_backup;
+  const [wipe, setWipe] = useState(false);
   const [opt, setOpt] = useState<Awaited<ReturnType<typeof api.launchOptions>> | null>(null), [ask, setAsk] = useState<"rollback" | "uninstall" | null>(null);
   useEffect(() => { attempt(api.launchOptions(box.id)).then((o) => o && setOpt(o)); }, [box.id, box.installed?.version]);
   const save = (patch: Partial<Settings>) => attempt(api.edit(box.id, { settings: { ...s, ...patch } }));
@@ -72,20 +107,22 @@ export function SettingsTab({ box }: { box: Box }) {
           <Choice title="How should it run?" value={s.runner} options={opt.runners} onPick={(runner) => save({ runner })} />
         </Row>
       )}
-      <Row title="Launch arguments" hint="Extra options for the program"><TextField label="Launch arguments" value={s.args} placeholder="--fullscreen" onSave={(args) => save({ args })} /></Row>
+      <Row title="Launch arguments" hint="Extra options for the program. {data} becomes the app's own folder"><TextField label="Launch arguments" value={s.args} placeholder="--fullscreen" onSave={(args) => save({ args })} /></Row>
       <Row title="Environment variables" hint="One per line"><TextField multiline label="Environment variables" value={Object.entries(s.env).map(([k, v]) => `${k}=${v}`).join("\n")} placeholder="NAME=value" onSave={saveEnv} /></Row>
       <Row title="Working folder" hint="Empty means the program's own folder"><TextField label="Working folder" value={s.cwd} onSave={(cwd) => save({ cwd })} /></Row>
+      <OwnFolder box={box} />
       <Saves box={box} />
       {box.previous && <Row title="Other version" hint={`${box.previous.version} is kept on this computer`}><Btn disabled={box.busy || box.running} onClick={() => setAsk("rollback")}>Switch to {box.previous.version}</Btn></Row>}
-      {box.installed && <Row title="Uninstall" hint="The box itself stays"><Btn disabled={box.busy || box.running} onClick={() => setAsk("uninstall")}>Uninstall</Btn></Row>}
+      {box.installed && <Row title="Uninstall" hint="The box itself stays"><Btn disabled={box.busy || box.running} onClick={() => { setWipe(false); setAsk("uninstall"); }}>Uninstall</Btn></Row>}
       {ask === "rollback" && (
         <Confirm title={`Switch to ${box.previous!.version}?`} yes="Switch" onClose={() => setAsk(null)} onYes={() => attempt(api.rollback(box.id))}>
           <p>Your current saves come along. {box.installed?.version} won't be offered as an update again, but newer versions will.</p>
         </Confirm>
       )}
       {ask === "uninstall" && (
-        <Confirm title={`Uninstall ${box.name}?`} yes="Uninstall" onClose={() => setAsk(null)} onYes={() => attempt(api.uninstall(box.id))}>
-          <p>This also deletes its backup version and any saves it keeps inside its own folder. {synced ? "Your backup keeps a copy of those saves, and they come back when you install it again." : "It can't be undone."}</p>
+        <Confirm title={`Uninstall ${box.name}?`} yes="Uninstall" onClose={() => setAsk(null)} onYes={() => attempt(api.uninstall(box.id, wipe))}>
+          <p>The program is deleted. Its saves and settings stay, so you can pick up where you left off if you install it again.</p>
+          <Row title="Also delete its saves and settings" hint={wipe ? "This can't be undone. What's in your backup stays there." : undefined}><Toggle label="Also delete its saves and settings" on={wipe} onChange={setWipe} /></Row>
         </Confirm>
       )}
     </>

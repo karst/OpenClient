@@ -149,6 +149,12 @@ pub struct AppBox {
     pub backup: BackupDef,
     /// Files that the module downloaded: "folder/path" -> where from
     pub fetched: BTreeMap<String, Timed<Fetched>>,
+    /// Keep the app's files in its own folder? None = yes, the normal choice.
+    pub contained: Option<bool>,
+    /// How this app can be told to do that, from the manifest.
+    pub data: DataDef,
+    /// What goes in the backup: "folder/world" -> yes or no. Missing = not decided yet.
+    pub backup_items: BTreeMap<String, Timed<bool>>,
     /// When the settings last changed, so that sync knows which computer has the newest ones.
     pub changed_at: i64,
 }
@@ -167,6 +173,21 @@ pub struct Fetched {
     pub gone: bool,
 }
 
+/// The "data" part of openclient-repo.json. {data} is the app's own data folder.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DataDef { pub args: Vec<String>, pub env: BTreeMap<String, String> }
+
+/// One kind of thing to choose separately in the backup, like every world.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ItemDef {
+    pub title: String,
+    /// The folder of one item, like "*/saves/*".
+    #[serde(rename = "match")]
+    pub pattern: String,
+}
+
 /// The "backup" part of openclient-repo.json.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -176,11 +197,13 @@ pub struct BackupDef {
     /// Only files that match one of these. Empty = everything.
     pub include: Vec<String>,
     pub exclude: Vec<String>,
+    pub items: Vec<ItemDef>,
     /// Leave out the app's own folder.
     pub skip_app_folder: bool,
 }
 
 impl AppBox {
+    pub fn is_contained(&self) -> bool { self.contained.unwrap_or(true) }
     pub fn played(&self) -> u64 { self.playtime.values().sum() }
 
     /// Is there an older version to fall back on? Not if the kept one is the one the user went back from.
@@ -249,6 +272,8 @@ pub struct ManifestEntry {
     pub module: Option<ModuleDef>,
     #[serde(default)]
     pub backup: BackupDef,
+    #[serde(default)]
+    pub data: DataDef,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]

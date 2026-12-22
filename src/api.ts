@@ -19,6 +19,7 @@ export type Box = {
   latest: { tag: string } | null; file: string | null; files: Asset[];
   installed: Installed | null; previous: Installed | null; skipped: string | null;
   library: string | null; folder: string | null; played: number; prerelease: boolean; develop_repo: string; pinned_tag: string | null;
+  contained: boolean; data_folder: string; data_used: boolean; has_files: boolean;
   no_backup: boolean; save_dirs: Record<string, Record<string, string>>; save_folders: string[];
   favorite: boolean; added_at: number; last_played: number | null;
   settings: Settings; appearance: Appearance; artwork: Partial<Record<ArtKind, string>>; module: ModuleInfo | null;
@@ -26,12 +27,15 @@ export type Box = {
 };
 export type Repo = { id: string; owner: string; name: string; git_ref: string | null; mode: string; title: string; error: string | null };
 export type State = { boxes: Box[]; repos: Repo[]; os: string; keys: { sgdb: boolean; github: boolean }; checkOnStart: boolean; lastCheck: number | null;
+  backupLimit: number; containedChoice: boolean;
   libraries: { id: string; path: string }[]; libraryDefault: string;
   sound: { on: boolean; volume: number; set: string };
   backup: { folder: string | null; last: SyncStatus | null };
   app: { version: string; canUpdate: boolean; byHand: boolean; update: { tag: string; size: number; page: string } | null };
 };
-type SyncStatus = { time: number; error?: string; up?: number; down?: number; conflicts?: string[]; waiting?: number; skipped?: string[] };
+type SyncStatus = { time: number; error?: string; up?: number; down?: number; conflicts?: string[]; waiting?: number; skipped?: string[]; ask?: Ask[] };
+export type Item = { id: string; title: string; size: number; files: number; on: boolean | null };
+export type Ask = { box: string; name: string; item: Item };
 export type Backup = { found: boolean; repos?: number; apps?: { id: string; name: string; playtime: number; installed: boolean; saves: number; size: number }[]; devices?: { name: string; os: string; time: number }[] };
 export type Preview =
   | { mode: "manifest"; title: string; entries: { name: string; kind: string; description: string; here: boolean }[] }
@@ -42,7 +46,7 @@ export type Offer = { sha256: string; title: string; from: string; url: string; 
 
 export const api = {
   state: () => invoke<State>("get_state"),
-  edit: (id: string, patch: { settings?: Settings; appearance?: Appearance; favorite?: boolean; module_settings?: unknown; no_backup?: boolean; save_dirs?: Box["save_dirs"] }) => invoke<void>("edit_box", { id, patch }),
+  edit: (id: string, patch: { settings?: Settings; appearance?: Appearance; favorite?: boolean; module_settings?: unknown; no_backup?: boolean; contained?: boolean; save_dirs?: Box["save_dirs"] }) => invoke<void>("edit_box", { id, patch }),
   setCheckOnStart: (on: boolean) => invoke<void>("set_check_on_start", { on }),
   setKey: (which: "sgdb" | "github", value: string) => invoke<string>("set_key", { which, value }),
   preview: (input: string) => invoke<Preview>("preview_repo", { input }),
@@ -57,6 +61,13 @@ export const api = {
   libraryDefault: (id: string) => invoke<void>("library_default", { id }),
   libraryRemove: (id: string) => invoke<void>("library_remove", { id }),
   cloudFolders: () => invoke<{ name: string; path: string }[]>("cloud_folders"),
+  cloudApps: () => invoke<{ id: string; name: string; direct: boolean }[]>("cloud_apps"),
+  cloudPage: (id: string) => invoke<void>("cloud_page", { id }),
+  cloudInstall: (id: string) => invoke<void>("cloud_install", { id }),
+  containedChoice: (change: boolean) => invoke<void>("contained_choice", { switch: change }),
+  backupItems: (id: string) => invoke<Item[]>("backup_items", { id }),
+  backupChoose: (id: string, item: string, on: boolean) => invoke<void>("backup_choose", { id, item, on }),
+  backupLimit: (mb: number) => invoke<void>("backup_limit", { mb }),
   backupInspect: (folder: string) => invoke<Backup>("backup_inspect", { folder }),
   backupSet: (folder: string | null) => invoke<void>("backup_set", { folder }),
   backupNow: () => invoke<void>("backup_now"),
@@ -65,7 +76,7 @@ export const api = {
   appCheck: () => invoke<void>("app_check"),
   appUpdate: () => invoke<void>("app_update"),
   rollback: (id: string) => invoke<void>("rollback_box", { id }),
-  uninstall: (id: string) => invoke<void>("uninstall_box", { id }),
+  uninstall: (id: string, wipe: boolean) => invoke<void>("uninstall_box", { id, wipe }),
   launch: (id: string, confirmed: boolean) => invoke<boolean>("launch_box", { id, confirmed }),
   chooseFile: (id: string, asset: string) => invoke<void>("choose_file", { id, asset }),
   launchOptions: (id: string) => invoke<{ executables: string[]; runners: { id: string; name: string }[] }>("launch_options", { id }),

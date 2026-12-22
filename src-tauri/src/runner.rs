@@ -134,8 +134,18 @@ pub fn launch(b: &AppBox, dir: &Path, extra_args: &[String]) -> R<Child> {
         }
     };
     clean_env(&mut cmd);
+    // Where the app should keep its files. Sits next to "current", see installer.rs.
+    let data = dir.parent().unwrap_or(dir).join("data");
+    let fill = |s: &str| s.replace("{data}", &data.to_string_lossy());
+    if b.is_contained() || b.settings.args.contains("{data}") { fs::create_dir_all(&data).map_err(|e| format!("Can't make {}: {e}", data.display()))?; }
+    if b.is_contained() {
+        cmd.args(b.data.args.iter().map(|a| fill(a)));
+        cmd.envs(b.data.env.iter().map(|(k, v)| (k, fill(v))));
+        // No instructions from a side repo? Then try the ways that most apps listen to.
+        if b.data == Default::default() { for (k, v) in own_folders(OS, runner, &data) { let _ = fs::create_dir_all(&v); cmd.env(k, v); } }
+    }
     let args = shell_words::split(&b.settings.args).map_err(|_| "The launch arguments have an unclosed quote.".to_string())?;
-    cmd.args(args).args(extra_args).envs(&b.settings.env);
+    cmd.args(args.iter().map(|a| fill(a))).args(extra_args).envs(&b.settings.env);
     let cwd = if b.settings.cwd.trim().is_empty() {
         exe.parent().unwrap_or(dir).to_path_buf()
     } else {
@@ -144,6 +154,17 @@ pub fn launch(b: &AppBox, dir: &Path, extra_args: &[String]) -> R<Child> {
     if !cwd.is_dir() { return Err(format!("The working folder {} doesn't exist.", cwd.display())) }
     cmd.current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     cmd.spawn().map_err(|e| format!("Couldn't start {rel}: {e}"))
+}
+
+/// Environment variables that tell an app where its folders are. Not every app looks at them:
+/// on Windows many ask the system instead, and on a Mac there is no such thing.
+fn own_folders(os: &str, runner: &str, data: &Path) -> Vec<(&'static str, PathBuf)> {
+    match (os, runner) {
+        (_, "wine") => vec![("WINEPREFIX", data.join("wine"))],
+        ("linux", "native") => vec![("XDG_DATA_HOME", data.join("share")), ("XDG_CONFIG_HOME", data.join("config")), ("XDG_STATE_HOME", data.join("state")), ("XDG_CACHE_HOME", data.join("cache"))],
+        ("windows", _) => vec![("APPDATA", data.join("AppData").join("Roaming")), ("LOCALAPPDATA", data.join("AppData").join("Local"))],
+        _ => vec![], // Proton already gives every app its own folder
+    }
 }
 
 /// When OpenClient itself runs as an AppImage, it carries its own libraries.
@@ -187,6 +208,23 @@ mod tests {
         }
         assert_eq!(find_executables(t.path(), "OpenRCT2")[0], "bin/OpenRCT2");
         assert!(!find_executables(t.path(), "OpenRCT2").iter().any(|x| x.contains("libx") || x.contains("readme")));
+    }
+
+    #[test]
+    fn apps_start_with_their_own_folder() {
+        let t = tempfile::tempdir().unwrap();
+        let dir = t.path().join("current");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("game"), "#!/bin/sh\necho \"$XDG_CONFIG_HOME|$*\"\n").unwrap();
+        let mut b = AppBox { installed: Some(crate::model::Installed { version: "1".into(), asset: String::new(), sha256: String::new(), verified: true, executable: Some("game".into()), develop: false }), ..Default::default() };
+        let run = |b: &AppBox| String::from_utf8(launch(b, &dir, &["--last".into()]).unwrap().wait_with_output().unwrap().stdout).unwrap().trim().to_string();
+        let data = t.path().join("data").display().to_string();
+        assert_eq!(run(&b), format!("{data}/config|--last"));
+        b.data.args = vec!["--dir={data}".into()];
+        b.settings.args = "--big".into();
+        assert!(run(&b).ends_with(&format!("|--dir={data} --big --last")) && !run(&b).starts_with(&data));
+        b.contained = Some(false);
+        assert!(run(&b).ends_with("|--big --last"));
     }
 
     #[test]

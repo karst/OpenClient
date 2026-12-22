@@ -8,13 +8,16 @@ use tauri::Emitter;
 pub const SETTING: &str = "backup_folder";
 const REPO_LOG: &str = "repo_log";
 
+/// The result for all apps together.
+#[derive(Default)]
+pub struct Total { up: usize, down: usize, conflicts: Vec<String>, waiting: usize, skipped: Vec<String>, ask: Vec<(String, String, Item)> }
+
 /// What still has to happen after the files are done, because it needs the internet.
 #[derive(Default)]
 struct Todo { add: Vec<(String, String)>, art: Vec<(String, String, String)> }
 
 /// Turns a relative or "~/" path into a full one, and refuses folders that are far too broad.
-fn save_root(p: &str, app: &Path) -> Option<PathBuf> {
-    let p = rpc::expand(p, app)?;
+fn save_root(p: PathBuf) -> Option<PathBuf> {
     let home = dirs::home_dir();
     (p.components().count() > 2 && home.as_deref() != Some(&p) && !home.is_some_and(|h| h.starts_with(&p))).then_some(p)
 }
@@ -36,54 +39,81 @@ impl Core {
     /// Where this app keeps its saves on this computer.
     pub fn save_folders(&self, b: &AppBox) -> Vec<Folder> {
         let dir = self.dir(&b.id);
+        let at = self.place(b);
         let app = dir.current();
+        let items: Vec<_> = b.backup.items.iter().map(|i| (glob(&i.pattern), i.pattern.split('/').count(), i.title.clone())).collect();
         let (include, exclude): (Vec<_>, Vec<_>) = (b.backup.include.iter().map(|p| glob(p)).collect(), b.backup.exclude.iter().map(|p| glob(p)).collect());
         let mut out = vec![];
         if b.installed.is_some() && app.is_dir() {
             if !b.backup.skip_app_folder {
                 let only = Some(installer::user_files(&app, &dir.list("current")).into_iter().collect());
-                out.push(Folder { key: "app".into(), root: app.clone(), include: vec![], exclude: exclude.clone(), only });
+                out.push(Folder { key: "app".into(), root: app.clone(), include: vec![], exclude: exclude.clone(), only, items: vec![], depth: 1 });
             }
             // Proton gives each Windows game its own pretend user folder.
             let user = dir.0.join("proton-prefix/pfx/drive_c/users/steamuser");
             if user.is_dir() {
                 let include = ["Documents/**", "Saved Games/**", "AppData/Roaming/**", "AppData/LocalLow/**"].map(glob).to_vec();
-                out.push(Folder { key: "proton".into(), root: user, include, exclude: vec![glob("AppData/Roaming/Microsoft/**"), glob("**/*.exe"), glob("**/*.dll")], only: None });
+                out.push(Folder { key: "proton".into(), root: user, include, exclude: vec![glob("AppData/Roaming/Microsoft/**"), glob("**/*.exe"), glob("**/*.dll")], only: None, items: vec![], depth: 3 });
             }
         }
+        // The app's own data folder, unless the manifest says exactly where to look.
+        if let Some(data) = at.data.as_ref().filter(|d| d.is_dir() && b.backup.folders.is_empty()) {
+            let mut exclude = exclude.clone();
+            exclude.extend(["cache/**", "wine/drive_c/windows/**", "wine/drive_c/Program Files*/**", "AppData/Local/Temp/**"].map(glob));
+            out.push(Folder { key: "data".into(), root: data.clone(), include: include.clone(), exclude, only: None, items: items.clone(), depth: 2 });
+        }
         for (name, per_os) in &b.backup.folders {
-            let all: Vec<PathBuf> = per_os.get(OS).into_iter().flatten()
-                .filter(|p| b.installed.is_some() || !p.starts_with("{app}")).filter_map(|p| save_root(p, &app)).collect();
+            let list: Vec<String> = per_os.get(OS).into_iter().flatten().filter(|p| b.installed.is_some() || !(p.starts_with("{app}") || p.starts_with("{data}"))).cloned().collect();
+            let all: Vec<PathBuf> = rpc::expand_all(&list, &at).into_iter().filter_map(save_root).collect();
             if let Some(root) = all.iter().find(|p| p.is_dir()).or(all.first()) {
-                out.push(Folder { key: format!("repo-{}", crate::repos::slug(name)), root: root.clone(), include: include.clone(), exclude: exclude.clone(), only: None });
+                out.push(Folder { key: format!("repo-{}", crate::repos::slug(name)), root: root.clone(), include: include.clone(), exclude: exclude.clone(), only: None, items: items.clone(), depth: 1 });
             }
         }
         for (name, per_os) in &b.save_dirs {
-            if let Some(root) = per_os.get(OS).and_then(|p| save_root(p, &app)) {
-                out.push(Folder { key: format!("own-{}", crate::repos::slug(name)), root, include: vec![], exclude: vec![], only: None });
+            if let Some(root) = per_os.get(OS).and_then(|p| rpc::expand(p, &at)).and_then(save_root) {
+                out.push(Folder { key: format!("own-{}", crate::repos::slug(name)), root, include: vec![], exclude: vec![], only: None, items: vec![], depth: 1 });
             }
         }
         out
     }
 
+    /// Downloads by the module: path on this computer -> fingerprint. Those aren't backed up.
+    pub fn downloads(&self, b: &AppBox) -> HashMap<PathBuf, String> {
+        let at = self.place(b);
+        b.fetched.values().filter(|f| !f.value.gone && safe(&f.value.path)).filter_map(|f| {
+            Some((rpc::base(&b.module.as_ref()?.def, &f.value.root, &at)?.join(&f.value.path), f.value.sha256.clone()))
+        }).collect()
+    }
+
+    /// New things larger than this (in MB) wait for your choice. 0 = never ask.
+    pub fn backup_limit(&self) -> u64 { self.db.setting("backup_limit").and_then(|s| s.parse().ok()).unwrap_or(250) }
+
     /// Syncs everything, or the saves of one app. Does nothing if no backup folder was chosen.
-    pub async fn sync(self: &Arc<Self>, only: Option<&str>) -> R<Report> {
-        let Some(folder) = self.backup_folder() else { return Ok(Report::default()) };
+    pub async fn sync(self: &Arc<Self>, only: Option<&str>) -> R<Total> {
+        let Some(folder) = self.backup_folder() else { return Ok(Total::default()) };
         let _one_at_a_time = self.syncing.lock().await;
         let _ = self.app.emit("syncing", true);
         let result = self.sync_steps(&folder, only.map(str::to_string)).await;
         let _ = self.app.emit("syncing", false);
-        let status = match &result {
-            Ok(r) => json!({ "time": now(), "up": r.up, "down": r.down, "conflicts": r.conflicts, "waiting": r.waiting, "skipped": r.skipped }),
+        let mut status = match &result {
+            Ok(r) => json!({ "time": now(), "up": r.up, "down": r.down, "conflicts": r.conflicts, "waiting": r.waiting, "skipped": r.skipped, "ask": r.ask.iter().map(|(id, name, i)| json!({ "box": id, "name": name, "item": i })).collect::<Vec<_>>() }),
             Err(e) => json!({ "time": now(), "error": e }),
         };
-        if only.is_none() || result.is_err() { self.db.set_setting("last_sync", &status.to_string())?; }
+        // After syncing one app, keep what we knew about the others and only renew its questions.
+        let before = self.db.setting("last_sync").and_then(|s| serde_json::from_str::<Value>(&s).ok()).filter(|b| b.is_object());
+        if let (Some(id), Ok(_), Some(mut old)) = (only, &result, before) {
+            let mut ask: Vec<Value> = old["ask"].as_array().into_iter().flatten().filter(|a| a["box"] != json!(id)).cloned().collect();
+            ask.extend(status["ask"].as_array().into_iter().flatten().cloned());
+            old["ask"] = json!(ask);
+            status = old;
+        }
+        self.db.set_setting("last_sync", &status.to_string())?;
         self.changed();
         result
     }
 
-    async fn sync_steps(self: &Arc<Self>, folder: &Path, only: Option<String>) -> R<Report> {
-        let mut total = Report::default();
+    async fn sync_steps(self: &Arc<Self>, folder: &Path, only: Option<String>) -> R<Total> {
+        let mut total = Total::default();
         // The second round is for apps that the first one added.
         for _ in 0..2 {
             let (me, dir, one) = (self.clone(), folder.to_path_buf(), only.clone());
@@ -92,6 +122,7 @@ impl Core {
             total.down += r.down;
             total.waiting = r.waiting;
             total.skipped = r.skipped;
+            total.ask = r.ask;
             total.conflicts.extend(r.conflicts);
             for (id, kind, url) in todo.art {
                 if let Ok(x) = crate::steamgriddb::fetch(&self.http, &url).await { let _ = self.set_art(&id, &kind, &x, url); }
@@ -108,13 +139,13 @@ impl Core {
         Ok(total)
     }
 
-    fn sync_files(&self, store: &Store, only: Option<&str>) -> R<(Report, Todo)> {
+    fn sync_files(&self, store: &Store, only: Option<&str>) -> R<(Total, Todo)> {
         store.prepare()?;
         let mut all = store.read()?;
         // A file of our own is one of them: it holds what we knew last time.
         let mut m = merge(&all);
         let mut todo = Todo::default();
-        let mut total = Report::default();
+        let mut total = Total::default();
 
         // Repositories
         let local = self.db.repos()?;
@@ -151,6 +182,7 @@ impl Core {
             e.installed = b.installed.is_some();
             e.app = b.source.is_some();
             for (k, f) in &b.fetched { e.fetched.entry(k.clone()).and_modify(|x| x.merge(f)).or_insert_with(|| f.clone()); }
+            for (k, i) in &b.backup_items { e.items.entry(k.clone()).and_modify(|x| x.merge(i)).or_insert_with(|| i.clone()); }
             let (play, last, fetched) = (e.playtime.clone(), e.last_played, e.fetched.clone());
             self.db.set_setting(&meta, &serde_json::to_string(&(&s, &os)).map_err(|e| e.to_string())?)?;
             let b = self.db.edit(&b.id, |b| {
@@ -174,14 +206,14 @@ impl Core {
             if b.no_backup || only.is_some_and(|o| o != b.id) || self.busy.lock().unwrap().contains(&b.id) { continue }
             let stop = || self.running.lock().unwrap().contains(&b.id);
             if stop() { continue }
-            let app = self.dir(&b.id).current();
-            let ignore: HashMap<PathBuf, String> = b.fetched.values().filter(|f| !f.value.gone && safe(&f.value.path)).filter_map(|f| {
-                Some((rpc::base(&b.module.as_ref()?.def, &f.value.root, &app)?.join(&f.value.path), f.value.sha256.clone()))
-            }).collect();
+            let ignore = self.downloads(&b);
             let setting = format!("saves:{}", b.id);
             let mut known: Known = self.db.setting(&setting).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
             let backups = self.data.join("save-backups").join(&b.id);
-            let r = sync_saves(&self.save_folders(&b), &mut known, &mut e.files, store, &backups, &ignore, &stop);
+            let limit = match self.backup_limit() { 0 => u64::MAX, mb => mb << 20 };
+            let r = sync_saves(&self.save_folders(&b), &mut known, &mut e.files, &mut e.items, &Job { store, backups: &backups, ignore: &ignore, limit, stop: &stop });
+            let chosen = e.items.clone();
+            self.db.edit(&b.id, |b| for (k, i) in chosen { b.backup_items.entry(k).and_modify(|x| x.merge(&i)).or_insert(i); })?;
             // Also remember what did work if something failed halfway.
             self.db.set_setting(&setting, &serde_json::to_string(&known).map_err(|e| e.to_string())?)?;
             match r {
@@ -191,6 +223,7 @@ impl Core {
                     total.up += r.up;
                     total.down += r.down;
                     total.waiting += r.waiting;
+                    total.ask.extend(r.ask.into_iter().map(|i| (b.id.clone(), b.name.clone(), i)));
                     total.conflicts.extend(r.conflicts.into_iter().map(|c| format!("{}: {c}", b.name)));
                     total.skipped.extend(r.skipped.into_iter().map(|c| format!("{}: {c}", b.name)));
                 }
@@ -257,7 +290,7 @@ fn repo_entry(r: &Repo, present: bool) -> RepoEntry {
 
 fn shared(b: &AppBox) -> Shared {
     Shared {
-        favorite: b.favorite, prerelease: b.prerelease, develop_repo: b.develop_repo.clone(), auto_update: b.settings.auto_update, no_backup: b.no_backup,
+        favorite: b.favorite, prerelease: b.prerelease, develop_repo: b.develop_repo.clone(), auto_update: b.settings.auto_update, no_backup: b.no_backup, contained: b.contained,
         appearance: b.appearance.clone(), sgdb_id: b.sgdb_id, art: b.art_src.clone(), save_dirs: b.save_dirs.clone(),
         module_settings: b.module.as_ref().map(|m| m.settings.clone()).unwrap_or_default(),
     }
@@ -269,6 +302,7 @@ fn apply_shared(b: &mut AppBox, s: &Shared) {
     if RepoRef::parse(&s.develop_repo).is_ok() || s.develop_repo.is_empty() { b.develop_repo = s.develop_repo.clone(); }
     b.settings.auto_update = s.auto_update;
     b.no_backup = s.no_backup;
+    b.contained = s.contained;
     b.appearance = s.appearance.clone();
     b.sgdb_id = s.sgdb_id;
     // Images that were cleared elsewhere. Ones without a known source (from older versions) stay.
@@ -313,8 +347,9 @@ mod tests {
     #[test]
     fn far_too_broad_save_folders_are_refused() {
         let home = dirs::home_dir().unwrap();
-        for bad in ["/", "~/", "/home", "relative/x"] { assert!(save_root(bad, Path::new("/a/b/c")).is_none(), "{bad}"); }
-        assert_eq!(save_root("~/Games/Saves", Path::new("/")), Some(home.join("Games/Saves")));
-        assert_eq!(save_root("{app}/instances", Path::new("/a/b/c")), Some("/a/b/c/instances".into()));
+        let at = rpc::Place { app: "/a/b/c".into(), data: None };
+        for bad in ["/", "~/", "/home", "relative/x"] { assert!(rpc::expand(bad, &at).and_then(save_root).is_none(), "{bad}"); }
+        assert_eq!(rpc::expand("~/Games/Saves", &at).and_then(save_root), Some(home.join("Games/Saves")));
+        assert_eq!(rpc::expand("{app}/instances", &at).and_then(save_root), Some("/a/b/c/instances".into()));
     }
 }

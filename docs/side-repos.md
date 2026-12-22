@@ -7,14 +7,25 @@ Each entry becomes a box. `source` says what to install, and `module` adds its o
 
 If the project publishes snapshots in another repo, name it in `source.develop_repo`. The "Develop versions" switch then uses it.
 
+`data` says how to keep the app's files in its own folder, next to the program. `{data}` becomes the path of that folder:
+
+```json
+"data": { "args": ["--user-data-path={data}"] }
+```
+
+Without it, OpenClient tries the ways many apps listen to: `XDG_DATA_HOME` and friends on Linux, `APPDATA` and `LOCALAPPDATA` on Windows. The user can switch this off per app, so also list the usual folder after `{data}` in `paths` and `backup`.
+
 `backup` says which files are saves, when the app keeps them outside its own folder or mixes them with downloads:
 
 ```json
 "backup": {
-  "folders": { "user": { "windows": ["{documents}/MyGame"], "linux": ["~/.config/MyGame"] } },
-  "include": ["save/**", "track/**"]
+  "folders": { "user": { "windows": ["{data}", "{documents}/MyGame"], "linux": ["{data}", "~/.config/MyGame"] } },
+  "include": ["save/**", "track/**"],
+  "items": [{ "title": "World", "match": "save/*" }]
 }
 ```
+
+Every folder that matches one of the `items` gets its own switch in the backup settings, with its size.
 
 ## Modules
 

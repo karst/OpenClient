@@ -25,6 +25,7 @@ fn take_over(own: &AppBox, m: &mut AppBox) {
     m.prerelease |= own.prerelease;
     if m.develop_repo.is_empty() { m.develop_repo = own.develop_repo.clone(); }
     m.no_backup |= own.no_backup;
+    m.contained = m.contained.or(own.contained);
     m.appearance = own.appearance.clone();
     m.added_at = own.added_at;
     m.last_played = m.last_played.max(own.last_played);
@@ -35,7 +36,7 @@ fn take_over(own: &AppBox, m: &mut AppBox) {
 }
 
 fn has_own_files(dir: &installer::BoxDir) -> bool {
-    dir.current().is_dir() && !installer::user_files(&dir.current(), &dir.list("current")).is_empty()
+    crate::has_files(&dir.data(), 8) || dir.current().is_dir() && !installer::user_files(&dir.current(), &dir.list("current")).is_empty()
 }
 
 impl Core {

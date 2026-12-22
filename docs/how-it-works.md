@@ -29,6 +29,8 @@ Each app has its own folder:
     current/    what you play
     previous/   the version before it
     staging/    a new version being prepared
+    data/       the app's own settings and saves
+    kept/       your files from the program folder, after uninstalling
 
 If anything fails while preparing, `current/` was never touched. If a new version closes with an error within 20 seconds, OpenClient offers to go back.
 Your files are recognised by comparing the folder with the list of files that the release contained (`current.files.json`). Saves inside the app's folder are copied along, so an app with many gigabytes of them takes longer to update.
@@ -46,7 +48,9 @@ The backup is a normal folder. Google Drive, Dropbox or your NAS does the copyin
 3. Changed here: copy it to the backup. Changed there: copy it to this computer. Changed on both: keep the newest, and put the other in `save-backups`.
 4. Write our own file. Computers never write each other's file, so they can't damage it.
 
-What counts as a save? Everything in the app's folder that wasn't in the release (`current.files.json` again), minus what modules downloaded, minus programs and game data. Apps that keep saves somewhere else need a folder in their Settings tab, or in the repo's manifest.
+Every world, folder and so on is an *item* with its own switch. New ones are added by themselves. Is one larger than the limit in the settings? Then OpenClient asks, once. (`totals` in `sync.rs`)
+
+What counts as a save? Everything in the app's folder that wasn't in the release (`current.files.json` again), minus what modules downloaded, minus programs and game data. Apps normally keep their files in `data/`. Those that insist on another place need a folder in their Settings tab, or in the repo's manifest.
 
 Play time is kept per computer and then added up. That way, syncing twice never counts anything twice.
 
@@ -68,6 +72,7 @@ GitHub puts a build number inside the program (`OPENCLIENT_BUILD`). `updater.rs`
 | `src-tauri/src/library.rs` | Storage locations, and moving apps |
 | `src-tauri/src/twins.rs` | Merges two boxes of the same app |
 | `src-tauri/src/sync.rs` | Comparing and merging backups |
+| `src-tauri/src/cloud.rs` | Getting a cloud app |
 | `src-tauri/src/backup.rs` | Connects sync to the rest |
 | `src-tauri/src/updater.rs` | Updating OpenClient itself |
 | `src-tauri/src/sounds.rs` | Menu sounds |

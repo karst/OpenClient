@@ -1,6 +1,6 @@
 [package]
 name = "openclient"
-version = "0.2.0"
+version = "0.3.0"
 description = "A barebones launcher that keeps open-source apps up to date"
 license = "MIT"
 edition = "2021"

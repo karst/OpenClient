@@ -12,6 +12,7 @@
 
 use crate::model::*;
 use regex::Regex;
+use sha2::{Digest, Sha256};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -22,8 +23,7 @@ use std::{
 
 type R<T> = Result<T, String>;
 pub const FOLDER: &str = "OpenClient Backup";
-const MAX_FILE: u64 = 64 << 20;
-const KEEP_UNUSED: Duration = Duration::from_secs(30 * 24 * 3600);
+const KEEP_UNUSED: Duration = Duration::from_secs(7 * 24 * 3600);
 
 // ---------------------------------------------------------------- what we remember
 
@@ -64,6 +64,7 @@ pub struct Shared {
     pub develop_repo: String,
     pub auto_update: bool,
     pub no_backup: bool,
+    pub contained: Option<bool>,
     pub appearance: Appearance,
     pub sgdb_id: Option<i64>,
     /// kind -> "https://..." (downloaded again) or "file:<sha>.png" (your own image, which is backed up)
@@ -93,7 +94,11 @@ pub struct BoxEntry {
     pub files: Files,
     /// Files that modules downloaded: not backed up, only remembered.
     pub fetched: BTreeMap<String, Timed<Fetched>>,
+    /// What you chose to back up, and what not.
+    pub items: Items,
 }
+/// "folder/world" -> yes or no
+pub type Items = BTreeMap<String, Timed<bool>>;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -121,6 +126,7 @@ pub fn merge(files: &[DeviceFile]) -> DeviceFile {
             merge_map(&mut o.per_os, &b.per_os);
             merge_map(&mut o.files, &b.files);
             merge_map(&mut o.fetched, &b.fetched);
+            merge_map(&mut o.items, &b.items);
             o.last_played = o.last_played.max(b.last_played);
             o.installed |= b.installed;
             o.app |= b.app;
@@ -184,7 +190,28 @@ impl Store {
         fs::read(self.path(sha).ok()?).ok().filter(|d| crate::installer::sha256(d) == sha)
     }
 
-    /// Deletes files that no computer has used for 30 days.
+    /// Copies a file into the backup, piece by piece, so size doesn't matter. Returns its real fingerprint:
+    /// it may have changed since we looked.
+    fn add(&self, from: &Path, sha: &str, size: u64) -> R<(String, u64)> {
+        if fs::metadata(self.path(sha)?).is_ok_and(|m| m.len() == size) { return Ok((sha.into(), size)) }
+        let tmp = self.0.join("files").join(format!("{sha}.openclient-tmp"));
+        let (sha, size) = copy_hashed(from, &tmp).map_err(|e| self.e(e))?;
+        let to = self.path(&sha)?;
+        fs::create_dir_all(to.parent().unwrap()).and_then(|_| fs::rename(&tmp, to)).map_err(|e| self.e(e))?;
+        Ok((sha, size))
+    }
+
+    /// Copies a file out of the backup to `to`. False = it isn't completely there yet.
+    fn get(&self, sha: &str, to: &Path) -> io::Result<bool> {
+        let Some(from) = self.path(sha).ok().filter(|p| p.is_file()) else { return Ok(false) };
+        fs::create_dir_all(to.parent().unwrap())?;
+        let whole = copy_hashed(&from, to)?.0 == sha;
+        if !whole { let _ = fs::remove_file(to); }
+        Ok(whole)
+    }
+
+    /// Deletes files that no computer has used for a week. That's long enough to get an older save back by hand,
+    /// and short enough to keep the backup of a big Minecraft world from growing without end.
     pub fn clean(&self, all: &[DeviceFile]) {
         let used: HashSet<&str> = all.iter().flat_map(|d| d.boxes.values())
             .flat_map(|b| b.files.values().filter_map(|f| f.value.sha.as_deref())
@@ -198,11 +225,26 @@ impl Store {
     }
 }
 
+fn copy_hashed(from: &Path, to: &Path) -> io::Result<(String, u64)> {
+    use io::{Read, Write};
+    let (mut src, mut dst, mut h, mut n) = (fs::File::open(from)?, fs::File::create(to)?, Sha256::new(), 0);
+    let mut buf = vec![0; 1 << 20];
+    loop {
+        let k = src.read(&mut buf)?;
+        if k == 0 { break }
+        dst.write_all(&buf[..k])?;
+        h.update(&buf[..k]);
+        n += k as u64;
+    }
+    Ok((h.finalize().iter().map(|x| format!("{x:02x}")).collect(), n))
+}
+
+fn beside(p: &Path) -> PathBuf { let mut s = p.as_os_str().to_owned(); s.push(".openclient-tmp"); s.into() }
+
 /// Writes to a temporary file first, so nobody ever sees half a file.
 fn put(p: &Path, data: &[u8]) -> io::Result<()> {
     if let Some(d) = p.parent() { fs::create_dir_all(d)?; }
-    let mut tmp = p.as_os_str().to_owned();
-    tmp.push(".openclient-tmp");
+    let tmp = beside(p);
     fs::write(&tmp, data)?;
     fs::rename(&tmp, p).inspect_err(|_| { let _ = fs::remove_file(&tmp); })
 }
@@ -218,7 +260,15 @@ pub struct Folder {
     pub exclude: Vec<Regex>,
     /// Only for an app's own folder: the files that you or the app made. The rest came with the download.
     pub only: Option<HashSet<String>>,
+    /// What can be switched on and off separately: pattern, number of folders deep, title.
+    pub items: Vec<(Regex, usize, String)>,
+    /// How deep to look for the things that no pattern matches.
+    pub depth: usize,
 }
+
+/// Something with its own switch in the backup settings.
+#[derive(Clone, Debug, Serialize)]
+pub struct Item { pub id: String, pub title: String, pub size: u64, pub files: usize, pub on: Option<bool> }
 
 /// "saves/**" and "*/level.dat" -> a regular expression. ** crosses folders, * doesn't.
 pub fn glob(p: &str) -> Regex {
@@ -255,6 +305,23 @@ impl Folder {
         safe(rel) && !is_clutter(rel) && !self.exclude.iter().any(|r| r.is_match(rel)) && (self.include.is_empty() || self.include.iter().any(|r| r.is_match(rel)))
     }
     /// A module may list such files by name in "include". Otherwise they stay on this computer.
+    /// Which item a file belongs to: its id and title. Items are folders; loose files belong to the folder they're in.
+    fn item(&self, rel: &str) -> (String, String) {
+        let parts: Vec<&str> = rel.split('/').collect();
+        for (re, n, title) in &self.items {
+            if parts.len() <= *n { continue }
+            let path = parts[..*n].join("/");
+            if !re.is_match(&path) { continue }
+            let (first, last) = (parts[0], parts[n - 1]);
+            // "World: Skyblock (My Pack)", or just "Screenshots (My Pack)" if there's only one of them
+            let own = re.as_str().ends_with("[^/]*$");
+            let of = if *n > 1 && first != last && re.as_str().starts_with("(?i)^[^/]*/") { format!(" ({first})") } else { String::new() };
+            return (format!("{}/{path}", self.key), if own { format!("{title}: {last}{of}") } else { format!("{title}{of}") });
+        }
+        let path = parts[..self.depth.min(parts.len() - 1)].join("/");
+        let title = if path.is_empty() { "Loose files".into() } else if self.items.is_empty() { path.clone() } else { format!("{path}: everything else") };
+        (format!("{}/{path}", self.key), title)
+    }
     fn is_content(&self, rel: &str) -> bool { self.include.is_empty() && looks_like_content(rel) }
 }
 
@@ -278,66 +345,123 @@ pub struct Report {
     pub conflicts: Vec<String>,
     /// In the backup, but the cloud app hasn't delivered it here yet.
     pub waiting: usize,
-    /// Left out on purpose: too big, or looks like game data.
+    /// Left out on purpose: it looks like game data.
     pub skipped: Vec<String>,
+    /// New and large, so you decide.
+    pub ask: Vec<Item>,
 }
 
-/// Lists the saves on this computer, plus the files that must be left alone. `ignore` holds downloads by modules: path -> fingerprint.
-fn scan(f: &Folder, known: &Known, ignore: &HashMap<PathBuf, String>, report: &mut Report) -> R<(BTreeMap<String, Seen>, HashSet<String>)> {
-    fn walk(dir: &Path, depth: u32, out: &mut Vec<(PathBuf, fs::Metadata)>) -> io::Result<()> {
+struct Found { rel: String, path: PathBuf, size: u64, time: i64 }
+
+/// Every file in the folder that could be a save.
+fn walk(f: &Folder) -> R<Vec<Found>> {
+    fn deeper(root: &Path, dir: &Path, depth: u32, out: &mut Vec<Found>) -> io::Result<()> {
         if depth > 24 { return Ok(()) }
         for e in fs::read_dir(dir)? {
             let e = e?;
-            let t = e.file_type()?;
-            if t.is_dir() { walk(&e.path(), depth + 1, out)?; } else if t.is_file() { out.push((e.path(), e.metadata()?)); }
+            let (t, path) = (e.file_type()?, e.path());
+            if t.is_dir() { deeper(root, &path, depth + 1, out)?; }
+            else if t.is_file() {
+                let m = e.metadata()?;
+                if let Ok(rel) = path.strip_prefix(root) { out.push(Found { rel: rel.to_string_lossy().replace('\\', "/"), size: m.len(), time: mtime(&m), path }); }
+            }
         }
         Ok(())
     }
     let mut all = vec![];
+    if !f.root.is_dir() { return Ok(all) }
     // An unreadable folder must stop us: otherwise its files would look deleted.
-    walk(&f.root, 0, &mut all).map_err(|e| format!("Can't read {}: {e}", f.root.display()))?;
-    let (mut out, mut leave) = (BTreeMap::new(), HashSet::new());
-    for (p, m) in all {
-        let Some(rel) = p.strip_prefix(&f.root).ok().map(|r| r.to_string_lossy().replace('\\', "/")) else { continue };
-        if !f.wants(&rel) || f.only.as_ref().is_some_and(|o| !o.contains(&rel)) { continue }
-        let key = format!("{}/{rel}", f.key);
-        let (size, time) = (m.len(), mtime(&m));
-        if m.len() > MAX_FILE || f.is_content(&rel) { report.skipped.push(rel); leave.insert(key); continue }
-        // Same size and date as last time? Then don't read the whole file again.
-        let sha = match known.get(&key) {
-            Some(k) if k.size == size && k.time == time => k.sha.clone(),
-            _ => crate::installer::sha256_file(&p)?,
-        };
-        if ignore.get(&p) == Some(&sha) { leave.insert(key); continue }
-        out.insert(key, Seen { sha, size, time });
-    }
-    Ok((out, leave))
+    deeper(&f.root, &f.root, 0, &mut all).map_err(|e| format!("Can't read {}: {e}", f.root.display()))?;
+    all.retain(|x| f.wants(&x.rel) && f.only.as_ref().is_none_or(|o| o.contains(&x.rel)));
+    Ok(all)
 }
 
-/// Syncs the saves of one app. `files` holds what all computers know, and is updated with what's new here.
-/// `stop` is asked before every change, so we never touch the saves of a game that just started.
-pub fn sync_saves(
-    folders: &[Folder], known: &mut Known, files: &mut Files, store: &Store, backups: &Path,
-    ignore: &HashMap<PathBuf, String>, stop: &dyn Fn() -> bool,
-) -> R<Report> {
+/// Adds up the size of every item. `ignore`: downloads by modules, which aren't backed up.
+fn totals(f: &Folder, all: &[Found], choice: &Items, ignore: &HashMap<PathBuf, String>) -> Vec<Item> {
+    let mut out: BTreeMap<String, Item> = BTreeMap::new();
+    for x in all.iter().filter(|x| !f.is_content(&x.rel) && !ignore.contains_key(&x.path)) {
+        let (id, title) = f.item(&x.rel);
+        let on = choice.get(&id).map(|c| c.value);
+        let i = out.entry(id.clone()).or_insert(Item { id, title, size: 0, files: 0, on });
+        i.size += x.size;
+        i.files += 1;
+    }
+    out.into_values().collect()
+}
+
+/// Everything you can switch on or off for an app.
+pub fn list_items(folders: &[Folder], choice: &Items, ignore: &HashMap<PathBuf, String>) -> R<Vec<Item>> {
+    let mut out = vec![];
+    for f in folders { out.extend(totals(f, &walk(f)?, choice, ignore)); }
+    Ok(out)
+}
+
+/// The rules for one sync.
+pub struct Job<'a> {
+    pub store: &'a Store,
+    /// Where safety copies go.
+    pub backups: &'a Path,
+    /// Downloads by modules: path -> fingerprint
+    pub ignore: &'a HashMap<PathBuf, String>,
+    /// New items larger than this wait for your decision.
+    pub limit: u64,
+    /// Asked before every change, so we never touch the saves of a game that just started.
+    pub stop: &'a dyn Fn() -> bool,
+}
+
+/// Syncs the saves of one app. `files` and `items` hold what all computers know, and are updated with what's new here.
+pub fn sync_saves(folders: &[Folder], known: &mut Known, files: &mut Files, items: &mut Items, job: &Job) -> R<Report> {
+    let Job { store, backups, ignore, limit, stop } = *job;
     let mut rep = Report::default();
     let keep_dir = backups.join(now().to_string());
-    // Before anything here is replaced or removed, a copy goes to save-backups.
-    let keep = |key: &str, data: &[u8]| put(&keep_dir.join(key), data).map_err(|e| format!("Can't make a safety copy: {e}"));
+    // Before anything here is replaced or removed, it goes to save-backups.
+    let keep = |key: &str, p: &Path| -> R<()> {
+        if !p.is_file() { return Ok(()) }
+        let to = keep_dir.join(key);
+        fs::create_dir_all(to.parent().unwrap()).and_then(|_| fs::copy(p, to)).map(|_| ()).map_err(|e| format!("Can't make a safety copy: {e}"))
+    };
 
     for f in folders {
         let prefix = format!("{}/", f.key);
-        let (here, leave) = if f.root.is_dir() { scan(f, known, ignore, &mut rep)? } else { Default::default() };
+        let all = walk(f)?;
+
+        // First decide per item. Something new is backed up by itself, unless it's large: then we ask you, once.
+        for i in totals(f, &all, items, ignore) {
+            if i.on.is_some() { continue }
+            let there = files.iter().any(|(k, v)| v.value.sha.is_some() && k.strip_prefix(&prefix).is_some_and(|r| f.item(r).0 == i.id));
+            // Time 1: a choice that you made yourself, on any computer, always counts for more.
+            if there || i.size <= limit { items.insert(i.id, Timed { time: 1, value: true }); } else { rep.ask.push(i); }
+        }
+        let asked: HashSet<&String> = rep.ask.iter().map(|i| &i.id).collect();
+        let on = |rel: &str| { let id = f.item(rel).0; !asked.contains(&id) && items.get(&id).is_none_or(|c| c.value) };
+        // Switched off: forget it, without treating it as deleted. Every computer keeps what it has.
+        let off = |k: &String| k.strip_prefix(&prefix).is_some_and(|r| safe(r) && !on(r));
+        files.retain(|k, _| !off(k));
+        known.retain(|k, _| !off(k));
+
+        let (mut here, mut leave) = (BTreeMap::new(), HashSet::new());
+        for x in all {
+            let key = format!("{prefix}{}", x.rel);
+            if !on(&x.rel) { leave.insert(key); continue }
+            if f.is_content(&x.rel) { rep.skipped.push(x.rel); leave.insert(key); continue }
+            // Same size and date as last time? Then don't read the whole file again.
+            let sha = match known.get(&key) {
+                Some(k) if k.size == x.size && k.time == x.time => k.sha.clone(),
+                _ => crate::installer::sha256_file(&x.path)?,
+            };
+            if ignore.get(&x.path) == Some(&sha) { leave.insert(key); continue }
+            here.insert(key, Seen { sha, size: x.size, time: x.time });
+        }
         // All of them gone at once means a reinstall or an empty folder, not that you deleted every save.
         if !known.keys().any(|k| k.starts_with(&prefix) && here.contains_key(k)) { known.retain(|k, _| !k.starts_with(&prefix)); }
 
-        let keys: HashSet<String> = here.keys().cloned().chain([&*files].iter().flat_map(|m| m.keys()).chain(known.keys()).filter(|k| k.starts_with(&prefix)).cloned()).collect();
+        let keys: HashSet<String> = here.keys().chain(files.keys()).chain(known.keys()).filter(|k| k.starts_with(&prefix)).cloned().collect();
         let mut keys: Vec<_> = keys.into_iter().collect();
         keys.sort();
         for key in keys {
             if stop() { return Ok(rep) }
             let rel = &key[prefix.len()..];
-            if !f.wants(rel) || f.is_content(rel) || leave.contains(&key) { continue }
+            if !f.wants(rel) || f.is_content(rel) || leave.contains(&key) || !on(rel) { continue }
             let path = f.root.join(rel);
             let mine = here.get(&key);
             // It exists, but no longer counts as yours: an update of the app now ships this file. That's not a deletion.
@@ -360,7 +484,7 @@ pub fn sync_saves(
                     (_, None) => true,
                     (Some(m), Some(sha)) => {
                         let newest = m.time > theirs.as_ref().map_or(0, |t| t.time);
-                        if newest { if let Some(d) = store.load(sha) { keep(&key, &d)?; } }
+                        if newest { store.get(sha, &keep_dir.join(&key)).map_err(|e| format!("Can't make a safety copy: {e}"))?; }
                         rep.conflicts.push(rel.to_string());
                         newest
                     }
@@ -369,10 +493,7 @@ pub fn sync_saves(
             let after = theirs.as_ref().map_or(0, |t| t.time + 1); // our change came after what we knew
             if push {
                 if let Some(m) = mine {
-                    let data = fs::read(&path).map_err(|e| format!("Can't read {}: {e}", path.display()))?;
-                    let sha = crate::installer::sha256(&data); // it may have changed a moment ago
-                    store.save(&sha, &data)?;
-                    let size = data.len() as u64;
+                    let (sha, size) = store.add(&path, &m.sha, m.size)?;
                     files.insert(key.clone(), Timed { time: m.time.max(after), value: Entry { sha: Some(sha.clone()), size } });
                     known.insert(key, Seen { sha, size, time: m.time });
                 } else {
@@ -383,23 +504,24 @@ pub fn sync_saves(
                 continue;
             }
             let entry = theirs.unwrap();
-            // Replacing a settings file that came with the app: `mine` is None then, but the file does exist.
-            let old = fs::read(&path).ok();
             let Some(sha) = &entry.value.sha else {
-                if let Some(o) = &old { keep(&key, o)?; }
+                keep(&key, &path)?;
                 let _ = fs::remove_file(&path);
                 known.remove(&key);
                 rep.down += 1;
                 continue;
             };
-            let Some(data) = store.load(sha) else { rep.waiting += 1; continue };
             if escapes(&f.root, &path) { continue }
-            if let Some(o) = &old { keep(&key, o)?; }
-            put(&path, &data).map_err(|e| format!("Can't restore {}: {e}", path.display()))?;
+            let bad = |e: io::Error| format!("Can't restore {}: {e}", path.display());
+            let tmp = beside(&path);
+            if !store.get(sha, &tmp).map_err(bad)? { rep.waiting += 1; continue }
+            // This may also replace a settings file that came with the app.
+            keep(&key, &path)?;
             let when = UNIX_EPOCH + Duration::from_secs(entry.time.max(0) as u64);
-            let _ = fs::File::options().write(true).open(&path).and_then(|x| x.set_modified(when));
-            let time = fs::metadata(&path).map(|m| mtime(&m)).unwrap_or(entry.time);
-            known.insert(key, Seen { sha: sha.clone(), size: data.len() as u64, time });
+            let _ = fs::File::options().write(true).open(&tmp).and_then(|x| x.set_modified(when));
+            fs::rename(&tmp, &path).inspect_err(|_| { let _ = fs::remove_file(&tmp); }).map_err(bad)?;
+            let m = fs::metadata(&path).map_err(bad)?;
+            known.insert(key, Seen { sha: sha.clone(), size: m.len(), time: mtime(&m) });
             rep.down += 1;
         }
     }
@@ -472,14 +594,14 @@ mod tests {
     use super::*;
 
     /// A pretend computer with one save folder. All of them share the same backup folder.
-    struct Pc { name: &'static str, dir: PathBuf, known: Known, cloud: PathBuf, include: Vec<Regex>, only: Option<HashSet<String>> }
+    struct Pc { name: &'static str, dir: PathBuf, known: Known, cloud: PathBuf, include: Vec<Regex>, only: Option<HashSet<String>>, limit: u64, choose: Vec<(&'static str, bool)> }
 
     impl Pc {
         fn new(t: &Path, name: &'static str) -> Self {
             let (dir, cloud) = (t.join(name), t.join("cloud"));
             fs::create_dir_all(dir.join("game")).unwrap();
             fs::create_dir_all(&cloud).unwrap();
-            Self { name, dir, known: Known::new(), cloud, include: vec![], only: None }
+            Self { name, dir, known: Known::new(), cloud, include: vec![], only: None, limit: 1000, choose: vec![] }
         }
         fn write(&self, p: &str, text: &str, time: u64) {
             let p = self.dir.join("game").join(p);
@@ -493,8 +615,10 @@ mod tests {
             let store = Store::at(&self.cloud);
             store.prepare().unwrap();
             let mut all = merge(&store.read().unwrap());
-            let f = Folder { key: "app".into(), root: self.dir.join("game"), include: self.include.clone(), exclude: vec![], only: self.only.clone() };
-            let r = sync_saves(&[f], &mut self.known, &mut all.boxes.entry("g".into()).or_default().files, &store, &self.dir.join("backups"), ignore, &|| false).unwrap();
+            let f = Folder { key: "app".into(), root: self.dir.join("game"), include: self.include.clone(), exclude: vec![], only: self.only.clone(), items: vec![(glob("worlds/*"), 2, "World".into())], depth: 1 };
+            let b = all.boxes.entry("g".into()).or_default();
+            for (id, on) in self.choose.drain(..) { b.items.insert(id.into(), Timed { time: 50, value: on }); }
+            let r = sync_saves(&[f], &mut self.known, &mut b.files, &mut b.items, &Job { store: &store, backups: &self.dir.join("backups"), ignore, limit: self.limit, stop: &|| false }).unwrap();
             all.version = 1;
             all.device.id = self.name.into();
             store.write(&all).unwrap();
@@ -582,14 +706,54 @@ mod tests {
         let r = a.sync_with(&fetched);
         assert_eq!(r.up, 1);
         assert_eq!(r.skipped.len(), 2);
-        // A save that grew too big stays as it is. The older, smaller one from the backup must not replace it.
-        fs::File::options().write(true).open(a.dir.join("game/1.sav")).unwrap().set_len(MAX_FILE + 1).unwrap();
-        a.sync_with(&fetched);
-        a.sync_with(&fetched);
-        assert_eq!(fs::metadata(a.dir.join("game/1.sav")).unwrap().len(), MAX_FILE + 1);
         // But once you change a downloaded file yourself, it's yours.
         a.write("plugin/x.js", "changed by me", 2);
         assert_eq!(a.sync_with(&fetched).up, 1);
+    }
+
+    #[test]
+    fn large_new_things_wait_for_your_choice() {
+        let t = tempfile::tempdir().unwrap();
+        let (mut a, mut b) = (Pc::new(t.path(), "a"), Pc::new(t.path(), "b"));
+        a.write("worlds/Small/level.dat", "x", 1);
+        a.write("worlds/Huge/r.mca", &"x".repeat(2000), 1);
+        let r = a.sync();
+        assert_eq!(r.ask.iter().map(|i| (i.id.as_str(), i.title.as_str(), i.size)).collect::<Vec<_>>(), [("app/worlds/Huge", "World: Huge", 2000)]);
+        b.sync();
+        assert!(b.read("worlds/Small/level.dat").is_some() && b.read("worlds/Huge/r.mca").is_none());
+        // Accepted: also when something large is added to it later.
+        a.choose = vec![("app/worlds/Huge", true)];
+        a.write("worlds/Huge/r2.mca", &"y".repeat(9000), 1);
+        assert_eq!(a.sync().ask.len(), 0);
+        b.sync();
+        assert_eq!(b.read("worlds/Huge/r2.mca").unwrap().len(), 9000);
+        // The same for something that started small.
+        a.write("worlds/Small/r.mca", &"z".repeat(9000), 1);
+        assert_eq!(a.sync().ask.len(), 0);
+    }
+
+    #[test]
+    fn switching_something_off_deletes_nothing() {
+        let t = tempfile::tempdir().unwrap();
+        let (mut a, mut b) = (Pc::new(t.path(), "a"), Pc::new(t.path(), "b"));
+        a.write("worlds/One/level.dat", "one", 1);
+        a.write("worlds/Two/level.dat", "two", 1);
+        a.sync();
+        b.sync();
+        a.choose = vec![("app/worlds/One", false)];
+        a.sync();
+        b.sync();
+        a.sync();
+        for p in [&a, &b] { assert_eq!((p.read("worlds/One/level.dat").as_deref(), p.read("worlds/Two/level.dat").as_deref()), (Some("one"), Some("two")), "{}", p.name); }
+        let all = merge(&Store::at(&a.cloud).read().unwrap());
+        b.sync();
+        assert!(all.boxes["g"].files.keys().filter(|k| k.contains("One")).count() <= 1);
+        // On again: it comes back into the backup.
+        a.choose = vec![("app/worlds/One", true)];
+        a.write("worlds/One/level.dat", "one more", 9);
+        a.sync();
+        b.sync();
+        assert_eq!(b.read("worlds/One/level.dat").unwrap(), "one more");
     }
 
     #[test]
