@@ -82,7 +82,7 @@ function SoundTab({ data }: { data: State }) {
   return (
     <>
       <Row title="Menu sounds"><Toggle label="Menu sounds" on={on} onChange={(on) => change({ on })} /></Row>
-      <Row title="Volume">{[25, 50, 70, 100].map((v) => <Btn key={v} className={v === volume ? "text-accent" : ""} aria-pressed={v === volume} onClick={() => change({ volume: v })}>{v}%</Btn>)}</Row>
+      <Row title="Volume" hint="In percent">{[25, 50, 70, 100].map((v) => <Btn key={v} className={v === volume ? "text-accent" : ""} aria-pressed={v === volume} onClick={() => change({ volume: v })}>{v}</Btn>)}</Row>
       <Row title="Sound set" hint="Modules can add their own">
         <Choice title="Which sounds?" value={packs.some((b) => b.id === set) ? set : ""} options={[{ id: "", name: "OpenClient" }, ...packs.map((b) => ({ id: b.id, name: b.name }))]} onPick={(set) => change({ set })} />
       </Row>

@@ -57,13 +57,14 @@ pub fn base(def: &ModuleDef, name: &str, app: &Path) -> Option<PathBuf> {
 
 /// What the approval screen shows for each permission, in plain words.
 pub fn explain(def: &ModuleDef, app: &Path) -> Vec<Value> {
-    def.permissions.iter().map(|p| {
+    // One line for the internet, with all the sites below it.
+    let hosts: Vec<&str> = def.permissions.iter().filter_map(|p| net_host(p)).collect();
+    def.permissions.iter().filter(|p| net_host(p).is_none()).map(|p| {
         let (title, details) = match p.as_str() {
             "process:spawn" => ("Start this box's own app, with options it chooses".into(), vec![]),
             "steamos:decky:status" => ("Check whether Decky Loader is installed".into(), vec![]),
             "steamos:scripts" => ("Offer these scripts. You confirm each run separately".into(),
                 def.scripts.iter().map(|s| format!("{}: {}", s.title, s.url)).collect()),
-            _ if net_host(p).is_some() => (format!("Use the internet, but only {}", net_host(p).unwrap()), vec![]),
             _ => {
                 let write = fs_write(p);
                 let n = write.or(fs_root(p)).unwrap_or(p);
@@ -73,7 +74,8 @@ pub fn explain(def: &ModuleDef, app: &Path) -> Vec<Value> {
             }
         };
         json!({ "id": p, "title": title, "details": details })
-    }).chain((!def.sounds.is_empty()).then(|| json!({ "id": "sounds", "title": "Replace menu sounds", "details": [def.sounds.keys().cloned().collect::<Vec<_>>().join(", ")] }))).collect()
+    }).chain((!hosts.is_empty()).then(|| json!({ "id": "net", "title": "Use the internet, but only these sites", "details": [hosts.join(", ")] })))
+      .chain((!def.sounds.is_empty()).then(|| json!({ "id": "sounds", "title": "Replace menu sounds", "details": [def.sounds.keys().cloned().collect::<Vec<_>>().join(", ")] }))).collect()
 }
 
 fn need(m: &Module, perm: &str) -> R<()> {

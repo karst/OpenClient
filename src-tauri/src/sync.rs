@@ -88,6 +88,8 @@ pub struct BoxEntry {
     pub last_played: Option<i64>,
     /// Is it installed on the computer that wrote this file?
     pub installed: bool,
+    /// Is there something to install at all? A sound set, for example, has nothing.
+    pub app: bool,
     pub files: Files,
     /// Files that modules downloaded: not backed up, only remembered.
     pub fetched: BTreeMap<String, Timed<Fetched>>,
@@ -121,6 +123,7 @@ pub fn merge(files: &[DeviceFile]) -> DeviceFile {
             merge_map(&mut o.fetched, &b.fetched);
             o.last_played = o.last_played.max(b.last_played);
             o.installed |= b.installed;
+            o.app |= b.app;
             for (d, secs) in &b.playtime { let x = o.playtime.entry(d.clone()).or_default(); *x = (*x).max(*secs); }
         }
     }

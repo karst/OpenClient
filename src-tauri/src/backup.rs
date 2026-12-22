@@ -149,6 +149,7 @@ impl Core {
             for (d, n) in &b.playtime { let x = e.playtime.entry(d.clone()).or_default(); *x = (*x).max(*n); }
             e.last_played = e.last_played.max(b.last_played);
             e.installed = b.installed.is_some();
+            e.app = b.source.is_some();
             for (k, f) in &b.fetched { e.fetched.entry(k.clone()).and_modify(|x| x.merge(f)).or_insert_with(|| f.clone()); }
             let (play, last, fetched) = (e.playtime.clone(), e.last_played, e.fetched.clone());
             self.db.set_setting(&meta, &serde_json::to_string(&(&s, &os)).map_err(|e| e.to_string())?)?;
@@ -242,7 +243,7 @@ pub fn inspect(folder: &Path) -> R<Value> {
     if !store.0.join("devices").is_dir() { return Ok(json!({ "found": false })) }
     let all = store.read()?;
     let m = merge(&all);
-    let apps: Vec<Value> = m.boxes.iter().filter(|(id, _)| m.repos.iter().any(|(r, e)| e.value.present && (*id == r || id.starts_with(&format!("{r}--"))))).map(|(id, b)| {
+    let apps: Vec<Value> = m.boxes.iter().filter(|(id, b)| b.app && m.repos.iter().any(|(r, e)| e.value.present && (*id == r || id.starts_with(&format!("{r}--"))))).map(|(id, b)| {
         let files: Vec<&Entry> = b.files.values().map(|f| &f.value).filter(|f| f.sha.is_some()).collect();
         json!({ "id": id, "name": b.name, "playtime": b.playtime.values().sum::<u64>(), "installed": b.installed, "saves": files.len(), "size": files.iter().map(|f| f.size).sum::<u64>() })
     }).collect();

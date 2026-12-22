@@ -25,7 +25,7 @@ These are test builds and they aren't signed, so Windows and macOS show a warnin
 - **Develop versions**: a switch per app for betas, snapshots and nightlies.
 - **Storage**: apps go in an `OpenClientApps` folder next to OpenClient. Add more locations in the gear menu, and move apps between them.
 - **Backup and sync**: choose a folder in Google Drive, Dropbox or on your NAS. It holds your saves, play time, settings and list of repos, and nothing you can download again. On a new computer, choose *Restore a backup* on the first screen.
-- **Modules** add screens for one app, such as mods or downloads, and can replace the menu sounds.
+- **Modules** add screens for one app, such as mods or downloads, and can replace the menu sounds. To try some, add `karst/OpenClient@modules`: PrismLauncher, OpenRCT2 and a retro sound set.
 
 ## Run it from source
 
