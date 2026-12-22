@@ -848,13 +848,19 @@ async fn module_delete(c: St<'_>, id: String, root: String, paths: Vec<String>) 
     let at = c.place(&b);
     let full = paths.iter().map(|p| rpc::deletable(m, &at, &root, p)).collect::<R<Vec<_>>>()?;
     if full.iter().any(|p| p.is_dir()) && c.running.lock().unwrap().contains(&id) { return Err(format!("Close {} first. It may still be using these files.", b.name)) }
+    let app = b.name.clone();
     // Write it down first: the backup has to know that this was on purpose.
     let key = format!("deleted:{id}");
     let mut list: Vec<PathBuf> = c.db.setting(&key).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
     list.extend(full.iter().cloned());
     c.db.set_setting(&key, &serde_json::to_string(&list).map_err(|e| e.to_string())?)?;
     tokio::task::spawn_blocking(move || full.iter().try_for_each(|p| {
-        if p.is_dir() { fs::remove_dir_all(p) } else { fs::remove_file(p) }.map_err(|e| format!("Couldn't delete {}: {e}", p.display()))
+        if p.is_dir() { fs::remove_dir_all(p) } else { fs::remove_file(p) }.map_err(|e| {
+            let name = p.file_name().unwrap_or_default().to_string_lossy();
+            // Windows: 5 = no access, 32 and 33 = another program has it open.
+            if OS == "windows" && matches!(e.raw_os_error(), Some(5 | 32 | 33)) { format!("Windows won't let go of {name}, because it's still in use. Close the game and {app}, then try again.") }
+            else { format!("Couldn't delete {name}: {e}") }
+        })
     })).await.map_err(|e| e.to_string())??;
     c.db.edit(&id, |b| for p in &paths {
         for (_, f) in b.fetched.iter_mut().filter(|(_, f)| f.value.root == root && (f.value.path == *p || f.value.path.starts_with(&format!("{p}/")))) { f.value.gone = true; f.time = now(); }
