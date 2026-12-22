@@ -62,7 +62,9 @@ async function load() {
       if (f.dir && !/^[._]/.test(f.name)) { const x = await readInstance(root, f.name); if (x) found.push(x); }
     }
   }
-  s.instances = found.sort((a, b) => b.last - a.last || a.name.localeCompare(b.name));
+  // Is OpenClient's PrismLauncher using the usual folder? Then both names lead to the same instances.
+  const own = new Set(found.filter((x) => x.root === "instances").map((x) => `${x.id}|${x.played}|${x.last}`));
+  s.instances = found.filter((x) => x.root === "instances" || !own.has(`${x.id}|${x.played}|${x.last}`)).sort((a, b) => b.last - a.last || a.name.localeCompare(b.name));
   if (!s.instances.some((i) => i.key === s.picked)) s.picked = s.instances[0]?.key ?? "";
   if (s.target !== PACK && !s.instances.some((i) => i.key === s.target)) s.target = PACK;
   await loadMods();

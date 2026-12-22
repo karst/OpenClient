@@ -12,6 +12,7 @@ Then open a box, go to **Mods / Plugins**, read what the module wants to do, and
 ## No code from other projects
 
 These modules contain no code from PrismLauncher or OpenRCT2. OpenClient downloads both programs from their official releases and runs them as separate programs.
+Both keep their files in their own folder inside `OpenClientApps`, through an option they officially have (`--dir` and `--user-data-path`).
 The PrismLauncher module uses its documented command line options (`--launch`, `--show`, `--import`, `--dir`) and reads its settings files.
 
 ## Good to know
