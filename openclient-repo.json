@@ -1,0 +1,126 @@
+{
+  "$schema": "https://raw.githubusercontent.com/karst/OpenClient/main/schemas/openclient-repo.schema.json",
+  "schema_version": 1,
+  "id": "org.openclient.test-modules",
+  "name": "OpenClient test modules",
+  "entries": [
+    {
+      "id": "prismlauncher",
+      "kind": "integration",
+      "name": "PrismLauncher",
+      "description": "Minecraft with mods. Start your instances, install modpacks and mods, and turn mods on or off without leaving OpenClient.",
+      "steamgriddb": { "game_name": "Minecraft" },
+      "source": {
+        "type": "github_release",
+        "repo": "PrismLauncher/PrismLauncher",
+        "asset_match": {
+          "windows_x86_64": "Windows-MSVC-Portable-[0-9.]+\\.zip$",
+          "windows_aarch64": "Windows-MSVC-arm64-Portable-[0-9.]+\\.zip$",
+          "linux_x86_64": "Linux-x86_64\\.AppImage$",
+          "linux_aarch64": "Linux-aarch64\\.AppImage$",
+          "macos": "macOS-[0-9.]+\\.zip$"
+        }
+      },
+      "backup": {
+        "skip_app_folder": true,
+        "folders": {
+          "instances": {
+            "windows": ["{app}/UserData/instances", "{app}/instances"],
+            "linux": ["~/.local/share/PrismLauncher/instances"],
+            "macos": ["~/Library/Application Support/PrismLauncher/instances"]
+          }
+        },
+        "include": [
+          "*/instance.cfg", "*/mmc-pack.json", "*/patches/**",
+          "*/*minecraft/saves/**", "*/*minecraft/config/**", "*/*minecraft/screenshots/**", "*/*minecraft/schematics/**",
+          "*/*minecraft/options.txt", "*/*minecraft/servers.dat",
+          "*/*minecraft/mods/.index/**", "*/*minecraft/resourcepacks/.index/**", "*/*minecraft/shaderpacks/.index/**"
+        ],
+        "exclude": ["**/session.lock"]
+      },
+      "module": {
+        "entry": "prismlauncher/index.js",
+        "permissions": ["process:spawn", "fs:instances_read", "fs:instances_write", "fs:other_read", "net:api.modrinth.com", "net:cdn.modrinth.com"],
+        "paths": {
+          "instances": {
+            "windows": ["{app}/UserData/instances", "{app}/instances"],
+            "linux": ["~/.local/share/PrismLauncher/instances"],
+            "macos": ["~/Library/Application Support/PrismLauncher/instances"]
+          },
+          "other": {
+            "windows": ["%APPDATA%/PrismLauncher/instances"],
+            "linux": ["~/.var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher/instances"]
+          }
+        }
+      }
+    },
+    {
+      "id": "openrct2",
+      "kind": "integration",
+      "name": "OpenRCT2",
+      "description": "RollerCoaster Tycoon 2, open source. Find plugins, and parks from New Element and RCTgo. You need the original game's files.",
+      "steamgriddb": { "game_name": "OpenRCT2" },
+      "source": {
+        "type": "github_release",
+        "repo": "OpenRCT2/OpenRCT2",
+        "develop_repo": "OpenRCT2/OpenRCT2-binaries",
+        "asset_match": {
+          "windows_x86_64": "windows-portable-x64\\.zip$",
+          "windows_aarch64": "windows-portable-arm64\\.zip$",
+          "linux_x86_64": "linux-x86_64\\.AppImage$",
+          "macos": "macos-universal\\.zip$"
+        }
+      },
+      "backup": {
+        "skip_app_folder": true,
+        "folders": {
+          "user": {
+            "windows": ["{documents}/OpenRCT2"],
+            "linux": ["~/.config/OpenRCT2"],
+            "macos": ["~/Library/Application Support/OpenRCT2"]
+          }
+        },
+        "include": ["save/**", "track/**", "landscape/**", "scenario/**", "heightmap/**", "screenshot/**", "plugin/**", "plugin.store.json"]
+      },
+      "module": {
+        "entry": "openrct2/index.js",
+        "permissions": [
+          "process:spawn", "fs:plugins_read", "fs:plugins_write", "fs:parks_read", "fs:parks_write",
+          "net:openrct2plugins.org", "net:github.com", "net:api.github.com", "net:objects.githubusercontent.com", "net:release-assets.githubusercontent.com",
+          "net:api.nedesigns.com", "net:parks.nedesigns.com", "net:www.nedesigns.com", "net:rctgo.com"
+        ],
+        "paths": {
+          "plugins": {
+            "windows": ["{documents}/OpenRCT2/plugin"],
+            "linux": ["~/.config/OpenRCT2/plugin"],
+            "macos": ["~/Library/Application Support/OpenRCT2/plugin"]
+          },
+          "parks": {
+            "windows": ["{documents}/OpenRCT2/save"],
+            "linux": ["~/.config/OpenRCT2/save"],
+            "macos": ["~/Library/Application Support/OpenRCT2/save"]
+          }
+        }
+      }
+    },
+    {
+      "id": "retro-sounds",
+      "kind": "module",
+      "name": "Retro sounds",
+      "description": "Replaces OpenClient's menu sounds with 8-bit ones. An example of a module without code.",
+      "module": {
+        "permissions": [],
+        "sounds": {
+          "move": "retro-sounds/move.wav",
+          "select": "retro-sounds/select.wav",
+          "back": "retro-sounds/back.wav",
+          "tab": "retro-sounds/tab.wav",
+          "toggle": "retro-sounds/toggle.wav",
+          "launch": "retro-sounds/launch.wav",
+          "done": "retro-sounds/done.wav",
+          "error": "retro-sounds/error.wav"
+        }
+      }
+    }
+  ]
+}
