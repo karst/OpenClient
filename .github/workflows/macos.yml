@@ -3,6 +3,10 @@ name: Build for macOS
 
 on:
   workflow_call:
+    outputs:
+      started:
+        description: "\"true\" once a Mac picked up the job. Empty when GitHub had none free."
+        value: ${{ jobs.build.outputs.started }}
 
 permissions:
   contents: read
@@ -11,7 +15,11 @@ jobs:
   build:
     name: Build for macos
     runs-on: macos-latest
+    outputs:
+      started: ${{ steps.started.outputs.started }}
     steps:
+      - id: started
+        run: echo "started=true" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
       - uses: ./.github/actions/build
         with:
