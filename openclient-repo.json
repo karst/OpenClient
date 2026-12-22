@@ -74,6 +74,36 @@
           {
             "title": "Mod settings",
             "match": "*/*minecraft/config"
+          },
+          {
+            "title": "Mods you added yourself",
+            "match": "*/*minecraft/mods"
+          },
+          {
+            "title": "Resource packs you added yourself",
+            "match": "*/*minecraft/resourcepacks"
+          },
+          {
+            "title": "Shader packs you added yourself",
+            "match": "*/*minecraft/shaderpacks"
+          }
+        ],
+        "by_hand": [
+          {
+            "match": "*/*minecraft/mods/*.jar*",
+            "lists": ".index"
+          },
+          {
+            "match": "*/*minecraft/mods/*.litemod*",
+            "lists": ".index"
+          },
+          {
+            "match": "*/*minecraft/resourcepacks/**",
+            "lists": ".index"
+          },
+          {
+            "match": "*/*minecraft/shaderpacks/**",
+            "lists": ".index"
           }
         ]
       },
@@ -311,6 +341,165 @@
             }
           }
         ]
+      }
+    },
+    {
+      "id": "dolphin",
+      "kind": "integration",
+      "name": "Dolphin",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "description": "GameCube and Wii emulator. See your own games, play them, and manage saves, settings, textures and cheats per game. You need your own copies of the games. On Windows, Dolphin also needs Microsoft's Visual C++ runtime, which most computers already have.",
+      "steamgriddb": {
+        "game_name": "Dolphin Emulator"
+      },
+      "source": {
+        "type": "web_release",
+        "repo": "dolphin-emu/dolphin",
+        "feed": {
+          "url": "https://dolphin-emu.org/update/latest/beta/",
+          "develop_url": "https://dolphin-emu.org/update/latest/dev/",
+          "hosts": [
+            "dl.dolphin-emu.org"
+          ],
+          "page": "https://dolphin-emu.org/download/",
+          "version": "shortrev",
+          "date": "date",
+          "files": "artifacts",
+          "file_url": "url"
+        },
+        "asset_match": {
+          "windows_x86_64": "-x64\\.7z$",
+          "windows_aarch64": "-arm64\\.7z$",
+          "linux_x86_64": "-x64\\.AppImage$",
+          "linux_aarch64": "-arm64\\.AppImage$"
+        }
+      },
+      "data": {
+        "args": [
+          "-u",
+          "{data}",
+          "-C",
+          "Dolphin.AutoUpdate.UpdateTrack="
+        ]
+      },
+      "backup": {
+        "skip_app_folder": true,
+        "folders": {
+          "user": {
+            "windows": [
+              "{data}",
+              "{documents}/Dolphin Emulator",
+              "%APPDATA%/Dolphin Emulator"
+            ],
+            "linux": [
+              "{data}",
+              "~/.local/share/dolphin-emu"
+            ]
+          }
+        },
+        "include": [
+          "GC/**",
+          "Wii/title/*/*/data/**",
+          "Wii/shared2/menu/FaceLib/**",
+          "StateSaves/**",
+          "ScreenShots/**",
+          "GameSettings/**",
+          "Load/Textures/**",
+          "Config/*.ini",
+          "Config/Profiles/**",
+          "OpenClient/notes/**"
+        ],
+        "exclude": [
+          "Config/Dolphin.ini",
+          "Config/Qt.ini",
+          "Config/RetroAchievements.ini",
+          "Config/Logger.ini",
+          "GC/*/IPL.bin",
+          "GC/*.bin"
+        ],
+        "items": [
+          {
+            "title": "Texture pack",
+            "match": "Load/Textures/*"
+          },
+          {
+            "title": "Save states",
+            "match": "StateSaves"
+          },
+          {
+            "title": "Screenshots",
+            "match": "ScreenShots"
+          },
+          {
+            "title": "GameCube saves",
+            "match": "GC"
+          },
+          {
+            "title": "Wii saves",
+            "match": "Wii"
+          }
+        ],
+        "own_games": {
+          "folder": "roms",
+          "include": [
+            "**/*.iso",
+            "**/*.gcm",
+            "**/*.rvz",
+            "**/*.wia",
+            "**/*.gcz",
+            "**/*.ciso",
+            "**/*.wbfs",
+            "**/*.wad",
+            "**/*.tgc"
+          ]
+        }
+      },
+      "module": {
+        "entry": "dolphin/index.js",
+        "permissions": [
+          "process:spawn",
+          "library:shortcuts",
+          "games:backup",
+          "fs:roms_read",
+          "fs:user_read",
+          "fs:user_write",
+          "fs:user_delete",
+          "fs:sys_read",
+          "net:raw.githubusercontent.com"
+        ],
+        "paths": {
+          "roms": {
+            "windows": [
+              "{folder:roms}"
+            ],
+            "linux": [
+              "{folder:roms}"
+            ]
+          },
+          "user": {
+            "windows": [
+              "{data}",
+              "{documents}/Dolphin Emulator",
+              "%APPDATA%/Dolphin Emulator"
+            ],
+            "linux": [
+              "{data}",
+              "~/.local/share/dolphin-emu"
+            ]
+          },
+          "sys": {
+            "windows": [
+              "{app}/Dolphin-x64/Sys",
+              "{app}/Dolphin-arm64/Sys",
+              "{app}/Dolphin-ARM64/Sys",
+              "{app}/Sys"
+            ],
+            "linux": []
+          }
+        }
       }
     },
     {

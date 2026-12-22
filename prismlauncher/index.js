@@ -456,6 +456,51 @@ async function importPack(from) {
   s.note = "PrismLauncher now shows a window to confirm. After that, the modpack appears under Instances.";
 }
 
+// Files you put there yourself have no note that says where they're from. Modrinth and CurseForge know their files
+// by a fingerprint. If one of them recognizes it, it gets a note like the others: then it can be updated, and after
+// restoring a backup it can be downloaded again. The rest is copied into your backup by OpenClient.
+const asked = new Set();
+const post = async (url, body) => JSON.parse(await call("net.fetch", { url, json: body }));
+async function recognize(c) {
+  if (c.root !== "instances") return 0;
+  const todo = [];
+  for (const kind of ["mods", "packs", "shaders"]) for (const i of c[kind]) {
+    const key = `${c.key}/${kind}/${i.plain}/${i.size}/${!!s.keys.curseforge}`;
+    if (!i.from && !i.dir && !asked.has(key)) todo.push({ kind, i, key });
+  }
+  if (!todo.length) return 0;
+  say(`Checking where ${todo.length === 1 ? todo[0].i.name : `${todo.length} files`} came from...`);
+  const found = [];
+  try {
+    for (const t of todo) t.hash = await call("fs.hash", { root: c.root, path: place(c, t.kind, t.i.file) });
+    const r = await post(`${MODRINTH}/version_files`, { hashes: todo.map((t) => t.hash.sha512), algorithm: "sha512" });
+    for (const t of todo) {
+      const v = r[t.hash.sha512], file = v?.files.find((f) => f.hashes.sha512 === t.hash.sha512);
+      if (!file) continue;
+      const about = await SHOPS.modrinth.about(v.project_id);
+      found.push([t, { source: "modrinth", project: v.project_id, version: v.id, number: v.version_number, name: about.title, slug: about.slug, url: file.url, format: "sha512", hash: t.hash.sha512 }]);
+    }
+    const left = todo.filter((t) => !found.some(([x]) => x === t));
+    if (left.length && s.keys.curseforge) {
+      const m = (await post(`${CURSE}/fingerprints/432`, { fingerprints: left.map((t) => t.hash.murmur2) })).data.exactMatches;
+      for (const t of left) {
+        const hit = m.find((x) => x.file.fileFingerprint === t.hash.murmur2);
+        // Some makers don't allow other apps to download their files. Those we can't get again, so they stay yours to keep.
+        if (hit?.file.downloadUrl) found.push([t, await SHOPS.curseforge.file(hit.file, hit.id)]);
+      }
+    }
+    for (const t of todo) asked.add(t.key);
+  } catch { if (!found.length) return 0; } // offline, or a refused key: try again next time
+  for (const [{ kind, i }, f] of found) {
+    // Never overwrite the note of another file that's still there.
+    const base = (f.slug || cleanName(f.name)).toLowerCase().replace(/[^a-z0-9_.-]+/g, "-");
+    const taken = c[kind].some((x) => x !== i && x.from?.slug === `${base}.pw.toml`);
+    await call("fs.writeText", { root: c.root, path: place(c, kind, `.index/${base}${taken ? `-${f.version}` : ""}.pw.toml`), text: writeIndex({ ...f, file: i.plain }) });
+  }
+  for (const kind of new Set(found.map(([t]) => t.kind))) c[kind] = await loadContent(c, kind);
+  return found.length;
+}
+
 /** For files you downloaded in your browser. */
 async function addFile(kind) {
   if (kind === "modpacks") {
@@ -466,7 +511,8 @@ async function addFile(kind) {
   const f = await call("fs.import", { root: c.root, path: `${c.dir}/${KINDS[kind].dir}`, types: KINDS[kind].types ?? ["zip"], ...(kind === "worlds" ? { folder_with: "level.dat" } : {}) });
   if (!f) return;
   await loadInstance(c.key, kind);
-  s.note = `Added ${f.map((x) => x.split("/").pop()).join(", ")}.`;
+  const known = kind === "worlds" ? 0 : await recognize(s.cur);
+  s.note = `Added ${f.map((x) => x.split("/").pop()).join(", ")}.${known ? " It was recognized, so it can be updated and downloaded again." : ""}`;
 }
 
 // ------------------------------------------------------------------ worlds and servers
@@ -561,8 +607,9 @@ function contentBlocks(c, kind) {
     ...(ups.length ? [B(`updateall:${kind}`, `Update all (${ups.length})`)] : []), B(`folder:${k.dir}`, "Open folder"), ...status(),
     ...(items.missing.length ? [T(`${items.missing.length} aren't on this computer yet, for example because you restored a backup.`), B(`missing:${kind}`, `Download ${items.missing.length} missing`)] : []),
     ...(items.length ? [] : [T(`No ${k.title.toLowerCase()} yet.`)]),
+    ...(s.info.backup && items.some((i) => !i.from) ? [T(`"Added by you" means: not found on Modrinth${s.keys.curseforge ? " or CurseForge" : ""}, so it can't be downloaded again. OpenClient copies those files into your backup. You can switch that off in Settings > Backup.`)] : []),
     { type: "list", id: `item:${kind}`, items: items.map((i) => ({
-      id: i.file, title: i.name, subtitle: [i.from?.number || i.plain, i.dir ? "folder" : size(i.size), i.from?.source && SHOPS[i.from.source].name].filter(Boolean).join(" · "),
+      id: i.file, title: i.name, subtitle: [i.from?.number || i.plain, i.dir ? "folder" : size(i.size), i.from?.source ? SHOPS[i.from.source].name : i.from ? "" : "added by you"].filter(Boolean).join(" · "),
       ...(kind === "mods" ? { on: i.on } : {}), more: [...(c.updates[`${kind}/${i.plain}`] ? [{ id: "update", label: "Update" }] : []), { id: "delete", label: "Delete" }],
     })) },
   ];
@@ -656,6 +703,7 @@ async function openInstance(key) {
   if (s.cur?.key !== key) { s.cur = null; if (s.shop?.kind !== "modpacks") s.shop = null; }
   await loadInstance(key);
   s.view = "instance";
+  await recognize(s.cur);
 }
 /** Deleting: OpenClient itself asks if you're sure. False means you changed your mind. */
 const remove = (c, ...paths) => call("fs.delete", { root: c.root, paths });
@@ -771,7 +819,7 @@ openclient.on("action", ({ id, item, value, action, tile }) => {
 
 const idle = async () => { while (s.busy) await new Promise((r) => setTimeout(r, 100)); };
 /** You opened one of our tiles on the main page. */
-openclient.on("open", async ({ tile }) => { await idle(); if (s.shop?.kind !== "modpacks" && s.cur?.key !== tile) s.shop = null; await work("Reading...", () => loadInstance(tile)); });
+openclient.on("open", async ({ tile }) => { await idle(); if (s.shop?.kind !== "modpacks" && s.cur?.key !== tile) s.shop = null; await work("Reading...", async () => { await loadInstance(tile); await recognize(s.cur); }); });
 /** The app started or closed, or a key was filled in. */
 openclient.on("refresh", async () => {
   await idle(); // don't skip it: "the game just started" often arrives while we're still starting it
