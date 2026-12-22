@@ -5,7 +5,7 @@ Then turn on what you want under **Modules** in the gear menu. It first shows wh
 
 | Module | What it does |
 |---|---|
-| **PrismLauncher** | Lists your Minecraft instances, starts them, and can put them on the main page. Installs modpacks and mods from Modrinth, and turns mods on and off. |
+| **PrismLauncher** | Makes and starts Minecraft instances, and puts them on the main page. Every instance has a page for its version, loader, mods, resource packs, shaders, worlds, servers, screenshots, notes, options and logs. |
 | **OpenRCT2** | Installs plugins from openrct2plugins.org and parks from New Element. Lists parks on RCTgo and opens their page. |
 | **Retro sounds** | Replaces the menu sounds. An example of a module without code. |
 
@@ -19,7 +19,8 @@ The PrismLauncher module uses its documented command line options (`--launch`, `
 
 - **PrismLauncher:** sign in with your Microsoft account in PrismLauncher itself, once per computer. Modules can't see it, and it's never in a backup.
 - **Mods and backups:** a backup keeps your worlds, settings and the *list* of mods. After restoring, the Mods tab has a button that downloads the mods again.
-- **Mods that aren't from Modrinth** (CurseForge, or files you added by hand) can't be downloaded by this module. It tells you which ones.
+- **CurseForge** only lets other apps in with a personal key. Request one at [console.curseforge.com](https://console.curseforge.com) and paste it in the Browse part. OpenClient stores it and adds it to requests; the module can't read it. Without a key, or when a maker only allows CurseForge itself, download in your browser and use *Add a downloaded file*.
+- **Close PrismLauncher before changing versions, options or notes.** It keeps those in memory and would overwrite them.
 - **OpenRCT2** needs the files of the original RollerCoaster Tycoon 2. It asks for them the first time.
 - **RCTgo** asks programs not to use its download links. So you download in your browser, and *Add a downloaded file* puts the park in the game.
 

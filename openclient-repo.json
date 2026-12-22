@@ -8,7 +8,7 @@
       "id": "prismlauncher",
       "kind": "integration",
       "name": "PrismLauncher",
-      "description": "Minecraft with mods. Start your instances, install modpacks and mods, and turn mods on or off without leaving OpenClient.",
+      "description": "Minecraft with mods. Make instances, choose versions and loaders, and manage mods, worlds, servers, screenshots and more without leaving OpenClient.",
       "steamgriddb": {
         "game_name": "Minecraft"
       },
@@ -82,11 +82,21 @@
         "permissions": [
           "process:spawn",
           "library:shortcuts",
+          "backup:choose",
           "fs:instances_read",
           "fs:instances_write",
+          "fs:instances_delete",
           "fs:other_read",
+          "net:meta.prismlauncher.org",
           "net:api.modrinth.com",
-          "net:cdn.modrinth.com"
+          "net:cdn.modrinth.com",
+          "net:modrinth.com",
+          "net:api.curseforge.com",
+          "net:edge.forgecdn.net",
+          "net:mediafilez.forgecdn.net",
+          "net:media.forgecdn.net",
+          "net:www.curseforge.com",
+          "net:console.curseforge.com"
         ],
         "paths": {
           "instances": {
@@ -113,6 +123,17 @@
             ],
             "macos": [
               "~/Library/Application Support/PrismLauncher/instances"
+            ]
+          }
+        },
+        "secrets": {
+          "curseforge": {
+            "title": "CurseForge key",
+            "header": "x-api-key",
+            "hosts": [
+              "api.curseforge.com",
+              "edge.forgecdn.net",
+              "mediafilez.forgecdn.net"
             ]
           }
         }
