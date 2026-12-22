@@ -165,7 +165,7 @@ impl Core {
                 b.backup = e.backup.clone();
                 b.data = e.data.clone();
                 b.asset_match = e.source.as_ref().and_then(|s| s.asset_match.get(&platform_key()).or(s.asset_match.get(OS)).cloned());
-                b.sgdb_name = e.steamgriddb.game_name.clone().unwrap_or(e.name.clone());
+                b.look_for(e.steamgriddb.game_name.as_ref().unwrap_or(&e.name));
                 if b.sgdb_id.is_none() { b.sgdb_id = e.steamgriddb.steamgriddb_id; }
                 b.module = module.map(|(def, code_sha256, code)| {
                     let was = b.module.take().unwrap_or_default();
@@ -316,7 +316,9 @@ impl Core {
         let game = match b.sgdb_id {
             Some(g) => g,
             None => {
-                let hits = steamgriddb::search(&self.http, &key, &b.sgdb_name).await?;
+                let mut hits = steamgriddb::search(&self.http, &key, &b.sgdb_name).await?;
+                let spaced = steamgriddb::spaced(&b.sgdb_name);
+                if hits.is_empty() && spaced != b.sgdb_name { hits = steamgriddb::search(&self.http, &key, &spaced).await?; }
                 hits.first().ok_or_else(|| format!("SteamGridDB has nothing for \"{}\".", b.sgdb_name))?.id
             }
         };

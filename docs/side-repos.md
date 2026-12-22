@@ -80,7 +80,7 @@ A module without one, like a tool or a sound set, isn't in the library. Its tabs
 | `fs.rename { root, from, to }` | `fs:<root>_write` | Never overwrites |
 | `fs.remove { root, path }` | `fs:<root>_write` | Only for files this module downloaded |
 | `fs.import { root, path, types }` | `fs:<root>_write` | Lets the user pick a file, and copies it into the folder `path` |
-| `library.pin { id, title, subtitle, args }` | `library:shortcuts` and `process:spawn` | Adds a tile to the main page. It starts this box's app with these `args`. The same `id` again changes the tile |
+| `library.pin { id, title, subtitle, args, artwork }` | `library:shortcuts` and `process:spawn` | Adds a tile to the main page. It starts this box's app with these `args`. The same `id` again changes the tile. `artwork` is what to look for on SteamGridDB, if that isn't the app itself |
 | `library.unpin { id }` | `library:shortcuts` | Takes it away |
 | `library.pins { ids }` | `library:shortcuts` | Which of these ids have a tile now |
 | `files.list` | none | Everything this module downloaded: `[{ root, path, url, ref, here }]`. `here` is false after a restore: download it again |

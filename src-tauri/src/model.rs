@@ -114,6 +114,8 @@ pub struct AppBox {
     pub asset_match: Option<String>,
     pub sgdb_name: String,
     pub sgdb_id: Option<i64>,
+    /// The name `sgdb_id` belongs to. Unknown for boxes from before 0.4.0.
+    pub sgdb_for: Option<String>,
     pub latest: Option<Release>,
     pub checked_at: Option<i64>,
     pub installed: Option<Installed>,
@@ -183,7 +185,8 @@ pub struct SecretDef { pub title: String, pub header: String, pub hosts: Vec<Str
 /// A tile on the main page for something inside another app, like one Minecraft instance.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Shortcut { pub parent: String, /** What the module itself calls it. */ pub key: String, pub title: String, pub subtitle: String, pub args: Vec<String> }
+pub struct Shortcut { pub parent: String, /** What the module itself calls it. */ pub key: String, pub title: String, pub subtitle: String, pub args: Vec<String>,
+    /** What to look for on SteamGridDB. Empty = the same as the app itself. */ pub artwork: String }
 
 /// The "data" part of openclient-repo.json. {data} is the app's own data folder.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -216,6 +219,11 @@ pub struct BackupDef {
 
 impl AppBox {
     pub fn is_contained(&self) -> bool { self.contained.unwrap_or(true) }
+    /// Changes what we look for on SteamGridDB. Images that are already there stay.
+    pub fn look_for(&mut self, name: &str) {
+        if self.sgdb_for.as_deref() != Some(name) { self.sgdb_id = None; self.sgdb_for = Some(name.into()); }
+        self.sgdb_name = name.into();
+    }
     pub fn played(&self) -> u64 { self.playtime.values().sum() }
 
     /// Is there an older version to fall back on? Not if the kept one is the one the user went back from.

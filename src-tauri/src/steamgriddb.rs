@@ -75,6 +75,17 @@ pub fn clear(dir: &Path, kind: &str) {
     }
 }
 
+/// "PrismLauncher" -> "Prism Launcher". Repos often leave out the spaces.
+pub fn spaced(name: &str) -> String {
+    let (mut out, mut small) = (String::new(), false);
+    for c in name.chars() {
+        if small && c.is_uppercase() { out.push(' '); }
+        small = c.is_lowercase();
+        out.push(c);
+    }
+    out
+}
+
 pub async fn fetch(http: &Client, url: &str) -> R<Vec<u8>> {
     let host = reqwest::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_default();
     if !(host.ends_with(".steamgriddb.com") || (cfg!(debug_assertions) && host == "127.0.0.1")) {
@@ -88,6 +99,10 @@ pub async fn fetch(http: &Client, url: &str) -> R<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn puts_spaces_between_words() {
+        assert_eq!(["PrismLauncher", "OpenRCT2", "Minecraft", "Prism Launcher"].map(spaced), ["Prism Launcher", "Open RCT2", "Minecraft", "Prism Launcher"]);
+    }
     #[test]
     fn stores_only_real_images() {
         let t = tempfile::tempdir().unwrap();

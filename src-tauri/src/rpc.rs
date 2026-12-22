@@ -320,7 +320,7 @@ pub fn handle(m: &Module, at: &Place, method: &str, params: &Value) -> R<Reply> 
             let short = |k: &str| params.get(k).and_then(Value::as_str).unwrap_or("").chars().take(100).collect::<String>();
             let title = short("title");
             if title.is_empty() { return Err("\"title\" is missing.".into()) }
-            return Ok(Reply::Pin { id: id.clone(), shortcut: Some(Shortcut { parent: String::new(), key: id, title, subtitle: short("subtitle"), args }) });
+            return Ok(Reply::Pin { id: id.clone(), shortcut: Some(Shortcut { parent: String::new(), key: id, title, subtitle: short("subtitle"), args, artwork: short("artwork") }) });
         }
         "library.pins" => { need(m, "library:shortcuts")?; return Ok(Reply::Pins) }
         "files.list" => return Ok(Reply::Files),
