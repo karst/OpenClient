@@ -607,7 +607,12 @@ async fn remove_repo(c: St<'_>, id: String) -> R<()> {
     c.sync(None).await?;
     let boxes: Vec<_> = c.db.boxes()?.into_iter().filter(|b| b.repo_id == id).collect();
     let _busy = boxes.iter().map(|b| c.claim(&b.id)).collect::<R<Vec<_>>>()?;
+    // Apps from a side repo that you use stay, as normal repos. Only the modules go.
+    if boxes.iter().any(|b| b.id != b.repo_id) {
+        for b in boxes.iter().filter(|b| b.source.is_some() && c.dir(&b.id).0.exists()) { c.split(b)?; }
+    }
     for b in &boxes {
+        if b.shortcut.is_some() { c.log_pin(&b.id, None); }
         delete_dirs(&[c.dir(&b.id).0, c.art_dir(&b.id), c.data.join("sounds").join(&b.id)])?;
         for k in ["saves", "synced"] { c.db.set_setting(&format!("{k}:{}", b.id), "")?; }
     }

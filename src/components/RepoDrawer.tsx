@@ -147,6 +147,12 @@ export function RepoDrawer({ onClose, start }: { onClose: () => void; start: Gea
 
         <Section title="Your repositories">
           {data.repos.length === 0 && <p className="text-dim">None yet. Add your first one above.</p>}
+          {data.boxes.filter((b) => b.source && b.id !== b.repo_id).map((b) => (
+            // Apps that came with a side repo. They're ordinary repos too, so they belong in this list.
+            <Row key={b.id} title={b.name} hint={<>{b.source}<span className="block">{b.module ? "With a module from" : "From"} {data.repos.find((r) => r.id === b.repo_id)?.title}</span></>}>
+              <Btn disabled={!!job} onClick={() => run(b.id, () => api.check(b.repo_id), `Refreshed ${b.name}`)}>{job === b.id ? "Refreshing..." : "Refresh"}</Btn>
+            </Row>
+          ))}
           {data.repos.map((r) => (
             <Row key={r.id} title={r.title} hint={<>{r.owner}/{r.name}{r.git_ref && `@${r.git_ref}`}{r.error && <span className="block text-bad">{r.error}</span>}</>}>
               <Btn disabled={!!job} onClick={() => run(r.id, () => api.check(r.id), `Refreshed ${r.title}`)}>{job === r.id ? "Refreshing..." : "Refresh"}</Btn>
@@ -162,8 +168,10 @@ export function RepoDrawer({ onClose, start }: { onClose: () => void; start: Gea
         </>}
       </Layer>
       {remove && (
-        <Confirm title={`Remove ${remove.title}?`} yes="Remove and delete" onClose={() => setRemove(null)} onYes={async () => { if ((await attempt(api.removeRepo(remove.id))) !== undefined) toast(`Removed ${remove.title}`); }}>
-          <p>This deletes the apps that came from it, their artwork, and any saves they keep inside their own folder. {data.backup.folder ? "Your backup keeps a copy of those saves." : "It can't be undone."}</p>
+        <Confirm title={`Remove ${remove.title}?`} yes={remove.mode === "manifest" ? "Remove" : "Remove and delete"} onClose={() => setRemove(null)} onYes={async () => { if ((await attempt(api.removeRepo(remove.id))) !== undefined) toast(`Removed ${remove.title}`); }}>
+          {remove.mode === "manifest"
+            ? <p>Its modules and their tiles go away. Apps you installed from it stay, with their saves, as normal repositories.</p>
+            : <p>This deletes the app, its artwork and the saves it keeps in its own folder. {data.backup.folder ? "Your backup keeps a copy of those saves." : "It can't be undone."}</p>}
         </Confirm>
       )}
     </div>

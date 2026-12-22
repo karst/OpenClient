@@ -1,7 +1,7 @@
 //! One app, one box. You may have added PrismLauncher yourself, and later a side repo with a module
 //! for PrismLauncher. This puts the two together: the module's box takes over everything from yours.
 
-use crate::{installer, model::*, Core, R};
+use crate::{installer, model::*, repos::RepoRef, Core, R};
 use std::{fs, path::Path};
 
 /// Is `own` a plain repo box for the same app as `module`, a box from a side repo?
@@ -54,6 +54,39 @@ impl Core {
         }
     }
 
+    /// The opposite: a side repo goes away, but its app stays, as a repo of your own.
+    pub fn split(&self, m: &AppBox) -> R<()> {
+        let r = RepoRef::parse(m.source.as_deref().ok_or("There is no app to keep.")?)?;
+        let repo = Repo { id: r.id(), owner: r.owner.clone(), name: r.name.clone(), git_ref: m.pinned_tag.clone(), mode: "bare".into(), title: r.name.clone(), error: None };
+        let own = AppBox { id: repo.id.clone(), repo_id: repo.id.clone(), kind: "app".into(), module: None, artwork: Default::default(), ..m.clone() };
+        // "data" and "backup" stay in it: without those the app would look for its saves somewhere else.
+        let (from, to) = (self.dir(&m.id).0, self.library_path(m.library.as_deref()).join(&own.id));
+        if self.db.get(&own.id).is_ok() || to.exists() { return Err(format!("There is already a {} of your own.", m.name)) }
+        self.db.save_repo(&repo)?;
+        self.db.insert_box(&own)?;
+        if from.exists() {
+            if let Err(e) = fs::rename(&from, &to) { self.db.delete_repo(&repo.id)?; return Err(format!("Can't keep {}: {e}. Is it still running?", m.name)) }
+        }
+        self.copy_art(m, &own)?;
+        self.log_repo(&repo, true);
+        Ok(())
+    }
+
+    /// Copies artwork that the other box doesn't have yet.
+    fn copy_art(&self, from: &AppBox, to: &AppBox) -> R<()> {
+        let dir = self.art_dir(&to.id);
+        let mut art = vec![];
+        for (kind, p) in &from.artwork {
+            if to.artwork.contains_key(kind) { continue }
+            let Some(name) = Path::new(p).file_name() else { continue };
+            if fs::create_dir_all(&dir).and_then(|_| fs::copy(p, dir.join(name))).is_ok() { art.push((kind.clone(), dir.join(name))); }
+        }
+        self.db.edit(&to.id, |b| for (kind, p) in art {
+            if let Some(src) = from.art_src.get(&kind) { b.art_src.insert(kind.clone(), src.clone()); }
+            b.artwork.insert(kind, p.to_string_lossy().into_owned());
+        })
+    }
+
     fn join(&self, own: &AppBox, m: &AppBox) -> R<()> {
         let _busy = (self.claim(&own.id)?, self.claim(&m.id)?);
         let (from, to) = (self.dir(&own.id), self.dir(&m.id));
@@ -89,20 +122,9 @@ impl Core {
 
     fn finish(&self, own: &AppBox, m: &AppBox) -> R<()> {
         // Your artwork, unless you already chose some for the module's box.
-        let (old_art, new_art) = (self.art_dir(&own.id), self.art_dir(&m.id));
-        let mut art = vec![];
-        for (kind, p) in &own.artwork {
-            if m.artwork.contains_key(kind) { continue }
-            let Some(name) = Path::new(p).file_name() else { continue };
-            if fs::create_dir_all(&new_art).and_then(|_| fs::copy(p, new_art.join(name))).is_ok() { art.push((kind.clone(), new_art.join(name))); }
-        }
-        self.db.edit(&m.id, |b| {
-            take_over(own, b);
-            for (kind, p) in art {
-                if let Some(src) = own.art_src.get(&kind) { b.art_src.insert(kind.clone(), src.clone()); }
-                b.artwork.insert(kind, p.to_string_lossy().into_owned());
-            }
-        })?;
+        let old_art = self.art_dir(&own.id);
+        self.copy_art(own, m)?;
+        self.db.edit(&m.id, |b| take_over(own, b))?;
         if let Some(r) = self.db.repos()?.iter().find(|r| r.id == own.repo_id) { self.log_repo(r, false); }
         self.db.delete_repo(&own.repo_id)?;
         let _ = fs::remove_dir_all(old_art);
