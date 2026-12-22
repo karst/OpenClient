@@ -140,7 +140,7 @@ function Restore({ folder, backup, onClose }: { folder: string; backup: Backup; 
           </Row>
         ))}
       </div>
-      <p className="text-sm text-dim">Modules start turned off. You approve them once on each computer, in their Mods / Plugins tab.</p>
+      <p className="text-sm text-dim">Modules start turned off. You approve them once on each computer, in the Modules tab of the settings.</p>
       <div className="flex flex-wrap justify-end gap-3">
         {!job && <Btn onClick={addLocation}>Add a location</Btn>}
         {!job && <Btn onClick={onClose}>Cancel</Btn>}

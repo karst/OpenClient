@@ -5,13 +5,14 @@ import { Layer } from "../input/input";
 import { attempt, toast, useStore } from "../state/store";
 import { BackupTab } from "./Backup";
 import { StorageTab } from "./Folders";
+import { ModulesTab } from "./Modules";
 import { Btn, Choice, Confirm, Row, size, TextField, Toggle } from "./ui";
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return <section className="mt-7"><h3 className="mb-2 text-lg font-bold">{title}</h3>{children}</section>;
 }
 
-function AddRepo() {
+function AddRepo({ showModules }: { showModules: () => void }) {
   const [input, setInput] = useState(""), [found, setFound] = useState<Preview | null>(null), [asset, setAsset] = useState(""), [busy, setBusy] = useState(false);
   const box = useRef<HTMLInputElement>(null);
   const run = async (job: () => Promise<void>) => { setBusy(true); await attempt(job()); setBusy(false); };
@@ -23,7 +24,9 @@ function AddRepo() {
   });
   const add = () => run(async () => {
     await api.add(input, found?.mode === "bare" && asset && asset !== found.suggested ? asset : undefined);
-    toast(`Added ${found!.title}`);
+    const modules = found?.mode === "manifest" && found.entries.some((e) => e.here && e.module);
+    toast(modules ? `Added ${found!.title}. Choose which modules to turn on.` : `Added ${found!.title}`);
+    if (modules) return showModules();
     setFound(null); setInput("");
     box.current?.focus(); // ready for the next one
   });
@@ -71,7 +74,7 @@ function Key({ which, title, hint, has }: { which: "sgdb" | "github"; title: str
   );
 }
 
-const TABS = { repos: "Repositories", storage: "Storage", backup: "Backup", sound: "Sound", app: "OpenClient" };
+const TABS = { repos: "Repositories", modules: "Modules", storage: "Storage", backup: "Backup", sound: "Sound", app: "OpenClient" };
 export type GearTab = keyof typeof TABS;
 
 function SoundTab({ data }: { data: State }) {
@@ -103,6 +106,7 @@ function AppTab({ data }: { data: State }) {
         {canUpdate && !update && <Btn disabled={!!job} onClick={check}>{job ? "Checking..." : "Check now"}</Btn>}
         {update && <Btn kind="main" disabled={!!job} onClick={go}>{job === "update" && !byHand ? `Downloading ${pct}%` : byHand ? "Open the download page" : `Update and restart (${size(update.size)})`}</Btn>}
       </Row>
+      {canUpdate && <Row title="Test versions" hint="Also offer builds of unfinished work. You get new things first, but they can break. Turn it off to go back to normal builds from the next one on."><Toggle label="Test versions" on={data.app.tests} onChange={(on) => attempt(api.setTestBuilds(on))} /></Row>}
       <p className="mt-3 text-sm text-dim">{!canUpdate ? "Get the new code with git, then build it again." : byHand ? "You installed OpenClient as a system package, so download the new .deb and install it the same way." : "OpenClient closes, replaces itself and starts again. Your apps and settings stay."}</p>
     </>
   );
@@ -126,11 +130,11 @@ export function RepoDrawer({ onClose, start }: { onClose: () => void; start: Gea
       <Layer on={(a) => { if (a === "back" || a === "menu") onClose(); else if (a === "filter") step(1); else if (a === "filterBack") step(-1); }} label="Repositories and settings" className="scroll absolute inset-y-0 right-0 w-full max-w-2xl bg-panel px-8 py-6 shadow-2xl">
         <div className="flex items-center justify-between"><h2 className="text-2xl font-bold">{TABS[tab]}</h2><Btn onClick={onClose}>Close</Btn></div>
         <div role="tablist" className="mt-4 -ml-3 flex flex-wrap gap-1 border-b border-line pb-2">
-          {names.map((t) => <button key={t} data-f type="button" role="tab" aria-selected={t === tab} onClick={() => setTab(t)} className={`rounded px-3 py-1.5 font-semibold ${t === tab ? "text-accent" : "text-dim focus:text-ink"}`}>{TABS[t]}{t === "app" && data.app.update ? " •" : ""}</button>)}
+          {names.map((t) => <button key={t} data-f type="button" role="tab" aria-selected={t === tab} onClick={() => setTab(t)} className={`rounded px-3 py-1.5 font-semibold ${t === tab ? "text-accent" : "text-dim focus:text-ink"}`}>{TABS[t]}{(t === "app" && data.app.update) || (t === "modules" && data.boxes.some((b) => b.module?.changed)) ? " •" : ""}</button>)}
         </div>
-        {tab !== "repos" && <div className="pt-5">{tab === "storage" ? <StorageTab data={data} /> : tab === "backup" ? <BackupTab data={data} /> : tab === "sound" ? <SoundTab data={data} /> : <AppTab data={data} />}</div>}
+        {tab !== "repos" && <div className="pt-5">{tab === "modules" ? <ModulesTab data={data} /> : tab === "storage" ? <StorageTab data={data} /> : tab === "backup" ? <BackupTab data={data} /> : tab === "sound" ? <SoundTab data={data} /> : <AppTab data={data} />}</div>}
         {tab === "repos" && <>
-        <Section title="Add from GitHub"><AddRepo /></Section>
+        <Section title="Add from GitHub"><AddRepo showModules={() => setTab("modules")} /></Section>
 
         <Section title="Updates">
           <Row title={updates.length ? `${updates.length} update${updates.length > 1 ? "s" : ""} ready` : "Everything is up to date"}

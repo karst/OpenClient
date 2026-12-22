@@ -195,7 +195,7 @@
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "^(process:spawn|steamos:decky:status|steamos:scripts|fs:.+_(read|write)|net:[a-z0-9.-]+)$"
+            "pattern": "^(process:spawn|library:shortcuts|steamos:decky:status|steamos:scripts|fs:.+_(read|write)|net:[a-z0-9.-]+)$"
           }
         },
         "paths": {

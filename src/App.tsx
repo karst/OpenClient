@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { api, fileUrl, type Box } from "./api";
+import { api, fileUrl, standalone, type Box } from "./api";
 import { BoxCard } from "./components/BoxCard";
 import { BoxModal } from "./components/BoxModal";
 import { PromptBar } from "./components/PromptBar";
@@ -14,7 +14,7 @@ import { attempt, connect, set, toast, useStore } from "./state/store";
 
 const SORTS = ["Name", "Last played", "Recently added", "Most played"] as const;
 const MATCH: Record<Filter, (b: Box) => boolean> = {
-  ALL: () => true, INSTALLED: (b) => !!b.installed, UPDATES: (b) => b.has_update, FAVORITES: (b) => b.favorite, MODULES: (b) => !!b.module,
+  ALL: () => true, INSTALLED: (b) => !!b.installed || !!b.shortcut, UPDATES: (b) => b.has_update, FAVORITES: (b) => b.favorite, MODULES: (b) => !!b.module?.enabled,
 };
 
 export function App() {
@@ -34,7 +34,7 @@ export function App() {
   const boxes = useMemo(() => {
     const q = query.trim().toLowerCase();
     return (data?.boxes ?? [])
-      .filter((b) => MATCH[filter](b) && (!q || `${b.name} ${b.source ?? ""}`.toLowerCase().includes(q)))
+      .filter((b) => !standalone(b) && MATCH[filter](b) && (!q || `${b.name} ${b.source ?? ""}`.toLowerCase().includes(q)))
       .sort((a, b) => (sort === 1 ? (b.last_played ?? 0) - (a.last_played ?? 0) : sort === 2 ? b.added_at - a.added_at : sort === 3 ? b.played - a.played : 0) || a.name.localeCompare(b.name));
   }, [data, query, filter, sort]);
 
@@ -60,7 +60,7 @@ export function App() {
       <Layer on={act} className="relative flex h-full flex-col">
         <TopBar {...{ query, setQuery, filter, setFilter }} openGear={setGear} />
         <main className="scroll flex-1 px-8 py-4">
-          {data.boxes.length === 0 ? (
+          {data.boxes.every(standalone) ? (
             <div className="grid h-full place-content-center justify-items-center gap-4 text-center">
               <h1 className="text-3xl font-extrabold">Nothing here yet</h1>
               <p className="max-w-md text-dim">Press the gear at the top right and paste a link to a GitHub project. OpenClient downloads it and keeps it up to date.</p>

@@ -1,66 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { api, fileUrl, type Box } from "../api";
 import { Layer, type Action } from "../input/input";
-import { tell } from "../modules/ModuleHost";
-import type { Block } from "../modules/ui";
+import { Blocks } from "../modules/Blocks";
 import { attempt, useStore } from "../state/store";
 import { playtime, when } from "../format";
 import { play } from "../sound";
 import { AppearanceTab } from "./Appearance";
 import { InstallWhere } from "./Folders";
-import { ModuleSettings, SettingsTab } from "./SettingsTab";
-import { Btn, Choice, Confirm, Dialog, Row, TextField, Toggle } from "./ui";
-
-/** Draws what a module asked for, in OpenClient's own style. */
-function Blocks({ box, blocks }: { box: string; blocks: Block[] }) {
-  const act = (action: string, extra?: object) => tell(box, "action", { id: action, ...extra });
-  return blocks.map((b, i) => {
-    // Keys that stay the same when other lines appear above. Otherwise React makes a new button, and you lose your place.
-    const id = "id" in b ? `${b.type}:${b.id}` : `${b.type}${i}`;
-    switch (b.type) {
-      case "heading": return <h3 key={i} className="mt-4 text-lg font-bold">{b.text}</h3>;
-      case "text": return <p key={i} className="py-1 whitespace-pre-wrap text-dim">{b.text}</p>;
-      case "button": return <Btn key={id} className="my-2 mr-2" onClick={() => act(b.id)}>{b.label}</Btn>;
-      case "toggle": return <Row key={id} title={b.label}><Toggle label={b.label} on={b.value} onChange={(value) => act(b.id, { value })} /></Row>;
-      case "progress": return <div key={i} className="py-2">{b.label}<div className="mt-1 h-1.5 rounded bg-line"><div className="h-full rounded bg-accent" style={{ width: `${b.value * 100}%` }} /></div></div>;
-      case "input": return <div key={id} className="my-2 flex max-w-xl gap-2"><TextField label={b.label} placeholder={b.label} value={b.value} onSave={(value) => act(b.id, { value })} /></div>;
-      case "select": return <Row key={id} title={b.label}><Choice title={b.label} value={b.value} options={b.options.map((o) => ({ id: o.id, name: o.title }))} onPick={(value) => act(b.id, { value })} /></Row>;
-      case "list": return b.items.map((x, j) => (
-        <Row key={`${id}-${x.id}-${j}`} title={x.title} hint={x.subtitle}>
-          {x.action && <Btn onClick={() => act(b.id, { item: x.id })}>{x.action}</Btn>}
-          {x.more.map((m) => <Btn key={m.id} onClick={() => act(b.id, { item: x.id, action: m.id })}>{m.label}</Btn>)}
-        </Row>
-      ));
-    }
-  });
-}
-
-function ModsTab({ box }: { box: Box }) {
-  const [ask, setAsk] = useState(false);
-  const m = box.module;
-  if (!m) return <p className="text-dim">No mods or plugins. This tab fills up when a repo comes with a module for this app.</p>;
-  return (
-    <>
-      <Row title={m.enabled ? "Module is on" : "Module is off"} hint={m.enabled ? "If its code or permissions change, it turns off until you approve it again." : "See what it wants to do before you turn it on."}>
-        {m.enabled ? <Btn onClick={() => attempt(api.moduleEnable(box.id, false, m.code_sha256))}>Turn off</Btn> : <Btn kind="main" onClick={() => setAsk(true)}>Review and turn on</Btn>}
-      </Row>
-      {m.enabled && <ModuleSettings box={box} />}
-      {ask && (
-        <Dialog title={`Turn on the module for ${box.name}?`} onClose={() => setAsk(false)}>
-          <p className="text-dim">It runs in a sealed-off frame that can only do what you allow here. {m.explained.length ? "It asks permission to:" : "It asks for no permissions."}</p>
-          <ul className="flex flex-col gap-3">
-            {m.explained.map((p) => <li key={p.id}><b>{p.title}</b>{p.details.map((d) => <div key={d} className="text-sm break-all text-dim">{d}</div>)}</li>)}
-          </ul>
-          <p className="text-xs break-all text-dim">Code SHA-256: {m.code_sha256}</p>
-          <div className="flex justify-end gap-3">
-            <Btn data-first onClick={() => setAsk(false)}>Cancel</Btn>
-            <Btn kind="main" onClick={() => { setAsk(false); attempt(api.moduleEnable(box.id, true, m.code_sha256)); }}>Allow and turn on</Btn>
-          </div>
-        </Dialog>
-      )}
-    </>
-  );
-}
+import { SettingsTab } from "./SettingsTab";
+import { Btn, Confirm } from "./ui";
 
 function Overview({ box }: { box: Box }) {
   const { logs } = useStore();
@@ -87,7 +35,8 @@ export function BoxModal({ box, start, onClose }: { box: Box; start: string; onC
   const { progress, moduleUi, data } = useStore();
   const [tab, setTab] = useState(start), [trust, setTrust] = useState(false), [where, setWhere] = useState(false), [starting, setStarting] = useState(false);
   const extra = moduleUi[box.id]?.tabs ?? [];
-  const tabs = [["overview", "Overview"], ["appearance", "Appearance"], ["settings", "Settings"], ["mods", "Mods / Plugins"], ...extra.map((t) => [`m:${t.id}`, t.title])];
+  const parent = box.shortcut && data!.boxes.find((b) => b.id === box.shortcut!.parent); // a tile that starts something inside another app
+  const tabs = [["overview", "Overview"], ["appearance", "Appearance"], ["settings", "Settings"], ...extra.map((t) => [`m:${t.id}`, t.title])];
   const here = tabs.some((t) => t[0] === tab) ? tab : "overview"; // a module tab can disappear
   const seen = useRef(here);
   useEffect(() => {
@@ -106,6 +55,7 @@ export function BoxModal({ box, start, onClose }: { box: Box; start: string; onC
     box.busy ? { label: p?.stage ? `${p.stage}${p.stage === "Downloading" ? ` ${pct}%` : "..."}` : "Working...", kind: "" }
     : box.running ? { label: "Running", kind: "" }
     : starting ? { label: "Starting...", kind: "" }
+    : box.shortcut ? (parent?.installed ? { label: "Launch", kind: "play", run: () => launch(false) } : { label: `Install ${parent?.name ?? "its app"} first`, kind: "" })
     : !box.installed ? { label: box.file ? "Install" : "No download for this system", kind: box.file ? "main" : "", run: box.file ? install : undefined }
     : box.has_update ? { label: `Update to ${box.latest!.tag}`, kind: "main", run: () => attempt(api.install(box.id)) }
     : { label: "Launch", kind: "play", run: () => launch(false) };
@@ -123,16 +73,16 @@ export function BoxModal({ box, start, onClose }: { box: Box; start: string; onC
           <div className="absolute inset-0 bg-linear-to-t from-panel to-panel/20" />
           <div className="relative">{box.artwork.logo ? <img src={fileUrl(box.artwork.logo)} alt={box.name} className="h-20 max-w-md object-contain object-left drop-shadow-lg" /> : <h2 className="text-4xl font-extrabold">{box.name}</h2>}</div>
           <div className="relative flex flex-wrap gap-3">
-            {box.source && <Btn data-first kind={primary.kind} disabled={!primary.run} onClick={primary.run} className="min-w-44 !py-3 text-lg">{primary.label}</Btn>}
+            {(box.source || box.shortcut) && <Btn data-first kind={primary.kind} disabled={!primary.run} onClick={primary.run} className="min-w-44 !py-3 text-lg">{primary.label}</Btn>}
             {box.has_update && !box.busy && !box.running && <Btn onClick={() => launch(false)}>Launch {box.installed!.version}</Btn>}
             <Btn onClick={() => attempt(api.edit(box.id, { favorite: !box.favorite }))}>{box.favorite ? "★ Favorite" : "☆ Add to favorites"}</Btn>
-            {box.source && (
+            {(box.source || box.shortcut) && (
               <dl className="ml-auto flex items-center gap-6 text-sm">
                 <div><dt className="text-xs font-bold tracking-wide text-dim uppercase">Play time</dt><dd className="font-semibold">{playtime(box.played)}</dd></div>
                 <div><dt className="text-xs font-bold tracking-wide text-dim uppercase">Last played</dt><dd className="font-semibold">{when(box.last_played)}</dd></div>
               </dl>
             )}
-            <Btn className={box.source ? "" : "ml-auto"} onClick={onClose}>Close</Btn>
+            <Btn className={box.source || box.shortcut ? "" : "ml-auto"} onClick={onClose}>Close</Btn>
           </div>
           <div className="relative h-1 rounded bg-line/60">{box.busy && <div className="h-full rounded bg-accent" style={{ width: `${pct}%` }} />}</div>
         </div>
@@ -146,14 +96,13 @@ export function BoxModal({ box, start, onClose }: { box: Box; start: string; onC
           {here === "overview" && <Overview box={box} />}
           {here === "appearance" && <AppearanceTab box={box} />}
           {here === "settings" && <SettingsTab box={box} />}
-          {here === "mods" && <ModsTab box={box} />}
           {extra.filter((t) => `m:${t.id}` === here).map((t) => <Blocks key={t.id} box={box.id} blocks={t.blocks} />)}
         </div>
       </Layer>
       {where && <InstallWhere box={box} onClose={() => setWhere(false)} />}
       {trust && (
-        <Confirm title={`Run ${box.name}?`} yes="Run it" onClose={() => setTrust(false)} onYes={() => launch(true)}>
-          <p>This program was downloaded from github.com/{box.source}. It can do anything on this computer that you can. Only run it if you trust that project.</p>
+        <Confirm title={`Run ${parent?.name ?? box.name}?`} yes="Run it" onClose={() => setTrust(false)} onYes={() => launch(true)}>
+          <p>This program was downloaded from github.com/{parent?.source ?? box.source}. It can do anything on this computer that you can. Only run it if you trust that project.</p>
           <p>OpenClient asks this once per app.</p>
         </Confirm>
       )}

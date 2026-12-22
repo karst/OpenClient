@@ -88,6 +88,9 @@ export function SettingsTab({ box }: { box: Box }) {
     if (lines.some((l) => l.indexOf("=") < 1)) return toast("Environment variables look like NAME=value, one per line.", true);
     save({ env: Object.fromEntries(lines.map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)])) });
   };
+  if (box.shortcut) return (
+    <Row title="On your main page" hint="A tile that a module added. Removing it changes nothing in the app itself."><Btn onClick={() => attempt(api.removeShortcut(box.id))}>Remove from main page</Btn></Row>
+  );
   if (!box.source) return <p className="text-dim">This box has nothing to install, so there is nothing to set up here.</p>;
   return (
     <>

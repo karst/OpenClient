@@ -1,7 +1,7 @@
 //! The only door between a module and the computer. A module asks, this file checks the
 //! permission the user approved, and only then does the work. Unknown requests are refused.
 
-use crate::model::{Module, ModuleDef, OS};
+use crate::model::{Module, ModuleDef, Shortcut, OS};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{fs, path::PathBuf};
@@ -22,7 +22,7 @@ fn net_host(perm: &str) -> Option<&str> {
 
 pub fn check_permission_name(p: &str, def: &ModuleDef) -> R<()> {
     let ok = match p {
-        "process:spawn" | "steamos:decky:status" => true,
+        "process:spawn" | "steamos:decky:status" | "library:shortcuts" => true,
         "steamos:scripts" => !def.scripts.is_empty(),
         _ => net_host(p).is_some() || fs_root(p).or(fs_write(p)).is_some_and(|r| def.paths.contains_key(r)),
     };
@@ -74,6 +74,7 @@ pub fn explain(def: &ModuleDef, at: &Place) -> Vec<Value> {
     def.permissions.iter().filter(|p| net_host(p).is_none()).map(|p| {
         let (title, details) = match p.as_str() {
             "process:spawn" => ("Start this box's own app, with options it chooses".into(), vec![]),
+            "library:shortcuts" => ("Add tiles to your main page".into(), vec![]),
             "steamos:decky:status" => ("Check whether Decky Loader is installed".into(), vec![]),
             "steamos:scripts" => ("Offer these scripts. You confirm each run separately".into(),
                 def.scripts.iter().map(|s| format!("{}: {}", s.title, s.url)).collect()),
@@ -103,6 +104,8 @@ fn arg<'a>(p: &'a Value, k: &str) -> R<&'a str> {
 pub enum Reply {
     Value(Value), Spawn(Vec<String>), Script(usize),
     Fetch(String), OpenUrl(String), Files, Download(Download), Import(Import), Remove { root: String, path: String },
+    /// None = take the tile away again
+    Pin { id: String, shortcut: Option<Shortcut> }, Pins,
 }
 
 #[derive(Debug, PartialEq, Deserialize)]
@@ -147,6 +150,13 @@ pub fn target(m: &Module, at: &Place, root: &str, path: &str) -> R<PathBuf> {
     Ok(full)
 }
 
+/// "{saves}/a.park" becomes the full path, which the module itself never gets to see.
+pub fn fill_args(m: &Module, at: &Place, args: &mut [String]) {
+    for name in m.def.paths.keys().filter(|n| need(m, &format!("fs:{n}_read")).is_ok()) {
+        if let Some(b) = base(&m.def, name, at) { for a in args.iter_mut() { *a = a.replace(&format!("{{{name}}}"), &b.to_string_lossy()); } }
+    }
+}
+
 pub fn handle(m: &Module, at: &Place, method: &str, params: &Value) -> R<Reply> {
     if !m.enabled { return Err("This module is turned off.".into()) }
     let value = match method {
@@ -176,10 +186,7 @@ pub fn handle(m: &Module, at: &Place, method: &str, params: &Value) -> R<Reply> 
             need(m, "process:spawn")?;
             let args = params.get("args").cloned().unwrap_or(json!([]));
             let mut args: Vec<String> = serde_json::from_value(args).map_err(|_| "\"args\" must be a list of texts.")?;
-            // "{saves}/a.park" becomes the full path, which the module itself never gets to see.
-            for name in m.def.paths.keys().filter(|n| need(m, &format!("fs:{n}_read")).is_ok()) {
-                if let Some(b) = base(&m.def, name, at) { for a in &mut args { *a = a.replace(&format!("{{{name}}}"), &b.to_string_lossy()); } }
-            }
+            fill_args(m, at, &mut args);
             return Ok(Reply::Spawn(args));
         }
         "steamos.deckyStatus" => {
@@ -219,6 +226,18 @@ pub fn handle(m: &Module, at: &Place, method: &str, params: &Value) -> R<Reply> 
             target(m, at, &i.root, &i.path)?;
             return Ok(Reply::Import(i));
         }
+        "library.pin" | "library.unpin" => {
+            need(m, "library:shortcuts")?;
+            let id = arg(params, "id")?.to_string();
+            if method == "library.unpin" { return Ok(Reply::Pin { id, shortcut: None }) }
+            need(m, "process:spawn")?;
+            let args = serde_json::from_value(params.get("args").cloned().unwrap_or(json!([]))).map_err(|_| "\"args\" must be a list of texts.")?;
+            let short = |k: &str| params.get(k).and_then(Value::as_str).unwrap_or("").chars().take(100).collect::<String>();
+            let title = short("title");
+            if title.is_empty() { return Err("\"title\" is missing.".into()) }
+            return Ok(Reply::Pin { id, shortcut: Some(Shortcut { parent: String::new(), title, subtitle: short("subtitle"), args }) });
+        }
+        "library.pins" => { need(m, "library:shortcuts")?; return Ok(Reply::Pins) }
         "files.list" => return Ok(Reply::Files),
         "net.fetch" => { let u = arg(params, "url")?; allowed_url(m, u)?; return Ok(Reply::Fetch(u.into())) }
         "ui.openUrl" => { let u = arg(params, "url")?; return Ok(Reply::OpenUrl(allowed_url(m, u)?.into())) }

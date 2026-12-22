@@ -41,9 +41,10 @@ export function BoxCard({ box, onOpen, onFocus, first }: { box: Box; onOpen: () 
       {(show_badges || box.busy) && (
         <span className="absolute inset-x-2 bottom-2 flex flex-wrap gap-1 text-xs font-bold">
           {s && <span className={`rounded-sm px-1.5 py-0.5 ${s.tone}`}>{s.text}</span>}
-          {box.module && <span className="rounded-sm bg-black/75 px-1.5 py-0.5">{badge || "Module"}</span>}
+          {badge && <span className="rounded-sm bg-black/75 px-1.5 py-0.5">{badge}</span>}
         </span>
       )}
+      {box.shortcut && art && !broken && <span className="absolute inset-x-0 top-0 bg-linear-to-b from-black/85 to-transparent px-3 pt-2.5 pb-8 text-left leading-tight font-bold">{box.name}</span>}
       {box.favorite && show_badges && <span className="absolute top-1.5 right-2 text-lg text-warn drop-shadow" aria-hidden>★</span>}
       {box.busy && p && p.total > 0 && <span className="absolute bottom-0 left-0 h-1 bg-accent" style={{ width: `${(p.done / p.total) * 100}%` }} />}
     </button>

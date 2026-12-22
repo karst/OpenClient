@@ -70,6 +70,7 @@ GitHub puts a build number inside the program (`OPENCLIENT_BUILD`). `updater.rs`
 | `src-tauri/src/steamgriddb.rs` | Artwork |
 | `src-tauri/src/runner.rs` | Starting programs, Wine and Proton |
 | `src-tauri/src/library.rs` | Storage locations, and moving apps |
+| `src-tauri/src/shortcuts.rs` | Tiles that modules add |
 | `src-tauri/src/twins.rs` | Merges two boxes of the same app |
 | `src-tauri/src/sync.rs` | Comparing and merging backups |
 | `src-tauri/src/cloud.rs` | Getting a cloud app |

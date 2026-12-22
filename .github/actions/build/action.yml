@@ -25,7 +25,7 @@ runs:
       shell: bash
       env:
         # Ends up inside the program, so it can tell whether a newer build exists.
-        OPENCLIENT_BUILD: ${{ github.run_number }}
+        OPENCLIENT_BUILD: ${{ github.ref == 'refs/heads/main' && 'dev' || 'test' }}.${{ github.run_number }}
     - name: Collect the files
       shell: bash
       run: |

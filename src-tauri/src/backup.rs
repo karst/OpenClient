@@ -7,6 +7,8 @@ use tauri::Emitter;
 
 pub const SETTING: &str = "backup_folder";
 const REPO_LOG: &str = "repo_log";
+const PIN_LOG: &str = "pin_log";
+type PinLog = BTreeMap<String, Timed<Option<Shortcut>>>;
 
 /// The result for all apps together.
 #[derive(Default)]
@@ -34,6 +36,15 @@ impl Core {
         let mut log = self.repo_log();
         log.insert(r.id.clone(), Timed { time: now(), value: repo_entry(r, present) });
         let _ = self.db.set_setting(REPO_LOG, &serde_json::to_string(&log).unwrap_or_default());
+    }
+
+    fn pin_log(&self) -> PinLog { self.db.setting(PIN_LOG).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default() }
+
+    /// Remembers that a tile was added or taken away, so the other computers can follow.
+    pub fn log_pin(&self, id: &str, s: Option<Shortcut>) {
+        let mut log = self.pin_log();
+        log.insert(id.into(), Timed { time: now(), value: s });
+        let _ = self.db.set_setting(PIN_LOG, &serde_json::to_string(&log).unwrap_or_default());
     }
 
     /// Where this app keeps its saves on this computer.
@@ -160,6 +171,18 @@ impl Core {
             if !e.value.present && here.is_some() && only.is_none() && !boxes.iter().any(|b| b.repo_id == *id && b.installed.is_some()) { self.db.delete_repo(id)?; }
         }
         self.db.set_setting(REPO_LOG, &serde_json::to_string(&m.repos).map_err(|e| e.to_string())?)?;
+
+        // Tiles that modules added
+        for (id, s) in self.pin_log() { m.boxes.entry(id).or_default().shortcut.merge(&s); }
+        let here = self.db.boxes()?;
+        for (id, e) in m.boxes.iter().filter(|(_, e)| e.shortcut.time > 0) {
+            let exists = here.iter().any(|b| b.id == *id);
+            match &e.shortcut.value {
+                Some(s) if !exists => if let Some(parent) = here.iter().find(|b| b.id == s.parent) { self.db.insert_box(&crate::shortcuts::tile(id, parent, s))?; },
+                None if exists => self.db.delete_box(id)?,
+                _ => {}
+            }
+        }
 
         for b in self.db.boxes()? {
             let e = m.boxes.entry(b.id.clone()).or_default();

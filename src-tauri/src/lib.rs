@@ -13,6 +13,7 @@ mod repos;
 mod rpc;
 mod runner;
 mod secrets;
+mod shortcuts;
 mod sounds;
 mod steamgriddb;
 mod sync;
@@ -85,6 +86,7 @@ impl Core {
         let _ = self.app.emit("log", json!({ "id": id, "line": line.into() }));
     }
 
+    fn test_builds(&self) -> bool { self.db.setting("test_builds").as_deref() == Some("1") }
     fn sound_on(&self) -> bool { self.db.setting("sound_on").as_deref() != Some("0") }
     fn volume(&self) -> u8 { self.db.setting("sound_volume").and_then(|v| v.parse().ok()).unwrap_or(70) }
     fn auto_check(&self) -> bool { self.db.setting("check_on_start").as_deref() != Some("0") }
@@ -167,7 +169,8 @@ impl Core {
                     let was = b.module.take().unwrap_or_default();
                     // New code or new permissions? Then the old approval no longer counts.
                     let enabled = was.enabled && was.code_sha256 == code_sha256 && was.def == def;
-                    Module { def, code, code_sha256, enabled, settings: if was.settings.is_null() { json!({}) } else { was.settings } }
+                    let changed = was.changed && !enabled || was.enabled && !enabled;
+                    Module { def, code, code_sha256, enabled, changed, settings: if was.settings.is_null() { json!({}) } else { was.settings } }
                 });
             };
             if old.iter().any(|b| b.id == id) {
@@ -179,7 +182,7 @@ impl Core {
             }
         }
         // Entries the repo dropped disappear, unless something is installed.
-        for b in old.iter().filter(|b| b.repo_id == rid && !keep.contains(&b.id) && b.installed.is_none()) {
+        for b in old.iter().filter(|b| b.repo_id == rid && !keep.contains(&b.id) && b.installed.is_none() && !b.shortcut.as_ref().is_some_and(|s| keep.contains(&s.parent))) {
             self.db.delete_box(&b.id)?;
         }
         self.join_twins();
@@ -374,7 +377,7 @@ impl Core {
     async fn check_app(&self) -> R<()> {
         let Some(now) = updater::current() else { return Ok(()) };
         let list = self.github().list(updater::REPO).await?.unwrap_or_default();
-        *self.app_update.lock().unwrap() = updater::newer(list, &now, updater::kind(), std::env::consts::ARCH);
+        *self.app_update.lock().unwrap() = updater::newer(list, &now, updater::kind(), std::env::consts::ARCH, self.test_builds());
         self.changed();
         Ok(())
     }
@@ -393,12 +396,14 @@ impl Core {
     }
 
     /// Starts the app and watches it in the background until it closes.
-    fn launch(self: &Arc<Self>, id: &str, extra: &[String]) -> R<()> {
+    /// `tile`: the shortcut it was started from, which then also counts the play time.
+    fn launch(self: &Arc<Self>, id: &str, extra: &[String], tile: Option<String>) -> R<()> {
         if self.busy.lock().unwrap().contains(id) { return Err("Wait until the update is finished.".into()) }
         if !self.running.lock().unwrap().insert(id.into()) {
             if extra.is_empty() { return Err("It's already running.".into()) }
             // A module wants something from an app that's already open. Apps like PrismLauncher pass
             // that on to their open window and then close, so there's nothing for us to keep track of.
+            if let Some(t) = &tile { let _ = self.db.edit(t, |b| b.last_played = Some(now())); }
             let mut child = runner::launch(&self.db.get(id)?, &self.dir(id).current(), extra)?;
             for out in [child.stdout.take().map(|x| Box::new(x) as Box<dyn std::io::Read + Send>), child.stderr.take().map(|x| Box::new(x) as _)].into_iter().flatten() {
                 std::thread::spawn(move || for _ in BufReader::new(out).split(b'\n').map_while(Result::ok) {});
@@ -409,6 +414,10 @@ impl Core {
         let started = self.db.get(id).and_then(|b| runner::launch(&b, &self.dir(id).current(), extra).map(|c| (b, c)));
         let (b, mut child) = started.inspect_err(|_| { self.running.lock().unwrap().remove(id); })?;
         self.db.edit(id, |b| b.last_played = Some(now()))?;
+        if let Some(t) = &tile {
+            self.running.lock().unwrap().insert(t.clone());
+            let _ = self.db.edit(t, |b| b.last_played = Some(now()));
+        }
         self.changed();
         self.log(id, format!("Started {}", b.name));
 
@@ -424,6 +433,7 @@ impl Core {
             let (mut unsaved, mut tick) = (0f64, Instant::now());
             let save = |unsaved: &mut f64| {
                 let whole = unsaved.floor();
+                if whole >= 1.0 { if let Some(t) = &tile { let _ = me.db.edit(t, |b| *b.playtime.entry(me.device.clone()).or_default() += whole as u64); } }
                 if whole >= 1.0 && me.db.edit(&id, |b| *b.playtime.entry(me.device.clone()).or_default() += whole as u64).is_ok() { *unsaved -= whole; }
             };
             let ok = loop {
@@ -438,6 +448,7 @@ impl Core {
             unsaved += tick.elapsed().as_secs_f64().min(1.0);
             save(&mut unsaved);
             me.running.lock().unwrap().remove(&id);
+            if let Some(t) = &tile { me.running.lock().unwrap().remove(t); }
             let secs = t.elapsed().as_secs();
             me.log(&id, format!("Closed after {secs} s{}", if ok { "" } else { " with an error" }));
             let _ = me.app.emit("ended", json!({ "id": id, "name": b.name, "failed": !ok && secs < 20, "canRollback": b.can_go_back() }));
@@ -495,6 +506,7 @@ fn get_state(c: St) -> R<Value> {
         "backup": { "folder": c.backup_folder(), "last": c.db.setting("last_sync").and_then(|s| serde_json::from_str::<Value>(&s).ok()) },
         "app": {
             "version": updater::current().unwrap_or_else(|| concat!("v", env!("CARGO_PKG_VERSION"), ", built from source").into()),
+            "tests": c.test_builds(),
             "canUpdate": updater::current().is_some(), "byHand": updater::kind() == updater::Kind::Deb,
             "update": c.app_update.lock().unwrap().as_ref().map(|(r, a)| json!({ "tag": r.tag, "size": a.size, "page": r.page })),
         },
@@ -568,7 +580,7 @@ async fn preview_repo(c: St<'_>, input: String) -> R<Value> {
     if let Some(m) = c.github().manifest(&r).await? {
         let entries: Vec<Value> = m.entries.iter().map(|e| json!({
             "name": e.name, "kind": e.kind, "description": e.description,
-            "here": e.platforms.is_empty() || e.platforms.iter().any(|p| p == OS),
+            "module": e.module.is_some(), "here": e.platforms.is_empty() || e.platforms.iter().any(|p| p == OS),
         })).collect();
         return Ok(json!({ "mode": "manifest", "title": m.name, "entries": entries }));
     }
@@ -682,12 +694,15 @@ async fn uninstall_box(c: St<'_>, id: String, wipe: bool) -> R<()> {
 /// Returns false when the user still has to confirm that they trust this app.
 #[tauri::command]
 async fn launch_box(c: St<'_>, id: String, confirmed: bool) -> R<bool> {
-    if !c.db.get(&id)?.trusted {
+    let b = c.db.get(&id)?;
+    let tile = b.shortcut.is_some().then(|| id.clone());
+    let (app, args) = c.target_of(b)?;
+    if !app.trusted {
         if !confirmed { return Ok(false) }
-        c.db.edit(&id, |b| b.trusted = true)?;
+        c.db.edit(&app.id, |b| b.trusted = true)?;
     }
-    c.sync_before_play(&id).await;
-    c.launch(&id, &[])?;
+    c.sync_before_play(&app.id).await;
+    c.launch(&app.id, &args, tile)?;
     Ok(true)
 }
 
@@ -746,7 +761,7 @@ async fn art_set(c: St<'_>, id: String, kind: String, url: Option<String>, path:
 #[tauri::command]
 fn module_enable(c: St, id: String, on: bool, sha256: String) -> R<()> {
     c.db.edit(&id, |b| match &mut b.module {
-        Some(m) if !on || m.code_sha256 == sha256 => { m.enabled = on; Ok(()) }
+        Some(m) if !on || m.code_sha256 == sha256 => { m.enabled = on; m.changed = false; Ok(()) }
         _ => Err("The module changed in the meantime. Look at it again first.".to_string()),
     })??;
     // Turned on a module with sounds? Then you probably want to hear them.
@@ -772,7 +787,12 @@ async fn module_rpc(c: St<'_>, id: String, method: String, params: Value) -> R<V
         rpc::Reply::OpenUrl(u) => open_url(&u).map(|_| json!(true)),
         rpc::Reply::Spawn(args) => {
             if !b.trusted { return Err("Launch the app yourself once first.".into()) }
-            c.launch(&id, &args).map(|_| json!(true))
+            c.launch(&id, &args, None).map(|_| json!(true))
+        }
+        rpc::Reply::Pin { id, shortcut } => c.pin(&b, &id, shortcut),
+        rpc::Reply::Pins => {
+            let names: Vec<String> = serde_json::from_value(params["ids"].clone()).map_err(|_| "\"ids\" must be a list of texts.")?;
+            c.pins(&b, &names)
         }
         rpc::Reply::Script(i) => {
             let s = &m.def.scripts[i];
@@ -958,6 +978,17 @@ fn set_sound(c: St, on: Option<bool>, volume: Option<u8>, set: Option<String>) -
 }
 
 #[tauri::command]
+fn remove_shortcut(c: St, id: String) -> R<()> { c.unpin(&id)?; c.sync_later(None); Ok(()) }
+
+/// Also offer test builds of OpenClient itself.
+#[tauri::command]
+async fn set_test_builds(c: St<'_>, on: bool) -> R<()> {
+    c.db.set_setting("test_builds", if on { "1" } else { "0" })?;
+    c.changed();
+    c.check_app().await
+}
+
+#[tauri::command]
 async fn app_check(c: St<'_>) -> R<()> { c.check_app().await }
 
 /// Downloads the new OpenClient, puts it in place and starts it.
@@ -1083,7 +1114,7 @@ pub fn run() {
             install_box, update_all, rollback_box, uninstall_box, launch_box, choose_file, launch_options,
             art_auto, art_search, art_images, art_set, module_enable, module_rpc, run_script,
             set_develop, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, backup_set, backup_now,
-            play_sound, set_sound, app_check, app_update
+            play_sound, set_sound, remove_shortcut, set_test_builds, app_check, app_update
         ])
         .run(tauri::generate_context!())
         .expect("OpenClient couldn't start");

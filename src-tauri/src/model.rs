@@ -155,6 +155,8 @@ pub struct AppBox {
     pub data: DataDef,
     /// What goes in the backup: "folder/world" -> yes or no. Missing = not decided yet.
     pub backup_items: BTreeMap<String, Timed<bool>>,
+    /// Set for a tile that a module added: it starts another box with extra options.
+    pub shortcut: Option<Shortcut>,
     /// When the settings last changed, so that sync knows which computer has the newest ones.
     pub changed_at: i64,
 }
@@ -172,6 +174,11 @@ pub struct Fetched {
     pub reference: Value,
     pub gone: bool,
 }
+
+/// A tile on the main page for something inside another app, like one Minecraft instance.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Shortcut { pub parent: String, pub title: String, pub subtitle: String, pub args: Vec<String> }
 
 /// The "data" part of openclient-repo.json. {data} is the app's own data folder.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -222,6 +229,8 @@ pub struct Module {
     pub code_sha256: String,
     /// Turned on by the user, for exactly this code and these permissions.
     pub enabled: bool,
+    /// It was on, but turned off because something changed. Waiting for a new approval.
+    pub changed: bool,
     pub settings: Value,
 }
 

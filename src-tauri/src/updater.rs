@@ -10,9 +10,10 @@ pub const REPO: &str = "karst/OpenClient";
 /// (major, minor, patch, build). A normal release counts as newer than all its test builds.
 type Version = (u32, u32, u32, u32);
 
-/// "v0.2.0" or "v0.2.0-dev.31". Anything else, such as a test build of a branch, is None.
+/// "v0.2.0", "v0.2.0-dev.31" (from main) or "v0.2.0-test.32" (from another branch).
+/// Both kinds share one counter, so the higher number is always the newer build.
 pub fn parse(tag: &str) -> Option<Version> {
-    let (nums, build) = match tag.strip_prefix('v')?.split_once("-dev.") { Some((n, b)) => (n, b.parse().ok()?), None => (&tag[1..], u32::MAX) };
+    let (nums, build) = match tag.strip_prefix('v')?.split_once("-dev.").or(tag[1..].split_once("-test.")) { Some((n, b)) => (n, b.parse().ok()?), None => (&tag[1..], u32::MAX) };
     let mut n = nums.split('.').map(|x| x.parse::<u32>().ok());
     let v = (n.next()??, n.next()??, n.next()??, build);
     n.next().is_none().then_some(v)
@@ -22,7 +23,7 @@ pub fn parse(tag: &str) -> Option<Version> {
 pub fn current() -> Option<String> {
     let build = option_env!("OPENCLIENT_BUILD").map(str::to_string)
         .or_else(|| if cfg!(debug_assertions) { std::env::var("OPENCLIENT_BUILD").ok() } else { None })?;
-    let tag = if build == "release" { format!("v{}", env!("CARGO_PKG_VERSION")) } else { format!("v{}-dev.{build}", env!("CARGO_PKG_VERSION")) };
+    let tag = if build == "release" { format!("v{}", env!("CARGO_PKG_VERSION")) } else { format!("v{}-{}{build}", env!("CARGO_PKG_VERSION"), if build.contains('.') { "" } else { "dev." }) };
     parse(&tag).map(|_| tag)
 }
 
@@ -50,9 +51,10 @@ fn file_for(assets: &[Asset], kind: Kind, arch: &str) -> Option<Asset> {
 }
 
 /// The newest release that is newer than `now` and has a file for this computer.
-pub fn newer(releases: Vec<Release>, now: &str, kind: Kind, arch: &str) -> Option<(Release, Asset)> {
+/// `tests`: also look at test builds of unfinished work.
+pub fn newer(releases: Vec<Release>, now: &str, kind: Kind, arch: &str, tests: bool) -> Option<(Release, Asset)> {
     let mine = parse(now)?;
-    releases.into_iter()
+    releases.into_iter().filter(|r| tests || !r.tag.contains("-test."))
         .filter_map(|r| Some((parse(&r.tag)?, file_for(&r.assets, kind, arch)?, r)))
         .filter(|(v, ..)| *v > mine).max_by_key(|x| x.0).map(|(_, a, r)| (r, a))
 }
@@ -137,12 +139,16 @@ mod tests {
     fn finds_the_next_version_for_this_computer() {
         let all = ["OpenClient_0.2.0_x64-setup.exe", "OpenClient_x64-portable.exe", "OpenClient_0.2.0_amd64.AppImage"];
         let list = || vec![rel("v0.2.0-dev.9", &all), rel("v0.2.0-dev.12", &all), rel("v0.2.0-test.40", &all), rel("v0.2.0-dev.13", &all[2..])];
-        let got = |now, k| newer(list(), now, k, "x86_64").map(|(r, a)| (r.tag, a.name));
+        let got = |now, k| newer(list(), now, k, "x86_64", false).map(|(r, a)| (r.tag, a.name));
         assert_eq!(got("v0.2.0-dev.9", Kind::Setup), Some(("v0.2.0-dev.12".into(), all[0].into())), "13 has no Windows file yet");
         assert_eq!(got("v0.2.0-dev.9", Kind::AppImage).unwrap().0, "v0.2.0-dev.13");
         assert_eq!(got("v0.2.0-dev.12", Kind::Portable), None);
         assert_eq!(got("v0.2.0", Kind::Portable), None, "a normal release is newer than its test builds");
         assert_eq!(got("v0.1.0-dev.99", Kind::Dmg), None);
+        let test = |now| newer(list(), now, Kind::Setup, "x86_64", true).map(|(r, _)| r.tag);
+        assert_eq!(test("v0.2.0-dev.12").as_deref(), Some("v0.2.0-test.40"));
+        assert_eq!(test("v0.2.0-test.40"), None);
+        assert_eq!(newer(vec![rel("v0.2.0-dev.41", &all)], "v0.2.0-test.40", Kind::Setup, "x86_64", false).unwrap().0.tag, "v0.2.0-dev.41", "back to normal builds");
     }
 
     #[test]

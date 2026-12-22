@@ -15,7 +15,7 @@ Every change is built automatically and published as a pre-release on the [Relea
 - **macOS:** the `.dmg` is for Apple Silicon. It can appear a while after the other files.
 
 After that, OpenClient updates itself: a button at the top appears when there's a new build.
-(The `.deb` is the exception, there you download the new one.) Builds marked `-test` come from unfinished branches.
+(The `.deb` is the exception, there you download the new one.) Builds marked `-test` come from unfinished work. OpenClient only offers those if you turn on *Test versions* in the gear menu.
 
 These are test builds and they aren't signed, so Windows and macOS show a warning the first time.
 

@@ -10,6 +10,7 @@ type ModuleInfo = {
   def: { permissions: string[]; settings_schema: unknown; sounds: Record<string, string> };
   code_sha256: string;
   enabled: boolean;
+  changed: boolean;
   settings: Record<string, unknown>;
   explained: { id: string; title: string; details: string[] }[];
 };
@@ -20,6 +21,7 @@ export type Box = {
   installed: Installed | null; previous: Installed | null; skipped: string | null;
   library: string | null; folder: string | null; played: number; prerelease: boolean; develop_repo: string; pinned_tag: string | null;
   contained: boolean; data_folder: string; data_used: boolean; has_files: boolean;
+  shortcut: { parent: string; title: string; subtitle: string } | null;
   no_backup: boolean; save_dirs: Record<string, Record<string, string>>; save_folders: string[];
   favorite: boolean; added_at: number; last_played: number | null;
   settings: Settings; appearance: Appearance; artwork: Partial<Record<ArtKind, string>>; module: ModuleInfo | null;
@@ -31,14 +33,14 @@ export type State = { boxes: Box[]; repos: Repo[]; os: string; keys: { sgdb: boo
   libraries: { id: string; path: string }[]; libraryDefault: string;
   sound: { on: boolean; volume: number; set: string };
   backup: { folder: string | null; last: SyncStatus | null };
-  app: { version: string; canUpdate: boolean; byHand: boolean; update: { tag: string; size: number; page: string } | null };
+  app: { version: string; tests: boolean; canUpdate: boolean; byHand: boolean; update: { tag: string; size: number; page: string } | null };
 };
 type SyncStatus = { time: number; error?: string; up?: number; down?: number; conflicts?: string[]; waiting?: number; skipped?: string[]; ask?: Ask[] };
 export type Item = { id: string; title: string; size: number; files: number; on: boolean | null };
 export type Ask = { box: string; name: string; item: Item };
 export type Backup = { found: boolean; repos?: number; apps?: { id: string; name: string; playtime: number; installed: boolean; saves: number; size: number }[]; devices?: { name: string; os: string; time: number }[] };
 export type Preview =
-  | { mode: "manifest"; title: string; entries: { name: string; kind: string; description: string; here: boolean }[] }
+  | { mode: "manifest"; title: string; entries: { name: string; kind: string; description: string; here: boolean; module: boolean }[] }
   | { mode: "bare"; title: string; tag: string; assets: Asset[]; suggested: string | null };
 export type Game = { id: number; name: string };
 export type Image = { id: number; url: string; thumb: string };
@@ -73,6 +75,8 @@ export const api = {
   backupNow: () => invoke<void>("backup_now"),
   playSound: (name: string) => invoke<void>("play_sound", { name }),
   setSound: (patch: { on?: boolean; volume?: number; set?: string }) => invoke<void>("set_sound", patch),
+  removeShortcut: (id: string) => invoke<void>("remove_shortcut", { id }),
+  setTestBuilds: (on: boolean) => invoke<void>("set_test_builds", { on }),
   appCheck: () => invoke<void>("app_check"),
   appUpdate: () => invoke<void>("app_update"),
   rollback: (id: string) => invoke<void>("rollback_box", { id }),
@@ -88,6 +92,9 @@ export const api = {
   moduleRpc: (id: string, method: string, params: unknown) => invoke<unknown>("module_rpc", { id, method, params }),
   runScript: (sha256: string) => invoke<void>("run_script", { sha256 }),
 };
+
+/** A module that isn't about an app, like a sound set. It lives in the settings and not in your library. */
+export const standalone = (b: Box) => !!b.module && !b.source;
 
 export const fileUrl = (path: string) => convertFileSrc(path);
 export const moduleUrl = (id: string) => convertFileSrc(id, "ocmod");

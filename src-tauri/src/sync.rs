@@ -96,6 +96,8 @@ pub struct BoxEntry {
     pub fetched: BTreeMap<String, Timed<Fetched>>,
     /// What you chose to back up, and what not.
     pub items: Items,
+    /// For a tile that a module added. Empty = it was taken away.
+    pub shortcut: Timed<Option<Shortcut>>,
 }
 /// "folder/world" -> yes or no
 pub type Items = BTreeMap<String, Timed<bool>>;
@@ -127,6 +129,7 @@ pub fn merge(files: &[DeviceFile]) -> DeviceFile {
             merge_map(&mut o.files, &b.files);
             merge_map(&mut o.fetched, &b.fetched);
             merge_map(&mut o.items, &b.items);
+            o.shortcut.merge(&b.shortcut);
             o.last_played = o.last_played.max(b.last_played);
             o.installed |= b.installed;
             o.app |= b.app;

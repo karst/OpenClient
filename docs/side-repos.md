@@ -52,6 +52,9 @@ openclient.on("action", ({ id, item, value, action }) => { /* something was used
 openclient.on("refresh", () => { /* settings changed, or the app was installed, started or closed */ });
 ```
 
+The user turns modules on and off in Settings > Modules. Tabs of a module with a `source` appear in that app's window.
+A module without one, like a tool or a sound set, isn't in the library. Its tabs open from the Modules list.
+
 ## What a module can ask for
 
 `await openclient.call(name, options)`
@@ -66,6 +69,9 @@ openclient.on("refresh", () => { /* settings changed, or the app was installed, 
 | `fs.rename { root, from, to }` | `fs:<root>_write` | Never overwrites |
 | `fs.remove { root, path }` | `fs:<root>_write` | Only for files this module downloaded |
 | `fs.import { root, path, types }` | `fs:<root>_write` | Lets the user pick a file, and copies it into the folder `path` |
+| `library.pin { id, title, subtitle, args }` | `library:shortcuts` and `process:spawn` | Adds a tile to the main page. It starts this box's app with these `args`. The same `id` again changes the tile |
+| `library.unpin { id }` | `library:shortcuts` | Takes it away |
+| `library.pins { ids }` | `library:shortcuts` | Which of these ids have a tile now |
 | `files.list` | none | Everything this module downloaded: `[{ root, path, url, ref, here }]`. `here` is false after a restore: download it again |
 | `net.fetch { url }` | `net:<host>` | The page's text, up to 5 MB. Only https |
 | `ui.openUrl { url }` | `net:<host>` | Opens the page in the user's browser |
