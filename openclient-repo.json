@@ -10,7 +10,7 @@
       "name": "PrismLauncher",
       "description": "Minecraft with mods. Make instances, choose versions and loaders, and manage mods, worlds, servers, screenshots and more without leaving OpenClient.",
       "steamgriddb": {
-        "game_name": "Minecraft"
+        "game_name": "PrismLauncher"
       },
       "source": {
         "type": "github_release",

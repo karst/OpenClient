@@ -235,7 +235,7 @@ const start = (i, ...more) => call("process.launch", { args: startArgs(i, ...mor
 async function togglePin(key) {
   const i = s.instances.find((x) => x.key === key);
   if (s.pinned.includes(key)) await call("library.unpin", { id: key });
-  else await call("library.pin", { id: key, title: i.name, subtitle: `Minecraft ${loaderName(i)}, in PrismLauncher`, args: startArgs(i) });
+  else await call("library.pin", { id: key, title: i.name, subtitle: `Minecraft ${loaderName(i)}, in PrismLauncher`, artwork: "Minecraft", args: startArgs(i) });
   s.pinned = await call("library.pins", { ids: s.instances.map((x) => x.key) });
 }
 
@@ -750,7 +750,7 @@ openclient.on("action", ({ id, item, value, action, tile }) => {
       await saveCfg(c, { [arg]: arg === "notes" ? value : value.trim() });
       if (arg !== "name") return;
       await loadHome();
-      if (s.pinned.includes(c.key)) await call("library.pin", { id: c.key, title: s.cur.name, subtitle: `Minecraft ${loaderName(s.cur)}, in PrismLauncher`, args: startArgs(s.cur) });
+      if (s.pinned.includes(c.key)) await call("library.pin", { id: c.key, title: s.cur.name, subtitle: `Minecraft ${loaderName(s.cur)}, in PrismLauncher`, artwork: "Minecraft", args: startArgs(s.cur) });
     });
     case "flag": return work("Saving...", () => saveCfg(c, { [arg]: value }));
     case "join": return work("Saving...", () => saveCfg(c, { JoinServerOnLaunch: !!value, JoinServerOnLaunchAddress: value }));
