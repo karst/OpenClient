@@ -527,14 +527,17 @@ function versionFields(w) {
   ];
 }
 
+/** The file you already have of something in the shop. */
+const installed = (b, id) => s.cur && ["mods", "packs", "shaders"].includes(b.kind) && s.cur[b.kind].find((i) => i.from?.source === b.source && i.from.project === String(id));
+
 function shopBlocks() {
   const b = s.shop, k = KINDS[b.kind], curse = b.source === "curseforge", ready = SHOPS[b.source].ready(), refused = curse && ready && s.refused;
-  const c = b.kind === "modpacks" ? null : s.cur, have = (id) => c && KINDS[b.kind].types && c[b.kind].some((i) => i.from?.project === String(id));
+  const have = (id) => !!installed(b, id);
   return [
     ...(b.kind === "modpacks" ? [] : [B("shop:close", "‹ Back to what you have")]),
     ...(k.modrinth ? [{ type: "select", id: "shop:source", label: "Look on", value: b.source, options: opts({ modrinth: "Modrinth", curseforge: "CurseForge" }) }] : []),
     ...(ready && !refused ? [{ type: "input", id: "shop:search", label: `Search ${k.title.toLowerCase()}`, value: b.query }] : []),
-    ...(b.kind === "mods" ? [T(`Shows what works with ${loaderName(c)}.`)] : []),
+    ...(b.kind === "mods" ? [T(`Shows what works with ${loaderName(s.cur)}.`)] : []),
     ...(curse && !ready ? [
       T("CurseForge only lets other apps in with a personal key. You can request one for free at console.curseforge.com. Without a key: find it in your browser, download it there, and add the file here."),
       { type: "secret", id: "curseforge" }, B("shop:key", "Request a key"),
@@ -542,7 +545,7 @@ function shopBlocks() {
     ...(refused ? [...status(), { type: "secret", id: "curseforge" }, B("shop:key", "Open the CurseForge console")] : []),
     ...(curse ? [B("shop:site", "Open CurseForge in your browser")] : []),
     B("shop:file", "Add a downloaded file"), ...(refused ? [] : status()),
-    { type: "list", id: "hit", items: b.hits.map((h) => ({ id: h.id, title: h.title, subtitle: `${h.about} · by ${h.by ?? "unknown"} · ${Number(h.downloads).toLocaleString()} downloads${h.blocked ? " · only through CurseForge itself" : ""}`, image: h.icon ? { url: h.icon } : null, action: h.blocked ? "" : have(h.id) ? "Install again" : "Install", more: [{ id: "page", label: "Page" }] })) },
+    { type: "list", id: "hit", items: b.hits.map((h) => ({ id: h.id, title: h.title, subtitle: `${h.about} · by ${h.by ?? "unknown"} · ${Number(h.downloads).toLocaleString()} downloads${h.blocked ? " · only through CurseForge itself" : ""}`, image: h.icon ? { url: h.icon } : null, action: h.blocked ? "" : have(h.id) ? "Install again" : "Install", more: [...(have(h.id) ? [{ id: "remove", label: "Remove" }] : []), { id: "page", label: "Page" }] })) },
     ...(ready && !b.hits.length && !s.busy && !s.error ? [T("Nothing found.")] : []),
     ...(b.more ? [B("shop:more", "Show more")] : []),
   ];
@@ -656,6 +659,8 @@ async function openInstance(key) {
 }
 /** Deleting: OpenClient itself asks if you're sure. False means you changed your mind. */
 const remove = (c, ...paths) => call("fs.delete", { root: c.root, paths });
+/** A mod or pack, with PrismLauncher's note about it. False if you changed your mind. */
+const removeItem = (c, kind, i) => remove(c, place(c, kind, i.file), ...(i.from ? [place(c, kind, `.index/${i.from.slug}`)] : []));
 
 openclient.on("action", ({ id, item, value, action, tile }) => {
   const [what, arg = ""] = id.split(/:(.*)/s), c = s.cur;
@@ -693,6 +698,12 @@ openclient.on("action", ({ id, item, value, action, tile }) => {
     case "hit": {
       const hit = s.shop.hits.find((h) => h.id === item);
       if (action === "page") return work("", () => call("ui.openUrl", { url: SHOPS[s.shop.source].page(s.shop.kind, item, hit) }));
+      if (action === "remove") return work("Removing...", async () => {
+        const { kind } = s.shop, i = installed(s.shop, item);
+        if (!i || !(await removeItem(c, kind, i))) return;
+        await loadInstance(c.key, kind);
+        s.note = `${hit.title} is removed.`;
+      });
       return work(`Installing ${hit.title}...`, () => getHit(item));
     }
 
@@ -705,8 +716,7 @@ openclient.on("action", ({ id, item, value, action, tile }) => {
       if (action === "update") return work("Updating...", () => update(c, arg, [i]));
       return work(action === "delete" ? "Deleting..." : "", async () => {
         if (action === "delete") {
-          const note = i.from && place(c, arg, `.index/${i.from.slug}`);
-          if (!(await remove(c, place(c, arg, i.file), ...(note ? [note] : [])))) return;
+          if (!(await removeItem(c, arg, i))) return;
         } else await call("fs.rename", { root: c.root, from: place(c, arg, i.file), to: place(c, arg, i.on ? `${i.plain}.disabled` : i.plain) });
         await loadInstance(c.key, arg);
       });
