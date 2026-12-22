@@ -24,7 +24,7 @@ export function Confirm({ title, yes, onYes, onClose, children }: { title: strin
       <div className="flex flex-col gap-2 text-dim">{children}</div>
       <div className="flex justify-end gap-3">
         <Btn onClick={onClose} data-first>Cancel</Btn>
-        <Btn kind="main" onClick={() => { onClose(); onYes(); }}>{yes}</Btn>
+        <Btn kind="main" onClick={() => { onYes(); onClose(); }}>{yes}</Btn>
       </div>
     </Dialog>
   );

@@ -195,7 +195,7 @@
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "^(process:spawn|library:shortcuts|steamos:decky:status|steamos:scripts|fs:.+_(read|write)|net:[a-z0-9.-]+)$"
+            "pattern": "^(process:spawn|library:shortcuts|backup:choose|steamos:decky:status|steamos:scripts|fs:.+_(read|write|delete)|net:[a-z0-9.-]+)$"
           }
         },
         "paths": {
@@ -265,6 +265,35 @@
           },
           "additionalProperties": {
             "type": "string"
+          }
+        },
+        "secrets": {
+          "type": "object",
+          "description": "Keys the user fills in. OpenClient adds them to requests; the module never sees them.",
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "title",
+              "header",
+              "hosts"
+            ],
+            "properties": {
+              "title": {
+                "type": "string",
+                "description": "Like CurseForge key"
+              },
+              "header": {
+                "type": "string",
+                "description": "The HTTP header that carries the key, like x-api-key"
+              },
+              "hosts": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Only these sites get the key. They must be in the permissions too."
+              }
+            }
           }
         }
       }

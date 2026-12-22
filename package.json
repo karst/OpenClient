@@ -1,6 +1,6 @@
 {
   "name": "openclient",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "A barebones launcher that keeps open-source apps up to date",
   "scripts": {
     "dev": "vite",

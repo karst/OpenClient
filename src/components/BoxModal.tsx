@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { api, fileUrl, type Box } from "../api";
 import { Layer, type Action } from "../input/input";
 import { Blocks } from "../modules/Blocks";
-import { attempt, useStore } from "../state/store";
+import { tell } from "../modules/ModuleHost";
+import { attempt, set, useStore } from "../state/store";
 import { playtime, when } from "../format";
 import { play } from "../sound";
 import { AppearanceTab } from "./Appearance";
@@ -32,12 +33,18 @@ function Overview({ box }: { box: Box }) {
 }
 
 export function BoxModal({ box, start, onClose }: { box: Box; start: string; onClose: () => void }) {
-  const { progress, moduleUi, data } = useStore();
+  const { progress, moduleUi, data, show } = useStore();
   const [tab, setTab] = useState(start), [trust, setTrust] = useState(false), [where, setWhere] = useState(false), [starting, setStarting] = useState(false);
-  const extra = moduleUi[box.id]?.tabs ?? [];
+  const tile = box.shortcut?.key, owner = box.shortcut?.parent ?? box.id; // whose module draws the extra tabs
+  const extra = (tile ? moduleUi[owner]?.tiles[tile] : moduleUi[owner]?.tabs) ?? [];
   const parent = box.shortcut && data!.boxes.find((b) => b.id === box.shortcut!.parent); // a tile that starts something inside another app
-  const tabs = [["overview", "Overview"], ["appearance", "Appearance"], ["settings", "Settings"], ...extra.map((t) => [`m:${t.id}`, t.title])];
-  const here = tabs.some((t) => t[0] === tab) ? tab : "overview"; // a module tab can disappear
+  const own = extra.map((t) => [`m:${t.id}`, t.title]);
+  // A tile is all about what's inside, so there the module comes first.
+  const inside = !tile && moduleUi[owner]?.title; // the module has something open, like one instance
+  const tabs = inside && own.length ? own : tile && own.length ? [...own, ["appearance", "Appearance"], ["settings", "Tile"]] : [["overview", "Overview"], ["appearance", "Appearance"], ["settings", "Settings"], ...own];
+  const here = tabs.some((t) => t[0] === tab) ? tab : tabs[0][0]; // a module tab can disappear
+  useEffect(() => { if (tile) tell(owner, "open", { tile }); }, [owner, tile, !!moduleUi[owner]]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (show && show.box === owner && show.tile === (tile ?? "")) { setTab(`m:${show.tab}`); set({ show: null }); } }, [show, owner, tile]);
   const seen = useRef(here);
   useEffect(() => {
     if (seen.current !== here) document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
@@ -71,22 +78,22 @@ export function BoxModal({ box, start, onClose }: { box: Box; start: string; onC
         <div className="relative flex shrink-0 flex-col justify-end gap-4 px-8 pt-14 pb-5" style={{ background: box.appearance.tint ?? "#1d2733" }}>
           {box.artwork.hero && <img src={fileUrl(box.artwork.hero)} alt="" className="absolute inset-0 size-full object-cover" />}
           <div className="absolute inset-0 bg-linear-to-t from-panel to-panel/20" />
-          <div className="relative">{box.artwork.logo ? <img src={fileUrl(box.artwork.logo)} alt={box.name} className="h-20 max-w-md object-contain object-left drop-shadow-lg" /> : <h2 className="text-4xl font-extrabold">{box.name}</h2>}</div>
+          <div className="relative">{inside ? <h2 className="text-4xl font-extrabold">{inside}<span className="ml-3 text-lg font-semibold text-dim">in {box.name}</span></h2> : box.artwork.logo ? <img src={fileUrl(box.artwork.logo)} alt={box.name} className="h-20 max-w-md object-contain object-left drop-shadow-lg" /> : <h2 className="text-4xl font-extrabold">{box.name}</h2>}</div>
           <div className="relative flex flex-wrap gap-3">
-            {(box.source || box.shortcut) && <Btn data-first kind={primary.kind} disabled={!primary.run} onClick={primary.run} className="min-w-44 !py-3 text-lg">{primary.label}</Btn>}
-            {box.has_update && !box.busy && !box.running && <Btn onClick={() => launch(false)}>Launch {box.installed!.version}</Btn>}
-            <Btn onClick={() => attempt(api.edit(box.id, { favorite: !box.favorite }))}>{box.favorite ? "★ Favorite" : "☆ Add to favorites"}</Btn>
-            {(box.source || box.shortcut) && (
+            {(box.source || box.shortcut) && !inside && <Btn data-first kind={primary.kind} disabled={!primary.run} onClick={primary.run} className="min-w-44 !py-3 text-lg">{primary.label}</Btn>}
+            {box.has_update && !box.busy && !box.running && !inside && <Btn onClick={() => launch(false)}>Launch {box.installed!.version}</Btn>}
+            {!inside && <Btn onClick={() => attempt(api.edit(box.id, { favorite: !box.favorite }))}>{box.favorite ? "★ Favorite" : "☆ Add to favorites"}</Btn>}
+            {(box.source || box.shortcut) && !inside && (
               <dl className="ml-auto flex items-center gap-6 text-sm">
                 <div><dt className="text-xs font-bold tracking-wide text-dim uppercase">Play time</dt><dd className="font-semibold">{playtime(box.played)}</dd></div>
                 <div><dt className="text-xs font-bold tracking-wide text-dim uppercase">Last played</dt><dd className="font-semibold">{when(box.last_played)}</dd></div>
               </dl>
             )}
-            <Btn className={box.source || box.shortcut ? "" : "ml-auto"} onClick={onClose}>Close</Btn>
+            <Btn className={(box.source || box.shortcut) && !inside ? "" : "ml-auto"} onClick={onClose}>Close</Btn>
           </div>
           <div className="relative h-1 rounded bg-line/60">{box.busy && <div className="h-full rounded bg-accent" style={{ width: `${pct}%` }} />}</div>
         </div>
-        <div className="flex shrink-0 gap-1 border-b border-line px-6" role="tablist">
+        <div className="flex shrink-0 flex-wrap gap-x-1 border-b border-line px-6" role="tablist">
           {tabs.map(([id, title]) => (
             <button key={id} data-f type="button" role="tab" aria-selected={id === here} onClick={() => setTab(id)}
               className={`my-1.5 rounded px-3 py-1.5 font-semibold ${id === here ? "text-accent" : "text-dim focus:text-ink"}`}>{title}</button>
@@ -96,7 +103,7 @@ export function BoxModal({ box, start, onClose }: { box: Box; start: string; onC
           {here === "overview" && <Overview box={box} />}
           {here === "appearance" && <AppearanceTab box={box} />}
           {here === "settings" && <SettingsTab box={box} />}
-          {extra.filter((t) => `m:${t.id}` === here).map((t) => <Blocks key={t.id} box={box.id} blocks={t.blocks} />)}
+          {extra.filter((t) => `m:${t.id}` === here).map((t) => <Blocks key={t.id} box={owner} tile={tile} blocks={t.blocks} />)}
         </div>
       </Layer>
       {where && <InstallWhere box={box} onClose={() => setWhere(false)} />}

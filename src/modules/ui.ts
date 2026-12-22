@@ -2,44 +2,71 @@
 // what we know how to draw and drops the rest.
 export type Block =
   | { type: "heading" | "text"; text: string }
-  | { type: "button"; id: string; label: string }
+  | { type: "button"; id: string; label: string; main: boolean; confirm: string }
   | { type: "toggle"; id: string; label: string; value: boolean }
   | { type: "progress"; label: string; value: number }
-  | { type: "list"; id: string; items: { id: string; title: string; subtitle: string; action: string; more: { id: string; label: string }[] }[] }
+  | { type: "list"; id: string; items: Item[] }
+  | { type: "images"; id: string; items: { id: string; title: string; image: Picture; more: More[] }[] }
+  | { type: "editor"; id: string; label: string; value: string }
+  | { type: "log"; text: string }
+  | { type: "secret"; id: string }
   | { type: "input"; id: string; label: string; value: string }
   | { type: "select"; id: string; label: string; value: string; options: { id: string; title: string }[] };
-export type ModuleUi = { badge: string; actions: { id: string; label: string }[]; tabs: { id: string; title: string; blocks: Block[] }[] };
+/** A picture in one of the module's folders, or on a site it may use. */
+export type Picture = { root: string; path: string } | { url: string } | null;
+/** `confirm`: ask this first, for things that can't be undone. */
+type More = { id: string; label: string; confirm: string };
+type Item = { id: string; title: string; subtitle: string; action: string; more: More[]; image: Picture; on: boolean | null; onLabel: string };
+type Tab = { id: string; title: string; blocks: Block[] };
+/** `title`: the module shows one thing inside its app, like an instance. Its tabs then fill the window. */
+export type ModuleUi = { title: string; tiles: Record<string, Tab[]>; badge: string; actions: { id: string; label: string }[]; tabs: Tab[] };
 
 const text = (v: unknown, max = 200) => (typeof v === "string" ? v.slice(0, max) : typeof v === "number" ? String(v) : "");
 const list = (v: unknown, max: number): Record<string, unknown>[] => (Array.isArray(v) ? v.filter((x) => x && typeof x === "object").slice(0, max) : []);
+
+const more = (v: unknown): More[] => list(v, 4).map((m) => ({ id: text(m.id), label: text(m.label, 30), confirm: text(m.confirm, 400) })).filter((m) => m.id && m.label);
+function picture(v: unknown): Picture {
+  const p = v as Record<string, unknown> | null;
+  if (!p || typeof p !== "object") return null;
+  if (typeof p.url === "string") return { url: text(p.url, 1000) };
+  return typeof p.root === "string" && typeof p.path === "string" ? { root: text(p.root), path: text(p.path, 1000) } : null;
+}
 
 function block(b: Record<string, unknown>): Block | null {
   const id = text(b.id), label = text(b.label);
   switch (b.type) {
     case "heading": case "text": return { type: b.type, text: text(b.text, 2000) };
-    case "button": return id ? { type: "button", id, label } : null;
+    case "button": return id ? { type: "button", id, label, main: b.main === true, confirm: text(b.confirm, 400) } : null;
     case "toggle": return id ? { type: "toggle", id, label, value: b.value === true } : null;
     case "progress": return { type: "progress", label, value: Math.min(1, Math.max(0, Number(b.value) || 0)) };
     case "list": return id ? {
       type: "list", id,
-      items: list(b.items, 500).map((x) => ({ id: text(x.id, 500), title: text(x.title), subtitle: text(x.subtitle), action: text(x.action, 30),
-        more: list(x.more, 3).map((m) => ({ id: text(m.id), label: text(m.label, 30) })).filter((m) => m.id && m.label) })),
+      items: list(b.items, 500).map((x) => ({ id: text(x.id, 500), title: text(x.title), subtitle: text(x.subtitle), action: text(x.action, 30), more: more(x.more),
+        image: picture(x.image), on: typeof x.on === "boolean" ? x.on : null, onLabel: text(x.onLabel, 40) })),
     } : null;
     case "input": return id ? { type: "input", id, label, value: text(b.value) } : null;
-    case "select": return id ? { type: "select", id, label, value: text(b.value, 500), options: list(b.options, 500).map((o) => ({ id: text(o.id, 500), title: text(o.title) })) } : null;
+    case "select": return id ? { type: "select", id, label, value: text(b.value, 500), options: list(b.options, 1000).map((o) => ({ id: text(o.id, 500), title: text(o.title) })) } : null;
+    case "images": return id ? { type: "images", id, items: list(b.items, 200).map((x) => ({ id: text(x.id, 500), title: text(x.title), image: picture(x.image), more: more(x.more) })) } : null;
+    case "editor": return id ? { type: "editor", id, label, value: text(b.value, 100_000) } : null;
+    case "log": return { type: "log", text: text(b.text, 1_000_000) };
+    case "secret": return id ? { type: "secret", id } : null;
     default: return null;
   }
 }
 
+const tabs = (v: unknown): Tab[] => list(v, 14).map((t) => ({
+  id: text(t.id), title: text(t.title, 30),
+  blocks: list(t.blocks, 100).map(block).filter((b): b is Block => b !== null),
+})).filter((t) => t.id && t.title);
+
 export function cleanUi(raw: unknown): ModuleUi {
   const u = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   return {
-    badge: text(u.badge, 20),
+    badge: text(u.badge, 20), title: text(u.title, 80),
     actions: list(u.actions, 3).map((a) => ({ id: text(a.id), label: text(a.label, 30) })).filter((a) => a.id && a.label),
-    tabs: list(u.tabs, 4).map((t) => ({
-      id: text(t.id), title: text(t.title, 30),
-      blocks: list(t.blocks, 100).map(block).filter((b): b is Block => b !== null),
-    })).filter((t) => t.id && t.title),
+    tabs: tabs(u.tabs),
+    // Screens for the module's own tiles on the main page
+    tiles: Object.fromEntries(Object.entries((u.tiles && typeof u.tiles === "object" ? u.tiles : {}) as object).slice(0, 20).map(([k, v]) => [k, tabs(v)])),
   };
 }
 

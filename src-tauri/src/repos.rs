@@ -251,6 +251,13 @@ pub fn parse_manifest(text: &str) -> R<Manifest> {
             if !inside(&d.entry) && !(d.entry.is_empty() && !d.sounds.is_empty()) {
                 return Err("openclient-repo.json: \"entry\" must be a file inside the repo.".into());
             }
+            for (n, s) in &d.secrets {
+                let plain = |x: &str| !x.is_empty() && x.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+                // A key may only go to sites that the module is allowed to use anyway.
+                if !plain(n) || !plain(&s.header) || s.title.is_empty() || s.hosts.is_empty() || s.hosts.iter().any(|h| !d.permissions.contains(&format!("net:{h}"))) {
+                    return Err(format!("openclient-repo.json: secret \"{n}\" needs a title, a header, and hosts that are in the permissions."));
+                }
+            }
             if let Some((n, _)) = d.sounds.iter().find(|(n, p)| !crate::sounds::known(n) || !inside(p)) {
                 return Err(format!("openclient-repo.json: sound \"{n}\" is unknown, or its file isn't inside the repo."));
             }

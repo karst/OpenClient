@@ -1,6 +1,6 @@
 [package]
 name = "openclient"
-version = "0.3.0"
+version = "0.4.0"
 description = "A barebones launcher that keeps open-source apps up to date"
 license = "MIT"
 edition = "2021"
@@ -31,6 +31,8 @@ gilrs = "0.11"
 rodio = { version = "0.23.0", default-features = false, features = ["playback", "wav", "vorbis"] }
 open = "5.4.5"
 dirs = "7"
+base64 = "0.22"
+sha1 = "0.10"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "3", features = ["async-secret-service", "tokio", "crypto-rust"] }

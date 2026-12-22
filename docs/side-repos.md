@@ -40,6 +40,10 @@ openclient.render({
     { type: "heading", text: "Your mods" },
     { type: "text", text: "Pick one to start." },
     { type: "list", id: "play", items: [{ id: "a", title: "Mod A", subtitle: "1.0", action: "Play", more: [{ id: "remove", label: "Remove" }] }] },
+    { type: "editor", id: "notes", label: "Notes", value: "" },            // a big text box with a Save button
+    { type: "log", text: "..." },
+    { type: "images", id: "shots", items: [{ id: "1", title: "Castle", image: { root: "shots", path: "1.png" } }] },
+    { type: "secret", id: "curseforge" },                                 // lets the user fill in a key
     { type: "input", id: "search", label: "Search", value: "" },
     { type: "select", id: "sort", label: "Sort by", value: "new", options: [{ id: "new", title: "Newest" }] },
     { type: "toggle", id: "beta", label: "Beta versions", value: false },
@@ -65,7 +69,14 @@ A module without one, like a tool or a sound set, isn't in the library. Its tabs
 | `system.info` | none | `{ os }` |
 | `fs.list { root, path }` | `fs:<root>_read` | `[{ name, dir }]`, or `null` if the folder doesn't exist |
 | `fs.readText { root, path }` | `fs:<root>_read` | The file's text, up to 1 MB |
-| `fs.download { url, root, path, sha256, sha512, unpack, ref }` | `net:<host>` and `fs:<root>_write` | Saves a file and returns the new paths. The hashes are optional. With `unpack: ["park"]`, `path` is a folder and only those types come out of the zip |
+| `fs.download { url, root, path, sha256, sha512, unpack, ref }` | `net:<host>` and `fs:<root>_write` | Saves a file and returns the new paths. The hashes are optional. `replaces` names an older file to delete afterwards. `folder_with: "level.dat"` takes the whole folder with that file out of a zip. With `unpack: ["park"]`, `path` is a folder and only those types come out of the zip |
+| `fs.writeText { root, path, text }` | `fs:<root>_write` | Also `fs.writeBytes { data }` with base64 |
+| `fs.readBytes { root, path }` | `fs:<root>_read` | Base64, up to 5 MB. `fs.readText` takes `tail: 5000` for only the end of a log |
+| `fs.delete { root, paths }` | `fs:<root>_delete` | OpenClient asks the user first. Gives `false` if they say no |
+| `backup.items`, `backup.choose { item, on }` | `backup:choose` | What's in the backup of this app |
+| `secrets.list` | none | Which keys are filled in: `{ curseforge: true }`. Never the key itself |
+| `ui.openFolder { root, path }` | `fs:<root>_read` | Opens it in the file manager |
+| `ui.show { tab }` | none | Switches to one of your tabs |
 | `fs.rename { root, from, to }` | `fs:<root>_write` | Never overwrites |
 | `fs.remove { root, path }` | `fs:<root>_write` | Only for files this module downloaded |
 | `fs.import { root, path, types }` | `fs:<root>_write` | Lets the user pick a file, and copies it into the folder `path` |
@@ -84,6 +95,26 @@ Programs (`.exe`, `.sh` and so on) are always refused.
 
 Folders and scripts must be listed under `paths` and `scripts` in the manifest, so the user sees them before saying yes.
 If the code, permissions, folders or scripts change, the module turns off until the user approves it again.
+
+## Keys
+
+Does a site need a personal key? Declare it, and OpenClient adds it to your `net.fetch` and `fs.download` requests:
+
+```json
+"secrets": { "example": { "title": "Example key", "header": "x-api-key", "hosts": ["api.example.com"] } }
+```
+
+The user pastes the key in a `secret` block or under Settings > Modules. Your module can't read it, and it's never in a backup.
+
+## One thing at a time
+
+Add `title: "My world"` to `openclient.render` while the user is looking at one thing inside the app. Your tabs then fill the window under that title. Leave it out again to go back.
+
+## Tiles with their own page
+
+Send `tiles: { "<id you pinned>": [tabs] }` along with `openclient.render` to fill the window of a tile. When the user opens a tile you get an `open` event with `{ tile }`. Actions from that window carry `tile` too.
+
+List items can have an `image` (`{ root, path }` or `{ url }`), a switch (`on`, `onLabel`), and `more` buttons with a `confirm` text.
 
 ## Sounds
 

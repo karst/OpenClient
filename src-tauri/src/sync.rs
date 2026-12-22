@@ -408,13 +408,15 @@ pub struct Job<'a> {
     pub ignore: &'a HashMap<PathBuf, String>,
     /// New items larger than this wait for your decision.
     pub limit: u64,
+    /// What you deleted from inside OpenClient, so there's no doubt that you meant it.
+    pub deleted: &'a [PathBuf],
     /// Asked before every change, so we never touch the saves of a game that just started.
     pub stop: &'a dyn Fn() -> bool,
 }
 
 /// Syncs the saves of one app. `files` and `items` hold what all computers know, and are updated with what's new here.
 pub fn sync_saves(folders: &[Folder], known: &mut Known, files: &mut Files, items: &mut Items, job: &Job) -> R<Report> {
-    let Job { store, backups, ignore, limit, stop } = *job;
+    let Job { store, backups, ignore, limit, deleted, stop } = *job;
     let mut rep = Report::default();
     let keep_dir = backups.join(now().to_string());
     // Before anything here is replaced or removed, it goes to save-backups.
@@ -454,6 +456,12 @@ pub fn sync_saves(folders: &[Folder], known: &mut Known, files: &mut Files, item
             };
             if ignore.get(&x.path) == Some(&sha) { leave.insert(key); continue }
             here.insert(key, Seen { sha, size: x.size, time: x.time });
+        }
+        // Deleted on purpose: say so in the backup, also if it was the last one.
+        let on_purpose: Vec<String> = known.keys().chain(files.keys()).filter(|k| k.strip_prefix(&prefix).is_some_and(|r| safe(r) && { let p = f.root.join(r); !p.exists() && deleted.iter().any(|d| p.starts_with(d)) })).cloned().collect();
+        for k in on_purpose {
+            known.remove(&k);
+            if let Some(t) = files.get_mut(&k).filter(|t| t.value.sha.is_some()) { *t = Timed { time: now().max(t.time + 1), value: Entry::default() }; rep.up += 1; }
         }
         // All of them gone at once means a reinstall or an empty folder, not that you deleted every save.
         if !known.keys().any(|k| k.starts_with(&prefix) && here.contains_key(k)) { known.retain(|k, _| !k.starts_with(&prefix)); }
@@ -597,14 +605,14 @@ mod tests {
     use super::*;
 
     /// A pretend computer with one save folder. All of them share the same backup folder.
-    struct Pc { name: &'static str, dir: PathBuf, known: Known, cloud: PathBuf, include: Vec<Regex>, only: Option<HashSet<String>>, limit: u64, choose: Vec<(&'static str, bool)> }
+    struct Pc { name: &'static str, dir: PathBuf, known: Known, cloud: PathBuf, include: Vec<Regex>, only: Option<HashSet<String>>, limit: u64, deleted: Vec<PathBuf>, choose: Vec<(&'static str, bool)> }
 
     impl Pc {
         fn new(t: &Path, name: &'static str) -> Self {
             let (dir, cloud) = (t.join(name), t.join("cloud"));
             fs::create_dir_all(dir.join("game")).unwrap();
             fs::create_dir_all(&cloud).unwrap();
-            Self { name, dir, known: Known::new(), cloud, include: vec![], only: None, limit: 1000, choose: vec![] }
+            Self { name, dir, known: Known::new(), cloud, include: vec![], only: None, limit: 1000, deleted: vec![], choose: vec![] }
         }
         fn write(&self, p: &str, text: &str, time: u64) {
             let p = self.dir.join("game").join(p);
@@ -621,7 +629,7 @@ mod tests {
             let f = Folder { key: "app".into(), root: self.dir.join("game"), include: self.include.clone(), exclude: vec![], only: self.only.clone(), items: vec![(glob("worlds/*"), 2, "World".into())], depth: 1 };
             let b = all.boxes.entry("g".into()).or_default();
             for (id, on) in self.choose.drain(..) { b.items.insert(id.into(), Timed { time: 50, value: on }); }
-            let r = sync_saves(&[f], &mut self.known, &mut b.files, &mut b.items, &Job { store: &store, backups: &self.dir.join("backups"), ignore, limit: self.limit, stop: &|| false }).unwrap();
+            let r = sync_saves(&[f], &mut self.known, &mut b.files, &mut b.items, &Job { store: &store, backups: &self.dir.join("backups"), ignore, limit: self.limit, deleted: &self.deleted, stop: &|| false }).unwrap();
             all.version = 1;
             all.device.id = self.name.into();
             store.write(&all).unwrap();
@@ -757,6 +765,27 @@ mod tests {
         a.sync();
         b.sync();
         assert_eq!(b.read("worlds/One/level.dat").unwrap(), "one more");
+    }
+
+    #[test]
+    fn deleting_the_last_one_on_purpose_really_deletes_it() {
+        let t = tempfile::tempdir().unwrap();
+        let (mut a, mut b) = (Pc::new(t.path(), "a"), Pc::new(t.path(), "b"));
+        a.write("worlds/Only/level.dat", "x", 1);
+        a.sync();
+        b.sync();
+        fs::remove_dir_all(a.dir.join("game/worlds/Only")).unwrap();
+        a.deleted = vec![a.dir.join("game/worlds/Only")];
+        a.sync();
+        assert!(a.read("worlds/Only/level.dat").is_none(), "it doesn't come back");
+        b.sync();
+        assert!(b.read("worlds/Only/level.dat").is_none() && b.backups().contains(&"x".to_string()));
+        // Making a new one with the same name works as usual.
+        a.deleted.clear();
+        a.write("worlds/Only/level.dat", "new", 5);
+        a.sync();
+        b.sync();
+        assert_eq!(b.read("worlds/Only/level.dat").unwrap(), "new");
     }
 
     #[test]

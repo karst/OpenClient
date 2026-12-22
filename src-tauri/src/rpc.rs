@@ -2,9 +2,10 @@
 //! permission the user approved, and only then does the work. Unknown requests are refused.
 
 use crate::model::{Module, ModuleDef, Shortcut, OS};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{fs, path::PathBuf};
+use std::{fs, path::{Path, PathBuf}};
 
 type R<T> = Result<T, String>;
 
@@ -12,6 +13,8 @@ type R<T> = Result<T, String>;
 fn fs_root(perm: &str) -> Option<&str> { perm.strip_prefix("fs:")?.strip_suffix("_read") }
 /// "fs:instances_write" -> "instances"
 fn fs_write(perm: &str) -> Option<&str> { perm.strip_prefix("fs:")?.strip_suffix("_write") }
+/// "fs:instances_delete" -> "instances"
+fn fs_delete(perm: &str) -> Option<&str> { perm.strip_prefix("fs:")?.strip_suffix("_delete") }
 /// "net:api.example.com" -> "api.example.com"
 fn net_host(perm: &str) -> Option<&str> {
     let h = perm.strip_prefix("net:")?;
@@ -22,9 +25,9 @@ fn net_host(perm: &str) -> Option<&str> {
 
 pub fn check_permission_name(p: &str, def: &ModuleDef) -> R<()> {
     let ok = match p {
-        "process:spawn" | "steamos:decky:status" | "library:shortcuts" => true,
+        "process:spawn" | "steamos:decky:status" | "library:shortcuts" | "backup:choose" => true,
         "steamos:scripts" => !def.scripts.is_empty(),
-        _ => net_host(p).is_some() || fs_root(p).or(fs_write(p)).is_some_and(|r| def.paths.contains_key(r)),
+        _ => net_host(p).is_some() || fs_root(p).or(fs_write(p)).or(fs_delete(p)).is_some_and(|r| def.paths.contains_key(r)),
     };
     if ok { Ok(()) } else { Err(format!("openclient-repo.json: permission \"{p}\" is unknown, or what it refers to isn't declared.")) }
 }
@@ -75,19 +78,22 @@ pub fn explain(def: &ModuleDef, at: &Place) -> Vec<Value> {
         let (title, details) = match p.as_str() {
             "process:spawn" => ("Start this box's own app, with options it chooses".into(), vec![]),
             "library:shortcuts" => ("Add tiles to your main page".into(), vec![]),
+            "backup:choose" => ("See what is backed up from this app, and switch it on or off".into(), vec![]),
             "steamos:decky:status" => ("Check whether Decky Loader is installed".into(), vec![]),
             "steamos:scripts" => ("Offer these scripts. You confirm each run separately".into(),
                 def.scripts.iter().map(|s| format!("{}: {}", s.title, s.url)).collect()),
             _ => {
                 let write = fs_write(p);
-                let n = write.or(fs_root(p)).unwrap_or(p);
+                let n = write.or(fs_root(p)).or(fs_delete(p)).unwrap_or(p);
                 let mut d: Vec<String> = declared_paths(def, n, at).iter().map(|p| p.display().to_string()).collect();
                 if d.is_empty() { d.push("Nothing on this system".into()) }
-                (if write.is_some() { format!("Add and rename files in the \"{n}\" folder, and delete what it added itself") } else { format!("Read all files in the \"{n}\" folder") }, d)
+                (if fs_delete(p).is_some() { format!("Delete things in the \"{n}\" folder. OpenClient asks you every time") }
+                    else if write.is_some() { format!("Add, change and rename files in the \"{n}\" folder") } else { format!("Read all files in the \"{n}\" folder") }, d)
             }
         };
         json!({ "id": p, "title": title, "details": details })
     }).chain((!hosts.is_empty()).then(|| json!({ "id": "net", "title": "Use the internet, but only these sites", "details": [hosts.join(", ")] })))
+      .chain(def.secrets.values().map(|s| json!({ "id": s.title, "title": format!("Use your {}, if you fill one in", s.title), "details": [format!("Only for {}. The module itself can't read it", s.hosts.join(", "))] })))
       .chain((!def.sounds.is_empty()).then(|| json!({ "id": "sounds", "title": "Replace menu sounds", "details": [def.sounds.keys().cloned().collect::<Vec<_>>().join(", ")] }))).collect()
 }
 
@@ -104,6 +110,7 @@ fn arg<'a>(p: &'a Value, k: &str) -> R<&'a str> {
 pub enum Reply {
     Value(Value), Spawn(Vec<String>), Script(usize),
     Fetch(String), OpenUrl(String), Files, Download(Download), Import(Import), Remove { root: String, path: String },
+    Info, Secrets, BackupItems, BackupChoose { item: String, on: bool }, OpenFolder(PathBuf), ImageUrl(String),
     /// None = take the tile away again
     Pin { id: String, shortcut: Option<Shortcut> }, Pins,
 }
@@ -116,6 +123,11 @@ pub struct Download {
     pub path: String,
     pub sha256: Option<String>,
     pub sha512: Option<String>,
+    pub sha1: Option<String>,
+    /// Take a whole folder out of a zip: the one that holds this file, like "level.dat".
+    pub folder_with: Option<String>,
+    /// An older version of the same thing, which goes away once the new one is safely here.
+    pub replaces: Option<String>,
     /// File types to take out of a zip, like ["park", "sv6"].
     pub unpack: Option<Vec<String>>,
     #[serde(default, rename = "ref")]
@@ -123,7 +135,12 @@ pub struct Download {
 }
 
 #[derive(Debug, PartialEq, Deserialize)]
-pub struct Import { pub root: String, pub path: String, pub types: Vec<String> }
+pub struct Import {
+    pub root: String, pub path: String, pub types: Vec<String>, pub folder_with: Option<String>,
+    /// Only needed for a moment: stays out of the backup, and the module may remove it.
+    #[serde(default)]
+    pub temporary: bool,
+}
 
 /// May this module use this address? Also asked again for every redirect.
 pub fn allowed_url(m: &Module, url: &str) -> R<reqwest::Url> {
@@ -150,6 +167,41 @@ pub fn target(m: &Module, at: &Place, root: &str, path: &str) -> R<PathBuf> {
     Ok(full)
 }
 
+/// Checks something that a module wants to delete. Only called after the user said yes.
+pub fn deletable(m: &Module, at: &Place, root: &str, path: &str) -> R<PathBuf> {
+    need(m, &format!("fs:{root}_delete"))?;
+    let base = base(&m.def, root, at).ok_or("That folder doesn't exist on this system.")?;
+    let full = base.join(path);
+    if !crate::sync::safe(path) || crate::sync::escapes(&base, &full) { return Err("That path is outside the allowed folder.".into()) }
+    if !full.exists() { return Err(format!("{path} doesn't exist anymore.")) }
+    Ok(full)
+}
+
+/// An existing file or folder that the module may read.
+fn readable(m: &Module, at: &Place, params: &Value) -> R<PathBuf> {
+    let root = arg(params, "root")?;
+    need(m, &format!("fs:{root}_read"))?;
+    let base = declared_paths(&m.def, root, at).into_iter().find(|p| p.is_dir()).ok_or("That folder doesn't exist.")?;
+    crate::runner::inside(&base, params.get("path").and_then(Value::as_str).unwrap_or(""))
+}
+
+fn small(p: &Path, max: u64) -> R<Vec<u8>> {
+    if fs::metadata(p).map_err(|e| e.to_string())?.len() > max { return Err("That file is too large.".into()) }
+    fs::read(p).map_err(|e| e.to_string())
+}
+
+/// Turns a picture into text that an <img> understands. Anything else is refused.
+pub fn data_url(d: &[u8]) -> R<Value> {
+    let kind = match d {
+        [0x89, b'P', b'N', b'G', ..] => "png",
+        [0xff, 0xd8, ..] => "jpeg",
+        [b'G', b'I', b'F', ..] => "gif",
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "webp",
+        _ => return Err("That isn't a picture.".into()),
+    };
+    Ok(json!(format!("data:image/{kind};base64,{}", STANDARD.encode(d))))
+}
+
 /// "{saves}/a.park" becomes the full path, which the module itself never gets to see.
 pub fn fill_args(m: &Module, at: &Place, args: &mut [String]) {
     for name in m.def.paths.keys().filter(|n| need(m, &format!("fs:{n}_read")).is_ok()) {
@@ -161,7 +213,30 @@ pub fn handle(m: &Module, at: &Place, method: &str, params: &Value) -> R<Reply> 
     if !m.enabled { return Err("This module is turned off.".into()) }
     let value = match method {
         "settings.get" => m.settings.clone(),
-        "system.info" => json!({ "os": OS }),
+        "system.info" => return Ok(Reply::Info),
+        "secrets.list" => return Ok(Reply::Secrets),
+        "backup.items" => { need(m, "backup:choose")?; return Ok(Reply::BackupItems) }
+        "backup.choose" => {
+            need(m, "backup:choose")?;
+            return Ok(Reply::BackupChoose { item: arg(params, "item")?.into(), on: params["on"].as_bool().ok_or("\"on\" is missing.")? });
+        }
+        "image.get" => match params.get("url").and_then(Value::as_str) {
+            Some(u) => { allowed_url(m, u)?; return Ok(Reply::ImageUrl(u.into())) }
+            None => data_url(&small(&readable(m, at, params)?, 15 << 20)?)?,
+        },
+        "ui.openFolder" => {
+            let p = readable(m, at, params)?;
+            // Only folders: "opening" a file could run it.
+            return Ok(Reply::OpenFolder(if p.is_dir() { p } else { p.parent().ok_or("Strange path.")?.into() }));
+        }
+        "fs.readBytes" => json!(STANDARD.encode(small(&readable(m, at, params)?, 5 << 20)?)),
+        "fs.writeText" | "fs.writeBytes" => {
+            let p = target(m, at, arg(params, "root")?, arg(params, "path")?)?;
+            let data = if method == "fs.writeText" { arg(params, "text")?.as_bytes().to_vec() } else { STANDARD.decode(arg(params, "data")?).map_err(|_| "\"data\" must be base64.")? };
+            if data.len() > 5 << 20 { return Err("That's too much for one file.".into()) }
+            crate::modnet::write(&p, &data)?;
+            json!(true)
+        }
         "fs.list" | "fs.readText" => {
             let root = arg(params, "root")?;
             need(m, &format!("fs:{root}_read"))?;
@@ -173,14 +248,23 @@ pub fn handle(m: &Module, at: &Place, method: &str, params: &Value) -> R<Reply> 
             };
             let p = crate::runner::inside(&base, path)?;
             if method == "fs.list" {
-                let mut v: Vec<(String, bool)> = fs::read_dir(p).map_err(|e| e.to_string())?.flatten()
-                    .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path().is_dir())).take(2000).collect();
+                let mut v: Vec<(String, bool, u64, u64)> = fs::read_dir(p).map_err(|e| e.to_string())?.flatten().map(|e| {
+                    let m = e.path().metadata().ok();
+                    let time = m.as_ref().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+                    (e.file_name().to_string_lossy().into_owned(), m.as_ref().is_some_and(|m| m.is_dir()), m.as_ref().map_or(0, |m| m.len()), time)
+                }).take(2000).collect();
                 v.sort();
-                json!(v.into_iter().map(|(name, dir)| json!({ "name": name, "dir": dir })).collect::<Vec<_>>())
-            } else {
-                if fs::metadata(&p).map_err(|e| e.to_string())?.len() > 1_000_000 { return Err("That file is too large.".into()) }
-                json!(String::from_utf8_lossy(&fs::read(p).map_err(|e| e.to_string())?))
-            }
+                json!(v.into_iter().map(|(name, dir, size, time)| json!({ "name": name, "dir": dir, "size": size, "time": time })).collect::<Vec<_>>())
+            } else if let Some(tail) = params.get("tail").and_then(Value::as_u64) {
+                // Only the end, for logs that can be huge.
+                use std::io::{Read, Seek, SeekFrom};
+                let mut f = fs::File::open(&p).map_err(|e| e.to_string())?;
+                let len = f.metadata().map_err(|e| e.to_string())?.len();
+                f.seek(SeekFrom::Start(len.saturating_sub(tail.min(1_000_000)))).map_err(|e| e.to_string())?;
+                let mut d = vec![];
+                f.take(1_000_000).read_to_end(&mut d).map_err(|e| e.to_string())?;
+                json!(String::from_utf8_lossy(&d))
+            } else { json!(String::from_utf8_lossy(&small(&p, 1_000_000)?)) }
         }
         "process.launch" => {
             need(m, "process:spawn")?;
@@ -219,6 +303,7 @@ pub fn handle(m: &Module, at: &Place, method: &str, params: &Value) -> R<Reply> 
             let d: Download = serde_json::from_value(params.clone()).map_err(|e| format!("fs.download: {e}"))?;
             allowed_url(m, &d.url)?;
             target(m, at, &d.root, &d.path)?;
+            if let Some(old) = &d.replaces { need(m, &format!("fs:{}_delete", d.root))?; target(m, at, &d.root, old)?; }
             return Ok(Reply::Download(d));
         }
         "fs.import" => {
@@ -235,7 +320,7 @@ pub fn handle(m: &Module, at: &Place, method: &str, params: &Value) -> R<Reply> 
             let short = |k: &str| params.get(k).and_then(Value::as_str).unwrap_or("").chars().take(100).collect::<String>();
             let title = short("title");
             if title.is_empty() { return Err("\"title\" is missing.".into()) }
-            return Ok(Reply::Pin { id, shortcut: Some(Shortcut { parent: String::new(), title, subtitle: short("subtitle"), args }) });
+            return Ok(Reply::Pin { id: id.clone(), shortcut: Some(Shortcut { parent: String::new(), key: id, title, subtitle: short("subtitle"), args }) });
         }
         "library.pins" => { need(m, "library:shortcuts")?; return Ok(Reply::Pins) }
         "files.list" => return Ok(Reply::Files),
@@ -324,5 +409,27 @@ mod tests {
         let own = Place { app: "/a".into(), data: Some("/a/data".into()) };
         assert_eq!(expand_all(&list, &own), [PathBuf::from("/a/data/saves")], "even though the old one exists and this one doesn't yet");
         assert_eq!(expand_all(&list, &root()), [t.path().to_path_buf()]);
+    }
+
+    #[test]
+    fn edits_and_pictures() {
+        let t = tempfile::tempdir().unwrap();
+        fs::write(t.path().join("fake.png"), "not a picture").unwrap();
+        fs::write(t.path().join("log.txt"), "0123456789").unwrap();
+        let m = module(t.path().to_str().unwrap(), &["fs:data_read", "fs:data_write"]);
+        let call = |m: &Module, method: &str, mut p: Value| { p["root"] = json!("data"); handle(m, &root(), method, &p) };
+        call(&m, "fs.writeText", json!({ "path": "new/a.cfg", "text": "name=é" })).unwrap();
+        assert_eq!(call(&m, "fs.readText", json!({ "path": "new/a.cfg" })).unwrap(), Reply::Value(json!("name=é")));
+        assert_eq!(call(&m, "fs.readText", json!({ "path": "log.txt", "tail": 3 })).unwrap(), Reply::Value(json!("789")));
+        call(&m, "fs.writeBytes", json!({ "path": "b.dat", "data": "AAE=" })).unwrap();
+        assert_eq!(fs::read(t.path().join("b.dat")).unwrap(), [0, 1]);
+        assert!(call(&m, "image.get", json!({ "path": "fake.png" })).is_err());
+        assert!(call(&m, "fs.writeText", json!({ "path": "x.bat", "text": "" })).is_err());
+        assert!(call(&module(t.path().to_str().unwrap(), &["fs:data_read"]), "fs.writeText", json!({ "path": "a.cfg", "text": "" })).is_err());
+        assert!(call(&m, "fs.delete", json!({ "path": "log.txt" })).is_err(), "only OpenClient itself can delete, after asking");
+        assert!(deletable(&m, &root(), "data", "log.txt").is_err());
+        let m = module(t.path().to_str().unwrap(), &["fs:data_delete"]);
+        assert!(deletable(&m, &root(), "data", "log.txt").is_ok());
+        for bad in ["", ".", "../x", "new/../.."] { assert!(deletable(&m, &root(), "data", bad).is_err(), "{bad:?}"); }
     }
 }

@@ -21,7 +21,8 @@ export type Box = {
   installed: Installed | null; previous: Installed | null; skipped: string | null;
   library: string | null; folder: string | null; played: number; prerelease: boolean; develop_repo: string; pinned_tag: string | null;
   contained: boolean; data_folder: string; data_used: boolean; has_files: boolean;
-  shortcut: { parent: string; title: string; subtitle: string } | null;
+  secrets?: { name: string; title: string; saved: boolean }[];
+  shortcut: { parent: string; key: string; title: string; subtitle: string } | null;
   no_backup: boolean; save_dirs: Record<string, Record<string, string>>; save_folders: string[];
   favorite: boolean; added_at: number; last_played: number | null;
   settings: Settings; appearance: Appearance; artwork: Partial<Record<ArtKind, string>>; module: ModuleInfo | null;
@@ -75,6 +76,9 @@ export const api = {
   backupNow: () => invoke<void>("backup_now"),
   playSound: (name: string) => invoke<void>("play_sound", { name }),
   setSound: (patch: { on?: boolean; volume?: number; set?: string }) => invoke<void>("set_sound", patch),
+  moduleDelete: (id: string, root: string, paths: string[]) => invoke<void>("module_delete", { id, root, paths }),
+  setModuleKey: (id: string, name: string, value: string) => invoke<void>("set_module_key", { id, name, value }),
+  trust: (id: string) => invoke<void>("trust_box", { id }),
   removeShortcut: (id: string) => invoke<void>("remove_shortcut", { id }),
   setTestBuilds: (on: boolean) => invoke<void>("set_test_builds", { on }),
   appCheck: () => invoke<void>("app_check"),

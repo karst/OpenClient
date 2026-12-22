@@ -175,10 +175,15 @@ pub struct Fetched {
     pub gone: bool,
 }
 
+/// OpenClient adds the key as `header` to requests for `hosts`, and to nothing else.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SecretDef { pub title: String, pub header: String, pub hosts: Vec<String> }
+
 /// A tile on the main page for something inside another app, like one Minecraft instance.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Shortcut { pub parent: String, pub title: String, pub subtitle: String, pub args: Vec<String> }
+pub struct Shortcut { pub parent: String, /** What the module itself calls it. */ pub key: String, pub title: String, pub subtitle: String, pub args: Vec<String> }
 
 /// The "data" part of openclient-repo.json. {data} is the app's own data folder.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -244,6 +249,8 @@ pub struct ModuleDef {
     pub paths: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     pub scripts: Vec<ScriptDef>,
     pub settings_schema: Option<Value>,
+    /// Keys the user fills in, like for a website's API. The module can use them but never sees them.
+    pub secrets: BTreeMap<String, SecretDef>,
     /// Replaces menu sounds: name -> .wav or .ogg file in the repo
     pub sounds: BTreeMap<String, String>,
 }

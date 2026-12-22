@@ -1,7 +1,7 @@
 // The Modules tab in the settings: everything about turning modules on and off, in one place.
 import { useState } from "react";
 import { api, standalone, type Box, type State } from "../api";
-import { Blocks } from "../modules/Blocks";
+import { Blocks, Secret } from "../modules/Blocks";
 import { attempt, useStore } from "../state/store";
 import { ModuleSettings } from "./SettingsTab";
 import { Btn, Dialog, Row, Toggle } from "./ui";
@@ -29,12 +29,12 @@ export function ModulesTab({ data }: { data: State }) {
       })}
       {r && <Review box={r} onClose={() => setReview(null)} />}
       {o && <ModuleWindow box={o} onClose={() => setOpen(null)} />}
-      {c && <Dialog title={`${c.name} settings`} onClose={() => setSettings(null)}><div><ModuleSettings box={c} /></div></Dialog>}
+      {c && <Dialog title={`${c.name} settings`} onClose={() => setSettings(null)}><div><ModuleSettings box={c} />{c.secrets?.map((s) => <Secret key={s.name} box={c.id} name={s.name} />)}</div></Dialog>}
     </>
   );
 }
 
-const hasSettings = (b: Box) => Object.keys((b.module!.def.settings_schema as { properties?: object } | null)?.properties ?? {}).length > 0;
+const hasSettings = (b: Box) => !!b.secrets?.length || Object.keys((b.module!.def.settings_schema as { properties?: object } | null)?.properties ?? {}).length > 0;
 
 function Review({ box, onClose }: { box: Box; onClose: () => void }) {
   const m = box.module!;

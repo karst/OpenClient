@@ -12,22 +12,24 @@ fn with_timeout<T: Send + 'static>(f: impl FnOnce() -> Option<T> + Send + 'stati
     rx.recv_timeout(Duration::from_secs(4)).ok().flatten()
 }
 
-pub fn load(dir: &Path, name: &'static str) -> Option<String> {
+pub fn load(dir: &Path, name: &str) -> Option<String> {
     if let Ok(v) = std::env::var(name) { if !v.is_empty() { return Some(v) } }
     if let Ok(v) = fs::read_to_string(file(dir, name)) { return Some(v.trim().into()) }
-    with_timeout(move || keyring::Entry::new("OpenClient", name).ok()?.get_password().ok())
+    let name = name.to_string();
+    with_timeout(move || keyring::Entry::new("OpenClient", &name).ok()?.get_password().ok())
 }
 
 /// Returns where the key was saved: "keyring" or "file". An empty value deletes the key.
-pub fn save(dir: &Path, name: &'static str, value: &str) -> Result<&'static str, String> {
+pub fn save(dir: &Path, name: &str, value: &str) -> Result<&'static str, String> {
     let _ = fs::remove_file(file(dir, name));
+    let entry = name.to_string();
     if value.is_empty() {
-        with_timeout(move || keyring::Entry::new("OpenClient", name).ok()?.delete_credential().ok());
+        with_timeout(move || keyring::Entry::new("OpenClient", &entry).ok()?.delete_credential().ok());
         return Ok("removed");
     }
     let v = value.to_string();
     let stored = with_timeout(move || {
-        let e = keyring::Entry::new("OpenClient", name).ok()?;
+        let e = keyring::Entry::new("OpenClient", &entry).ok()?;
         e.set_password(&v).ok()?;
         (e.get_password().ok()? == v).then_some(())
     });

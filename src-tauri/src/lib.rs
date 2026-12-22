@@ -54,6 +54,8 @@ struct Core {
     /// A made-up name for this computer, to tell play time and backups apart.
     device: String,
     keys: Mutex<HashMap<&'static str, String>>,
+    /// Keys for modules. They're never sent to the module or to our own page.
+    module_keys: Mutex<HashMap<String, String>>,
     /// Boxes that are being installed, updated or removed right now.
     busy: Mutex<HashSet<String>>,
     running: Mutex<HashSet<String>>,
@@ -476,6 +478,10 @@ fn get_state(c: St) -> R<Value> {
     let boxes: R<Vec<Value>> = c.db.boxes()?.into_iter().map(|b| {
         let mut v = serde_json::to_value(&b).map_err(|e| e.to_string())?;
         let file = b.latest.as_ref().and_then(|l| repos::file_for(&b, l)).map(|a| a.name.clone());
+        if let Some(m) = &b.module {
+            let have = c.module_keys.lock().unwrap();
+            v["secrets"] = json!(m.def.secrets.iter().map(|(n, s)| json!({ "name": n, "title": s.title, "saved": have.contains_key(&Core::secret_id(&b, n)) })).collect::<Vec<_>>());
+        }
         v["played"] = json!(b.played());
         let data = c.dir(&b.id).data();
         v["contained"] = json!(b.is_contained());
@@ -784,14 +790,24 @@ async fn module_rpc(c: St<'_>, id: String, method: String, params: Value) -> R<V
     let m = b.module.as_ref().ok_or("This box has no module.")?;
     match rpc::handle(m, &c.place(&b), &method, &params)? {
         rpc::Reply::Value(v) => Ok(v),
-        rpc::Reply::Fetch(url) => modnet::fetch(m, &url).await,
+        rpc::Reply::Fetch(url) => c.module_fetch(&b, m, &url).await,
+        rpc::Reply::ImageUrl(url) => c.module_image(m, &url).await,
+        rpc::Reply::Info => Ok(json!({ "os": OS, "running": c.running.lock().unwrap().contains(&id), "installed": b.installed.is_some(), "backup": c.backup_folder().is_some() && !b.no_backup })),
+        rpc::Reply::Secrets => {
+            let have = c.module_keys.lock().unwrap();
+            Ok(json!(m.def.secrets.keys().map(|n| (n.clone(), have.contains_key(&Core::secret_id(&b, n)))).collect::<HashMap<_, _>>()))
+        }
+        rpc::Reply::BackupItems => items_of(c.inner().clone(), id).await.map(|v| json!(v)),
+        rpc::Reply::BackupChoose { item, on } => choose_item(&c, &id, item, on).map(|_| json!(true)),
+        rpc::Reply::OpenFolder(p) => open_url(&p.to_string_lossy()).map(|_| json!(true)),
         rpc::Reply::Download(d) => c.module_download(&b, m, d).await,
         rpc::Reply::Import(i) => c.module_import(&b, m, i).await,
         rpc::Reply::Files => Ok(c.module_files(&b, m)),
         rpc::Reply::Remove { root, path } => c.module_remove(&b, m, &root, &path),
         rpc::Reply::OpenUrl(u) => open_url(&u).map(|_| json!(true)),
         rpc::Reply::Spawn(args) => {
-            if !b.trusted { return Err("Launch the app yourself once first.".into()) }
+            if b.installed.is_none() { return Err(format!("Install {} first.", b.name)) }
+            if !b.trusted { return Err("untrusted".into()) } // our page then asks you, see ModuleHost.tsx
             c.launch(&id, &args, None).map(|_| json!(true))
         }
         rpc::Reply::Pin { id, shortcut } => c.pin(&b, &id, shortcut),
@@ -816,6 +832,46 @@ async fn module_rpc(c: St<'_>, id: String, method: String, params: Value) -> R<V
             Ok(json!(true))
         }
     }
+}
+
+/// You said yes to running this app, after a module wanted to start it.
+#[tauri::command]
+fn trust_box(c: St, id: String) -> R<()> { c.db.edit(&id, |b| b.trusted = true) }
+
+/// Deletes what a module asked for. Our own page only calls this after you confirmed it.
+#[tauri::command]
+async fn module_delete(c: St<'_>, id: String, root: String, paths: Vec<String>) -> R<()> {
+    let b = c.db.get(&id)?;
+    let m = b.module.as_ref().ok_or("This box has no module.")?;
+    let at = c.place(&b);
+    let full = paths.iter().map(|p| rpc::deletable(m, &at, &root, p)).collect::<R<Vec<_>>>()?;
+    if full.iter().any(|p| p.is_dir()) && c.running.lock().unwrap().contains(&id) { return Err(format!("Close {} first. It may still be using these files.", b.name)) }
+    // Write it down first: the backup has to know that this was on purpose.
+    let key = format!("deleted:{id}");
+    let mut list: Vec<PathBuf> = c.db.setting(&key).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    list.extend(full.iter().cloned());
+    c.db.set_setting(&key, &serde_json::to_string(&list).map_err(|e| e.to_string())?)?;
+    tokio::task::spawn_blocking(move || full.iter().try_for_each(|p| {
+        if p.is_dir() { fs::remove_dir_all(p) } else { fs::remove_file(p) }.map_err(|e| format!("Couldn't delete {}: {e}", p.display()))
+    })).await.map_err(|e| e.to_string())??;
+    c.db.edit(&id, |b| for p in &paths {
+        for (_, f) in b.fetched.iter_mut().filter(|(_, f)| f.value.root == root && (f.value.path == *p || f.value.path.starts_with(&format!("{p}/")))) { f.value.gone = true; f.time = now(); }
+    })?;
+    c.sync_later(Some(id));
+    Ok(())
+}
+
+/// Saves a key that a module may use. An empty value removes it.
+#[tauri::command]
+async fn set_module_key(c: St<'_>, id: String, name: String, value: String) -> R<()> {
+    let b = c.db.get(&id)?;
+    if !b.module.as_ref().is_some_and(|m| m.def.secrets.contains_key(&name)) { return Err("This module doesn't use that key.".into()) }
+    let (key, dir, v) = (Core::secret_id(&b, &name), c.data.clone(), value.trim().to_string());
+    if v.contains(|c: char| c.is_control() || !c.is_ascii()) { return Err("That doesn't look like a key.".into()) }
+    { let (key, v) = (key.clone(), v.clone()); tokio::task::spawn_blocking(move || secrets::save(&dir, &key, &v)).await.map_err(|e| e.to_string())??; }
+    if v.is_empty() { c.module_keys.lock().unwrap().remove(&key); } else { c.module_keys.lock().unwrap().insert(key, v); }
+    c.changed();
+    Ok(())
 }
 
 /// Runs exactly the bytes that were shown and hashed, never a fresh download.
@@ -923,8 +979,9 @@ async fn backup_set(c: St<'_>, folder: Option<String>) -> R<()> {
 
 /// Everything of one app that you can switch on or off, with its size.
 #[tauri::command]
-async fn backup_items(c: St<'_>, id: String) -> R<Vec<sync::Item>> {
-    let c = c.inner().clone();
+async fn backup_items(c: St<'_>, id: String) -> R<Vec<sync::Item>> { items_of(c.inner().clone(), id).await }
+
+async fn items_of(c: Arc<Core>, id: String) -> R<Vec<sync::Item>> {
     tokio::task::spawn_blocking(move || {
         let b = c.db.get(&id)?;
         let mut v = sync::list_items(&c.save_folders(&b), &b.backup_items, &c.downloads(&b))?;
@@ -934,8 +991,10 @@ async fn backup_items(c: St<'_>, id: String) -> R<Vec<sync::Item>> {
 }
 
 #[tauri::command]
-async fn backup_choose(c: St<'_>, id: String, item: String, on: bool) -> R<()> {
-    c.db.edit(&id, |b| { b.backup_items.insert(item.clone(), sync::Timed { time: now(), value: on }); })?;
+async fn backup_choose(c: St<'_>, id: String, item: String, on: bool) -> R<()> { choose_item(&c, &id, item, on) }
+
+fn choose_item(c: &Arc<Core>, id: &str, item: String, on: bool) -> R<()> {
+    c.db.edit(id, |b| { b.backup_items.insert(item.clone(), sync::Timed { time: now(), value: on }); })?;
     // It's answered, so don't show the question again while the sync is still busy.
     if let Some(mut last) = c.db.setting("last_sync").and_then(|s| serde_json::from_str::<Value>(&s).ok()) {
         if let Some(a) = last["ask"].as_array_mut() { a.retain(|a| a["box"] != json!(id) || a["item"]["id"] != json!(item)); }
@@ -1046,7 +1105,7 @@ pub fn run() {
                 sounds: sounds::Sounds::start(), custom_sounds: Default::default(), app_update: Default::default(), syncing: Default::default(),
                 http: reqwest::Client::builder().user_agent(concat!("OpenClient/", env!("CARGO_PKG_VERSION")))
                     .connect_timeout(Duration::from_secs(15)).build()?,
-                data, keys: Default::default(), busy: Default::default(), running: Default::default(),
+                data, keys: Default::default(), module_keys: Default::default(), busy: Default::default(), running: Default::default(),
                 offers: Default::default(), checking: Default::default(), wake: Default::default(),
             });
             // First start: choose where apps go. Later starts: use what's in the settings.
@@ -1094,6 +1153,13 @@ pub fn run() {
                     let dir = core.data.clone();
                     if let Ok(Some(k)) = tokio::task::spawn_blocking(move || secrets::load(&dir, name)).await { core.keys.lock().unwrap().insert(name, k); }
                 }
+                for b in core.db.boxes().unwrap_or_default() {
+                    for n in b.module.iter().flat_map(|m| m.def.secrets.keys()) {
+                        let (dir, key) = (core.data.clone(), Core::secret_id(&b, n));
+                        let k = key.clone();
+                        if let Ok(Some(v)) = tokio::task::spawn_blocking(move || secrets::load(&dir, &k)).await { core.module_keys.lock().unwrap().insert(key, v); }
+                    }
+                }
                 core.changed();
                 // Saves from your other computers can arrive at any moment, so look every 15 minutes.
                 let me = core.clone();
@@ -1119,7 +1185,7 @@ pub fn run() {
             install_box, update_all, rollback_box, uninstall_box, launch_box, choose_file, launch_options,
             art_auto, art_search, art_images, art_set, module_enable, module_rpc, run_script,
             set_develop, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, backup_set, backup_now,
-            play_sound, set_sound, remove_shortcut, set_test_builds, app_check, app_update
+            play_sound, set_sound, remove_shortcut, set_test_builds, trust_box, module_delete, set_module_key, app_check, app_update
         ])
         .run(tauri::generate_context!())
         .expect("OpenClient couldn't start");

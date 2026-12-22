@@ -184,6 +184,10 @@ impl Core {
             }
         }
 
+        // Written only after the backup itself is safely written. Otherwise a sync that fails halfway
+        // would think that a deletion or a changed setting was already passed on.
+        let mut handled: Vec<(String, Vec<PathBuf>)> = vec![];
+        let mut later: Vec<(String, String)> = vec![];
         for b in self.db.boxes()? {
             let e = m.boxes.entry(b.id.clone()).or_default();
             e.name = b.name.clone();
@@ -207,8 +211,8 @@ impl Core {
             for (k, f) in &b.fetched { e.fetched.entry(k.clone()).and_modify(|x| x.merge(f)).or_insert_with(|| f.clone()); }
             for (k, i) in &b.backup_items { e.items.entry(k.clone()).and_modify(|x| x.merge(i)).or_insert_with(|| i.clone()); }
             let (play, last, fetched) = (e.playtime.clone(), e.last_played, e.fetched.clone());
-            self.db.set_setting(&meta, &serde_json::to_string(&(&s, &os)).map_err(|e| e.to_string())?)?;
-            let b = self.db.edit(&b.id, |b| {
+            let meta_after = serde_json::to_string(&(&s, &os)).map_err(|e| e.to_string())?;
+            let edited = self.db.edit(&b.id, |b| {
                 for (d, n) in play { let x = b.playtime.entry(d).or_default(); *x = (*x).max(n); }
                 b.last_played = b.last_played.max(last);
                 for (k, f) in fetched { b.fetched.entry(k).and_modify(|x| x.merge(&f)).or_insert(f); }
@@ -216,7 +220,10 @@ impl Core {
                 if shared(b) == mine { apply_shared(b, &s); }
                 if per_os(b) == mine_os { apply_os(b, &os); }
                 b.clone()
-            })?;
+            });
+            // Removed while we were busy, like a tile. The next sync picks that up.
+            let Ok(b) = edited else { continue };
+            later.push((meta, meta_after));
 
             for (kind, src) in &s.art {
                 if b.art_src.get(kind) == Some(src) && b.artwork.get(kind).is_some_and(|p| Path::new(p).exists()) { continue }
@@ -233,12 +240,16 @@ impl Core {
             let setting = format!("saves:{}", b.id);
             let mut known: Known = self.db.setting(&setting).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
             let backups = self.data.join("save-backups").join(&b.id);
+            let gone = format!("deleted:{}", b.id);
+            let deleted: Vec<PathBuf> = self.db.setting(&gone).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
             let limit = match self.backup_limit() { 0 => u64::MAX, mb => mb << 20 };
-            let r = sync_saves(&self.save_folders(&b), &mut known, &mut e.files, &mut e.items, &Job { store, backups: &backups, ignore: &ignore, limit, stop: &stop });
+            let r = sync_saves(&self.save_folders(&b), &mut known, &mut e.files, &mut e.items, &Job { store, backups: &backups, ignore: &ignore, limit, deleted: &deleted, stop: &stop });
+            // Something may have been deleted while we were busy. That's for the next round.
+            if r.is_ok() && !deleted.is_empty() { handled.push((gone, deleted)); }
             let chosen = e.items.clone();
-            self.db.edit(&b.id, |b| for (k, i) in chosen { b.backup_items.entry(k).and_modify(|x| x.merge(&i)).or_insert(i); })?;
+            let _ = self.db.edit(&b.id, |b| for (k, i) in chosen { b.backup_items.entry(k).and_modify(|x| x.merge(&i)).or_insert(i); });
             // Also remember what did work if something failed halfway.
-            self.db.set_setting(&setting, &serde_json::to_string(&known).map_err(|e| e.to_string())?)?;
+            later.push((setting, serde_json::to_string(&known).map_err(|e| e.to_string())?));
             match r {
                 Ok(r) => {
                     if r.up + r.down > 0 { self.log(&b.id, format!("Saves synced: {} to the backup, {} from it", r.up, r.down)); }
@@ -258,6 +269,11 @@ impl Core {
         m.device = Device { id: self.device.clone(), name: device_name(), os: OS.into() };
         m.saved_at = now();
         store.write(&m)?;
+        for (k, v) in later { self.db.set_setting(&k, &v)?; }
+        for (k, done) in handled {
+            let left: Vec<PathBuf> = self.db.setting(&k).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+            self.db.set_setting(&k, &serde_json::to_string(&left.into_iter().filter(|p| !done.contains(p)).collect::<Vec<_>>()).unwrap_or_default())?;
+        }
         if only.is_none() {
             all.retain(|d| d.device.id != self.device);
             all.push(m);

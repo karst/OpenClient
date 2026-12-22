@@ -18,7 +18,7 @@ const MATCH: Record<Filter, (b: Box) => boolean> = {
 };
 
 export function App() {
-  const { data, toast: note, offer, failed } = useStore();
+  const { data, toast: note, offer, question, failed } = useStore();
   const mode = useInput();
   const [query, setQuery] = useState(""), [filter, setFilter] = useState<Filter>("ALL"), [sort, setSort] = useState(0);
   const [gear, setGear] = useState<GearTab | null>(null), [restore, setRestore] = useState(false), [openBox, setOpenBox] = useState<{ id: string; tab: string } | null>(null), [focused, setFocused] = useState<string | null>(null);
@@ -104,6 +104,12 @@ export function App() {
             <Btn kind="main" data-first onClick={() => answer(true)}>Back it up</Btn>
           </div>
         </Dialog>
+      )}
+      {question && (
+        <Confirm title={question.title} yes={question.yes} onClose={() => question.answer(false)} onYes={() => question.answer(true)}>
+          <p>{question.text}</p>
+          {question.lines.length > 0 && <ul className="scroll max-h-48 text-sm break-all">{question.lines.map((l) => <li key={l}>{l}</li>)}</ul>}
+        </Confirm>
       )}
       {offer && (
         <Dialog wide title={`Run "${offer.title}"?`} onClose={() => set({ offer: null })}>
