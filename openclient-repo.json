@@ -81,6 +81,7 @@
         "entry": "prismlauncher/index.js",
         "permissions": [
           "process:spawn",
+          "library:shortcuts",
           "fs:instances_read",
           "fs:instances_write",
           "fs:other_read",

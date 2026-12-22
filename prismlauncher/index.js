@@ -15,7 +15,7 @@ const LOADERS = {
 };
 
 /** Everything the screen depends on. Change it, then call draw(). */
-const s = { instances: [], picked: "", mods: [], target: PACK, query: "", hits: null, busy: "", error: "", missing: [] };
+const s = { instances: [], picked: "", mods: [], target: PACK, query: "", hits: null, busy: "", error: "", missing: [], pinned: [] };
 
 const call = openclient.call;
 /** Shows a message while something runs, and the error if it fails. */
@@ -67,7 +67,16 @@ async function load() {
   s.instances = found.filter((x) => x.root === "instances" || !own.has(`${x.id}|${x.played}|${x.last}`)).sort((a, b) => b.last - a.last || a.name.localeCompare(b.name));
   if (!s.instances.some((i) => i.key === s.picked)) s.picked = s.instances[0]?.key ?? "";
   if (s.target !== PACK && !s.instances.some((i) => i.key === s.target)) s.target = PACK;
+  s.pinned = await call("library.pins", { ids: s.instances.map((i) => i.key) });
   await loadMods();
+}
+
+/** Puts an instance on OpenClient's main page, or takes it away. */
+async function togglePin(key) {
+  const i = s.instances.find((x) => x.key === key);
+  if (s.pinned.includes(key)) await call("library.unpin", { id: key });
+  else await call("library.pin", { id: key, title: i.name, subtitle: `Minecraft ${kind(i)}, in PrismLauncher`, args: startArgs(i) });
+  s.pinned = await call("library.pins", { ids: s.instances.map((x) => x.key) });
 }
 
 // ------------------------------------------------------------------ mods
@@ -159,16 +168,19 @@ async function installMod(id, inst, done = new Set()) {
 // ------------------------------------------------------------------ starting
 
 function play(key, how = "--launch") {
-  const i = s.instances.find((x) => x.key === key);
-  // Instances of another PrismLauncher on this computer need to be told where they live.
-  const where = i.root === "other" ? ["--dir", "{other}/.."] : [];
-  return call("process.launch", { args: [...where, how, i.id] });
+  return call("process.launch", { args: startArgs(s.instances.find((x) => x.key === key), how) });
 }
+
+function startArgs(i, how = "--launch") {
+  // Instances of another PrismLauncher on this computer need to be told where they live.
+  return [...(i.root === "other" ? ["--dir", "{other}/.."] : []), how, i.id];
+}
+const kind = (x) => [x.loaderName, x.version].filter(Boolean).join(" ");
 
 // ------------------------------------------------------------------ screen
 
 function draw() {
-  const i = current(), kind = (x) => [x.loaderName, x.version].filter(Boolean).join(" ");
+  const i = current();
   const status = [...(s.busy ? [{ type: "text", text: s.busy }] : []), ...(s.error ? [{ type: "text", text: `⚠ ${s.error}` }] : [])];
   const pick = (id, label, value, extra = [], list = s.instances) => ({ type: "select", id, label, value, options: [...extra, ...list.map((x) => ({ id: x.key, title: `${x.name} (${kind(x)})` }))] });
   // Only change mods where we're allowed to: in OpenClient's own PrismLauncher.
@@ -179,7 +191,7 @@ function draw() {
       { id: "instances", title: "Instances", blocks: [
         ...status,
         ...(s.instances.length ? [] : [{ type: "text", text: "No instances yet. Find a modpack in the Browse tab, or press Launch and make one in PrismLauncher. You need to sign in there with your Microsoft account once." }]),
-        { type: "list", id: "instance", items: s.instances.map((x) => ({ id: x.key, title: x.name, subtitle: `${kind(x)} · ${hours(x.played)}${x.root === "other" ? " · from your other PrismLauncher" : ""}`, action: "Play", more: [{ id: "mods", label: "Mods" }, { id: "edit", label: "Edit" }] })) },
+        { type: "list", id: "instance", items: s.instances.map((x) => ({ id: x.key, title: x.name, subtitle: `${kind(x)} · ${hours(x.played)}${x.root === "other" ? " · from your other PrismLauncher" : ""}`, action: "Play", more: [{ id: "pin", label: s.pinned.includes(x.key) ? "Remove from main page" : "Add to main page" }, { id: "mods", label: "Mods" }, { id: "edit", label: "Edit" }] })) },
         { type: "button", id: "reload", label: "Refresh" },
       ] },
       { id: "mods", title: "Mods", blocks: [
@@ -205,6 +217,7 @@ openclient.on("action", async ({ id, item, value, action }) => {
   if (s.busy) return;
   if (id === "instance") {
     if (action === "mods") { s.picked = item; return work("Reading mods...", loadMods); }
+    if (action === "pin") return work("", () => togglePin(item));
     return work("Starting...", () => play(item, action === "edit" ? "--show" : "--launch"));
   }
   if (id === "reload") return work("Reading instances...", load);

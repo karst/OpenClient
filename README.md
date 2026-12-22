@@ -1,11 +1,11 @@
 # OpenClient test modules
 
 Three modules to test [OpenClient](https://github.com/karst/OpenClient) with. In OpenClient, open the gear menu and add `karst/OpenClient@modules`.
-Then open a box, go to **Mods / Plugins**, read what the module wants to do, and turn it on.
+Then turn on what you want under **Modules** in the gear menu. It first shows what each module wants to do.
 
 | Module | What it does |
 |---|---|
-| **PrismLauncher** | Lists your Minecraft instances and starts them. Installs modpacks and mods from Modrinth, and turns mods on and off. |
+| **PrismLauncher** | Lists your Minecraft instances, starts them, and can put them on the main page. Installs modpacks and mods from Modrinth, and turns mods on and off. |
 | **OpenRCT2** | Installs plugins from openrct2plugins.org and parks from New Element. Lists parks on RCTgo and opens their page. |
 | **Retro sounds** | Replaces the menu sounds. An example of a module without code. |
 
