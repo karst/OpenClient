@@ -13,6 +13,7 @@ mod repos;
 mod rpc;
 mod runner;
 mod secrets;
+mod find;
 mod shortcuts;
 mod sounds;
 mod steamgriddb;
@@ -414,6 +415,10 @@ impl Core {
             }
             std::thread::spawn(move || child.wait());
             return Ok(());
+        }
+        if let Ok(b) = self.db.get(id) {
+            // With Wine or Proton the game sees other paths than we do.
+            if b.settings.runner == "native" && b.is_contained() { for line in find::fill(&b.data.find, &self.place(&b)) { self.log(id, line); } }
         }
         let started = self.db.get(id).and_then(|b| runner::launch(&b, &self.dir(id).current(), extra).map(|c| (b, c)));
         let (b, mut child) = started.inspect_err(|_| { self.running.lock().unwrap().remove(id); })?;

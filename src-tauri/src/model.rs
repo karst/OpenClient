@@ -191,7 +191,29 @@ pub struct Shortcut { pub parent: String, /** What the module itself calls it. *
 /// The "data" part of openclient-repo.json. {data} is the app's own data folder.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct DataDef { pub args: Vec<String>, pub env: BTreeMap<String, String> }
+pub struct DataDef {
+    pub args: Vec<String>, pub env: BTreeMap<String, String>,
+    /// Put `args` after everything else, for apps that want a file to open first.
+    pub args_last: bool,
+    pub find: Vec<FindDef>,
+}
+
+/// Files of another game that this app needs, and the setting in the app's own .ini file for where they are.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FindDef {
+    pub title: String,
+    /// Sets of files that must all be in the folder, best set first.
+    pub has: Vec<Vec<String>>,
+    /// The settings file, inside {data}.
+    pub file: String,
+    pub section: String,
+    pub key: String,
+    /// system -> older copies of the same settings file
+    pub before: BTreeMap<String, Vec<String>>,
+    /// system -> more folders to look in. Steam and GOG are always searched.
+    pub folders: BTreeMap<String, Vec<String>>,
+}
 
 /// One kind of thing to choose separately in the backup, like every world.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

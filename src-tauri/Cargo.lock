@@ -3009,6 +3009,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tempfile",
  "tokio",
+ "winreg",
  "zip",
 ]
 

@@ -15,6 +15,17 @@ If the project publishes snapshots in another repo, name it in `source.develop_r
 
 Without it, OpenClient tries the ways many apps listen to: `XDG_DATA_HOME` and friends on Linux, `APPDATA` and `LOCALAPPDATA` on Windows. The user can switch this off per app, so also list the usual folder after `{data}` in `paths` and `backup`.
 
+Does the app take a file to open, with options only after it? Then add `"args_last": true` to `data`.
+
+Does it need the files of another game? Then `data.find` fills in where they are, before the app starts. It looks in all Steam folders, in GOG's games and in `folders`, and never changes what's already filled in:
+
+```json
+"find": [{ "title": "My Game", "has": [["Data/main.dat"]], "file": "config.ini", "section": "general", "key": "game_path",
+           "before": { "windows": ["{documents}/MyGame/config.ini"] } }]
+```
+
+`has` lists sets of files that must be in the folder, best set first. `before` lists older settings files, to take over what the user chose there.
+
 `backup` says which files are saves, when the app keeps them outside its own folder or mixes them with downloads:
 
 ```json

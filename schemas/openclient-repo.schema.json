@@ -176,6 +176,60 @@
               "additionalProperties": {
                 "type": "string"
               }
+            },
+            "args_last": {
+              "type": "boolean",
+              "description": "Put args after everything else, for apps that want a file to open first"
+            },
+            "find": {
+              "type": "array",
+              "description": "Files of another game that this app needs. OpenClient looks for them and fills in where they are, in an .ini file in {data}.",
+              "items": {
+                "type": "object",
+                "required": [
+                  "title",
+                  "has",
+                  "file",
+                  "section",
+                  "key"
+                ],
+                "properties": {
+                  "title": {
+                    "type": "string"
+                  },
+                  "has": {
+                    "type": "array",
+                    "description": "Sets of files that must all be in the folder, best set first",
+                    "items": {
+                      "$ref": "#/$defs/list"
+                    }
+                  },
+                  "file": {
+                    "type": "string",
+                    "description": "Inside {data}, like config.ini"
+                  },
+                  "section": {
+                    "type": "string"
+                  },
+                  "key": {
+                    "type": "string"
+                  },
+                  "before": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "$ref": "#/$defs/list"
+                    },
+                    "description": "Per system: older copies of the same settings file"
+                  },
+                  "folders": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "$ref": "#/$defs/list"
+                    },
+                    "description": "Per system: more folders to look in"
+                  }
+                }
+              }
             }
           }
         }

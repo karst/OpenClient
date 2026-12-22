@@ -38,6 +38,7 @@ sha1 = "0.10"
 keyring = { version = "3", features = ["async-secret-service", "tokio", "crypto-rust"] }
 [target.'cfg(windows)'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
+winreg = "0.56"
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3", features = ["apple-native"] }
 

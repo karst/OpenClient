@@ -36,7 +36,7 @@ pub fn runners() -> Vec<Runner> {
     v
 }
 
-fn steam_dirs() -> Vec<PathBuf> {
+pub fn steam_dirs() -> Vec<PathBuf> {
     let Some(h) = std::env::var_os("HOME").map(PathBuf::from) else { return vec![] };
     [".local/share/Steam", ".steam/steam", ".var/app/com.valvesoftware.Steam/.local/share/Steam"]
         .iter().map(|p| h.join(p)).filter(|p| p.is_dir()).collect()
@@ -138,14 +138,17 @@ pub fn launch(b: &AppBox, dir: &Path, extra_args: &[String]) -> R<Child> {
     let data = dir.parent().unwrap_or(dir).join("data");
     let fill = |s: &str| s.replace("{data}", &data.to_string_lossy());
     if b.is_contained() || b.settings.args.contains("{data}") { fs::create_dir_all(&data).map_err(|e| format!("Can't make {}: {e}", data.display()))?; }
+    let own: Vec<String> = if b.is_contained() { b.data.args.iter().map(|a| fill(a)).collect() } else { vec![] };
+    if !b.data.args_last { cmd.args(&own); } else { cmd.args(extra_args); }
     if b.is_contained() {
-        cmd.args(b.data.args.iter().map(|a| fill(a)));
         cmd.envs(b.data.env.iter().map(|(k, v)| (k, fill(v))));
         // No instructions from a side repo? Then try the ways that most apps listen to.
         if b.data == Default::default() { for (k, v) in own_folders(OS, runner, &data) { let _ = fs::create_dir_all(&v); cmd.env(k, v); } }
     }
     let args = shell_words::split(&b.settings.args).map_err(|_| "The launch arguments have an unclosed quote.".to_string())?;
-    cmd.args(args.iter().map(|a| fill(a))).args(extra_args).envs(&b.settings.env);
+    cmd.args(args.iter().map(|a| fill(a))).envs(&b.settings.env);
+    // Some apps, like OpenRCT2, only accept options after the file they should open.
+    if !b.data.args_last { cmd.args(extra_args); } else { cmd.args(&own); }
     let cwd = if b.settings.cwd.trim().is_empty() {
         exe.parent().unwrap_or(dir).to_path_buf()
     } else {
