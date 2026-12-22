@@ -272,6 +272,7 @@ async function backup(g, on) {
 
 // ------------------------------------------------------------------ screen
 
+const LAST = (g) => `${g.name} isn't on this computer. If you don't have it anywhere else, this deletes your last copy. That can't be undone.`;
 const status = () => [...(s.busy ? [T(s.busy)] : []), ...(s.error ? [T(`⚠ ${s.error}`)] : []), ...(s.note ? [T(s.note)] : [])];
 const about = (g) => [g.kind, g.region, size(g.size), g.busy ? "copying..." : g.saved ? "in your backup" : "", g.here ? "" : "not on this computer"].filter(Boolean).join(" · ");
 const canPin = (g) => (s.pinned.includes(g.path) ? "Remove from main page" : "Add to main page");
@@ -290,8 +291,8 @@ function homeTabs() {
     ...(s.games.length ? [] : [T(`No GameCube or Wii games found in ${s.folder}.`)]),
     { type: "list", id: "game", items: shown.slice(0, 500).map((g) => ({
       id: g.path, title: g.name, subtitle: about(g), action: g.here ? "Play" : g.busy ? "" : "Download",
-      more: g.here ? [{ id: "edit", label: "Details" }, { id: "pin", label: canPin(g) }] : [],
-      ...(s.info.backup && !g.busy ? { on: g.saved, onLabel: "Back up" } : {}),
+      more: g.here ? [{ id: "edit", label: "Details" }, { id: "pin", label: canPin(g) }] : g.busy ? [] : [{ id: "forget", label: "Remove from backup", confirm: LAST(g) }],
+      ...(s.info.backup && g.here && !g.busy ? { on: g.saved, onLabel: "Back up" } : {}),
     })) },
     ...(s.hidden ? [T(`${count(s.hidden, "other file")} in this folder ${s.hidden === 1 ? "isn't" : "aren't"} a GameCube or Wii game.`)] : []),
     ...(saved.length ? [T(`${count(saved.length, "game")} in your backup, together ${size(saved.reduce((n, g) => n + g.size, 0))}. Never share that folder.`)] : []),
@@ -301,7 +302,7 @@ function homeTabs() {
 
 function gameTabs(g, back) {
   const c = g, tab = (id, title, blocks) => ({ id, title, blocks }), top = back ? [B("home", "‹ Back to games")] : [];
-  if (!c.here || !c.ini) return [tab("info", "Game", [...top, ...(c.here ? [] : [B("get", "Download from your backup", { main: true })]), ...status(), T(about(c))])];
+  if (!c.here || !c.ini) return [tab("info", "Game", [...top, ...(c.here || c.busy ? [] : [B("get", "Download from your backup", { main: true }), B("forget", "Remove from backup", { confirm: LAST(c) })]), ...status(), T(about(c))])];
   const locked = s.info.running ? [T("Dolphin is open. Close it to change something here.")] : [];
   const texturesOn = get(c.ini, "Video_Settings", "HiresTextures") === "True";
   return [
@@ -356,12 +357,14 @@ openclient.on("action", ({ id, item, value, action }) => {
     case "game":
       if (value !== undefined) return work("", () => backup(g, value));
       if (action === "pin") return work("", () => togglePin(g));
+      if (action === "forget") return work("", () => backup(g, false));
       if (action === "edit") return work("Reading...", async () => { if (s.cur?.path !== item) s.cur = null; await loadGame(item); s.view = "game"; });
       return g.here ? work("Starting...", () => start(item)) : work("", async () => { await call("games.get", { path: item }); await loadHome(); });
 
     case "play": return work("Starting...", () => start(c.path));
     case "pin": return work("", () => togglePin(c));
     case "get": return work("", async () => { await call("games.get", { path: c.path }); await loadHome(); await loadGame(c.path); });
+    case "forget": return work("", async () => { await backup(c, false); s.cur = null; s.view = "home"; });
     case "backup": return work("", async () => { await backup(c, value); await loadGame(c.path); });
     case "opt": return work("", () => change(c, (ini) => set(ini, name, key, value)));
 
