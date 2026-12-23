@@ -98,6 +98,7 @@ GitHub puts a build number inside the program (`OPENCLIENT_BUILD`). `updater.rs`
 | `src-tauri/src/backup.rs` | Connects sync to the rest |
 | `src-tauri/src/drive.rs` | The backup in Google Drive, without Google's app |
 | `src-tauri/src/updater.rs` | Updating OpenClient itself |
+| `src-tauri/src/steam.rs` | Adds OpenClient to your Steam library |
 | `src-tauri/src/sounds.rs` | Menu sounds |
 | `src-tauri/src/rpc.rs` | What modules may do |
 | `src-tauri/src/modnet.rs` | Downloads by modules |

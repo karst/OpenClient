@@ -18,6 +18,7 @@ mod find;
 mod games;
 mod shortcuts;
 mod sounds;
+mod steam;
 mod steamgriddb;
 mod sync;
 mod twins;
@@ -99,6 +100,7 @@ impl Core {
     }
 
     fn test_builds(&self) -> bool { self.db.setting("test_builds").as_deref() == Some("1") }
+    fn in_steam(&self) -> bool { self.db.setting("in_steam").as_deref() == Some("1") }
     fn sound_on(&self) -> bool { self.db.setting("sound_on").as_deref() != Some("0") }
     fn volume(&self) -> u8 { self.db.setting("sound_volume").and_then(|v| v.parse().ok()).unwrap_or(70) }
     fn auto_check(&self) -> bool { self.db.setting("check_on_start").as_deref() != Some("0") }
@@ -567,6 +569,7 @@ fn get_state(c: St) -> R<Value> {
         "libraries": c.libraries(), "libraryDefault": c.default_library(),
         "syncing": *c.sync_step.lock().unwrap(), "backupLimit": c.backup_limit(), "backupKeys": c.backs_up_keys(), "containedChoice": c.db.setting("contained_choice").as_deref() == Some("ask"),
         "sound": { "on": c.sound_on(), "volume": c.volume(), "set": c.db.setting("sound_set").unwrap_or_default() },
+        "steam": { "on": c.in_steam(), "found": steam::found() },
         "backup": { "folder": c.backup_folder().map(|f| if c.on_drive() { drive::PLACE.into() } else { f.to_string_lossy().to_string() }), "google": { "ready": drive::app_id().is_some(), "account": c.db.setting("google_account").filter(|a| !a.is_empty()) }, "last": c.db.setting("last_sync").and_then(|s| serde_json::from_str::<Value>(&s).ok()) },
         "app": {
             "version": updater::current().unwrap_or_else(|| concat!("v", env!("CARGO_PKG_VERSION"), ", built from source").into()),
@@ -1268,6 +1271,15 @@ async fn set_test_builds(c: St<'_>, on: bool) -> R<()> {
     c.check_app().await
 }
 
+/// Adds OpenClient to your Steam library, or takes it out. The setting only changes if that worked.
+#[tauri::command]
+fn set_in_steam(c: St, on: bool) -> R<()> {
+    steam::apply(on)?;
+    c.db.set_setting("in_steam", if on { "1" } else { "0" })?;
+    c.changed();
+    Ok(())
+}
+
 #[tauri::command]
 async fn app_check(c: St<'_>) -> R<()> { c.check_app().await }
 
@@ -1355,6 +1367,9 @@ pub fn run() {
                 for b in &used { core.db.edit(&b.id, |b| b.contained = Some(false))?; }
                 core.db.set_setting("contained_choice", if used.is_empty() { "done" } else { "ask" })?;
             }
+            // You may have moved OpenClient, or switched to another Steam account.
+            // A source build stays out of it, or Steam would start that one from then on.
+            if core.in_steam() && !cfg!(debug_assertions) { std::thread::spawn(|| steam::apply(true)); }
             core.join_twins();
             app.manage(core.clone());
 
@@ -1405,7 +1420,7 @@ pub fn run() {
             install_box, update_all, rollback_box, uninstall_box, launch_box, choose_file, launch_options,
             art_auto, art_search, art_images, art_set, module_enable, module_rpc, run_script,
             set_develop, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, backup_set, backup_now, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,
-            play_sound, set_sound, remove_shortcut, set_test_builds, trust_box, module_delete, set_module_key, agree_own_games, app_check, app_update
+            play_sound, set_sound, remove_shortcut, set_test_builds, set_in_steam, trust_box, module_delete, set_module_key, agree_own_games, app_check, app_update
         ])
         .run(tauri::generate_context!())
         .expect("OpenClient couldn't start");

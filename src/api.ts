@@ -39,6 +39,7 @@ export type State = { boxes: Box[]; repos: Repo[]; os: string; keys: { sgdb: boo
   syncing: SyncStep; backupLimit: number; backupKeys: boolean; containedChoice: boolean;
   libraries: { id: string; path: string }[]; libraryDefault: string;
   sound: { on: boolean; volume: number; set: string };
+  steam: { on: boolean; found: boolean };
   /** folder is DRIVE when it goes to your Google account. */
   backup: { folder: string | null; last: SyncStatus | null; google: { ready: boolean; account: string | null } };
   app: { version: string; tests: boolean; canUpdate: boolean; byHand: boolean; update: { tag: string; size: number; page: string } | null };
@@ -101,6 +102,7 @@ export const api = {
   trust: (id: string) => invoke<void>("trust_box", { id }),
   removeShortcut: (id: string) => invoke<void>("remove_shortcut", { id }),
   setTestBuilds: (on: boolean) => invoke<void>("set_test_builds", { on }),
+  setInSteam: (on: boolean) => invoke<void>("set_in_steam", { on }),
   appCheck: () => invoke<void>("app_check"),
   appUpdate: () => invoke<void>("app_update"),
   rollback: (id: string) => invoke<void>("rollback_box", { id }),
