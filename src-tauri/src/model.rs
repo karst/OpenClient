@@ -188,7 +188,7 @@ pub struct AppBox {
     pub backup: BackupDef,
     /// Files that the module downloaded: "folder/path" -> where from
     pub fetched: BTreeMap<String, Timed<Fetched>>,
-    /// Use its own controller layout from Steam, see steam.rs. Only for this computer.
+    /// Use its own controller layout from Steam, see layouts.rs. Only for this computer.
     pub own_layout: bool,
     /// Keep the app's files in its own folder? None = yes, the normal choice.
     pub contained: Option<bool>,

@@ -97,6 +97,7 @@ function AppTab({ data }: { data: State }) {
   const [job, setJob] = useState("");
   const p = progress.openclient, pct = p?.total ? Math.round((p.done / p.total) * 100) : 0;
   const check = async () => { setJob("check"); if (await attempt(api.appCheck().then(() => true))) toast("Checked for a new OpenClient"); setJob(""); };
+  const steam = async (on: boolean) => { if (await attempt(api.setInSteam(on).then(() => true))) toast(on ? "Added. Restart Steam to see it." : "Removed. Restart Steam to see the change."); };
   const go = async () => { setJob("update"); await attempt(api.appUpdate()); setJob(""); };
   return (
     <>
@@ -105,6 +106,9 @@ function AppTab({ data }: { data: State }) {
         {update && <Btn kind="main" disabled={!!job} onClick={go}>{job === "update" && !byHand ? `Downloading ${pct}%` : byHand ? "Open the download page" : `Update and restart (${size(update.size)})`}</Btn>}
       </Row>
       {canUpdate && <Row title="Test versions" hint="Also offer builds of unfinished work. You get new things first, but they can break. Turn it off to go back to normal builds from the next one on."><Toggle label="Test versions" on={data.app.tests} onChange={(on) => attempt(api.setTestBuilds(on))} /></Row>}
+      <Row title="Show in Steam" hint={data.steam.found || data.steam.on ? "Adds OpenClient to your Steam library as a non-Steam game, with its own artwork. Turn this off to remove it, because OpenClient puts it back if you delete it in Steam." : "Steam wasn't found on this computer. Log in to Steam once, then come back."}>
+        {(data.steam.found || data.steam.on) && <Toggle label="Show in Steam" on={data.steam.on} onChange={steam} />}
+      </Row>
       <p className="mt-3 text-sm text-dim">{!canUpdate ? "Get the new code with git, then build it again." : byHand ? "You installed OpenClient as a system package, so download the new .deb and install it the same way." : "OpenClient closes, replaces itself and starts again. Your apps and settings stay."}</p>
     </>
   );

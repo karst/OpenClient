@@ -77,7 +77,7 @@ Google wants every app to have its own ID, and doesn't allow that ID in open-sou
 
 ## Controller layouts through Steam
 
-Steam ties a controller layout to an entry in its library. Start everything from OpenClient, and it all shares OpenClient's layout. With *Own controller layout* on, an app gets its own entry. OpenClient asks Steam to add it (`steam://addnonsteamgame`, what SteamOS's own "Add to Steam" does), reads which number it got, and asks for that layout while you play (`steam://forceinputappid/<number>`, and `0` afterwards). It never writes Steam's files. The entry also works by itself: it starts OpenClient with `--play <app>`, which closes again when you're done. (`steam.rs`)
+Steam ties a controller layout to an entry in its library. Start everything from OpenClient, and it all shares OpenClient's layout. With *Own controller layout* on, an app gets its own entry. OpenClient asks Steam to add it (`steam://addnonsteamgame`, what SteamOS's own "Add to Steam" does), reads which number it got, and asks for that layout while you play (`steam://forceinputappid/<number>`, and `0` afterwards). For this it only reads Steam's files. The entry also works by itself: it starts OpenClient with `--play <app>`, which closes again when you're done. (`layouts.rs`)
 
 ## How OpenClient updates itself
 
@@ -102,7 +102,8 @@ GitHub puts a build number inside the program (`OPENCLIENT_BUILD`). `updater.rs`
 | `src-tauri/src/backup.rs` | Connects sync to the rest |
 | `src-tauri/src/drive.rs` | The backup in Google Drive, without Google's app |
 | `src-tauri/src/updater.rs` | Updating OpenClient itself |
-| `src-tauri/src/steam.rs` | Controller layouts per app |
+| `src-tauri/src/steam.rs` | Adds OpenClient to your Steam library |
+| `src-tauri/src/layouts.rs` | Controller layouts per app |
 | `src-tauri/src/sounds.rs` | Menu sounds |
 | `src-tauri/src/rpc.rs` | What modules may do |
 | `src-tauri/src/modnet.rs` | Downloads by modules |

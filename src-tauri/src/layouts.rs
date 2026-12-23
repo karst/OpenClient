@@ -1,0 +1,165 @@
+//! A controller layout per app, when you use OpenClient through Steam.
+//!
+//! Steam ties a layout to an entry in its library. Everything you start from OpenClient would share OpenClient's.
+//! So an app that needs its own gets its own entry: Steam adds that itself, the same way as SteamOS's "Add to Steam".
+//! When you play, we ask Steam to use the layout of that entry, and afterwards to go back to choosing by itself.
+//! Here we only read Steam's files. steam.rs can write them, to put OpenClient itself in your library.
+
+use crate::{find, model::*, runner, steam, Core, R};
+use std::{fs, path::Path, process::{Command, Stdio}, sync::Arc, time::Duration};
+
+/// Remembers that we changed the layout, in case OpenClient closes before the game does.
+const FORCED: &str = "steam_layout_forced";
+
+/// One entry of yours in Steam's library.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Entry { id: u32, name: String, exe: String, options: String }
+
+/// The games in one shortcuts.vdf.
+fn parse(data: &[u8]) -> Vec<Entry> {
+    let text = |g: &steam::Map, key: &str| match steam::get(g, key) { Some(steam::Val::Text(t)) => String::from_utf8_lossy(t).into_owned(), _ => String::new() };
+    steam::read(data).unwrap_or_default().iter().map(|g| Entry { id: steam::id_of(g).unwrap_or(0), name: text(g, "appname"), exe: text(g, "exe"), options: text(g, "launchoptions") }).collect()
+}
+
+/// The entry for this app: the one we asked for, one you made for its program, or one with the same name.
+fn pick(all: &[Entry], id: &str, program: Option<&Path>, name: &str) -> Option<u32> {
+    let program = program.map(|p| p.to_string_lossy().into_owned());
+    let ours = |e: &&Entry| format!("{} {}", e.exe, e.options).split(['"', ' ']).filter(|w| !w.is_empty()).collect::<Vec<_>>().windows(2).any(|w| w == ["--play", id]);
+    all.iter().filter(|e| e.id != 0).find(ours)
+        .or_else(|| all.iter().filter(|e| e.id != 0).find(|e| program.as_ref().is_some_and(|p| e.exe.trim_matches('"').eq_ignore_ascii_case(p))))
+        .or_else(|| all.iter().filter(|e| e.id != 0).find(|e| e.name.trim().eq_ignore_ascii_case(name.trim())))
+        .map(|e| e.id)
+}
+
+fn entries() -> Vec<Entry> {
+    find::steam_folders().iter().flat_map(|s| fs::read_dir(s.join("userdata")).into_iter().flatten().flatten())
+        .filter_map(|u| fs::read(u.path().join("config/shortcuts.vdf")).ok()).flat_map(|d| parse(&d)).collect()
+}
+
+/// Asking Steam something while it's closed would start it, so check first.
+#[cfg(target_os = "linux")]
+fn running() -> bool {
+    fs::read_dir("/proc").into_iter().flatten().flatten().any(|p| fs::read_to_string(p.path().join("comm")).is_ok_and(|c| c.trim() == "steam"))
+}
+#[cfg(windows)]
+fn running() -> bool {
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+    RegKey::predef(HKEY_CURRENT_USER).open_subkey("Software\\Valve\\Steam\\ActiveProcess").and_then(|k| k.get_value::<u32, _>("pid")).is_ok_and(|p| p != 0)
+}
+#[cfg(not(any(windows, target_os = "linux")))]
+fn running() -> bool { false }
+
+fn ask(url: &str) -> R<()> {
+    if OS != "linux" { return crate::open_url(url) }
+    let mut c = Command::new("steam");
+    runner::clean_env(&mut c);
+    // Steam gives what it starts its own libraries. Its own launcher doesn't want those.
+    c.arg(url).env_remove("LD_PRELOAD").env_remove("LD_LIBRARY_PATH").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    match c.spawn() {
+        Ok(mut child) => { std::thread::spawn(move || child.wait()); Ok(()) }
+        Err(_) => crate::open_url(url), // Steam from Flatpak
+    }
+}
+
+/// Makes a file that starts this app through OpenClient, and hands it to Steam.
+fn add(b: &AppBox, dir: &Path) -> R<()> {
+    let me = std::env::var_os("APPIMAGE").map(Into::into).or_else(|| std::env::current_exe().ok()).ok_or("Can't find OpenClient itself.")?;
+    let clean = |s: &str| s.chars().filter(|c| !c.is_control()).collect::<String>();
+    let quoted = clean(&me.to_string_lossy()).replace('\\', "\\\\").replace('"', "\\\"").replace('`', "\\`").replace('$', "\\$").replace('%', "%%");
+    let icon = b.artwork.get("icon").or(b.artwork.get("grid")).map(|p| format!("Icon={}\n", clean(p))).unwrap_or_default();
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let file = dir.join(format!("{}.desktop", b.id));
+    fs::write(&file, format!("[Desktop Entry]\nType=Application\nName={}\nExec=\"{quoted}\" --play {}\n{icon}Categories=Game;\n", clean(&b.name), b.id)).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    { use std::os::unix::fs::PermissionsExt; let _ = fs::set_permissions(&file, fs::Permissions::from_mode(0o755)); }
+    // Steam only accepts this when this file exists, so that a web page can't add things.
+    fs::OpenOptions::new().create(true).append(true).open("/tmp/addnonsteamgamefile").map_err(|e| format!("Can't ask Steam: {e}"))?;
+    let path: String = file.to_string_lossy().bytes().map(|c| if c.is_ascii_alphanumeric() || b"-_.~".contains(&c) { (c as char).to_string() } else { format!("%{c:02X}") }).collect();
+    ask(&format!("steam://addnonsteamgame/{path}"))
+}
+
+impl Core {
+    fn steam_entry(&self, b: &AppBox) -> Option<u32> {
+        let app = self.dir(&b.id).current();
+        let program = b.settings.executable.as_ref().or(b.installed.as_ref().and_then(|i| i.executable.as_ref())).map(|x| app.join(x));
+        pick(&entries(), &b.id, program.as_deref(), &b.name)
+    }
+
+    /// Gives an app its own layout. Adds it to Steam if it isn't there yet.
+    pub async fn own_layout(&self, id: &str, on: bool) -> R<()> {
+        let b = self.db.get(id)?;
+        if on && self.steam_entry(&b).is_none() {
+            if entries().is_empty() && find::steam_folders().iter().all(|s| !s.is_dir()) { return Err("Steam isn't on this computer.".into()) }
+            if OS != "linux" { return Err(format!("Steam doesn't know {0} yet. In Steam, choose Games > Add a Non-Steam Game, add {0}, and give it the name \"{0}\". Then turn this on again.", b.name)) }
+            if !running() { return Err("Start Steam first. OpenClient then adds this app to it.".into()) }
+            add(&b, &self.data.join("steam"))?;
+            let mut there = false;
+            for _ in 0..30 {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                if self.steam_entry(&b).is_some() { there = true; break }
+            }
+            if !there { return Err(format!("Steam didn't add {0}. In Desktop Mode, choose Games > Add a Non-Steam Game in Steam, add something with the name \"{0}\", and turn this on again.", b.name)) }
+        }
+        self.db.edit(id, |b| b.own_layout = on)?;
+        self.changed();
+        Ok(())
+    }
+
+    /// Just before an app starts. `tile` has its own layout if you gave it one, otherwise the app's counts.
+    pub fn use_layout(&self, app: &AppBox, tile: Option<&str>) -> bool {
+        let tile = tile.and_then(|t| self.db.get(t).ok()).filter(|t| t.own_layout);
+        let Some(b) = tile.as_ref().or(Some(app)).filter(|b| b.own_layout) else { return false };
+        if !running() { return false }
+        let Some(id) = self.steam_entry(b) else { self.log(&app.id, format!("Steam no longer has an entry for {}, so it keeps the layout of OpenClient", b.name)); return false };
+        let ok = ask(&format!("steam://forceinputappid/{id}")).is_ok();
+        if ok { let _ = self.db.set_setting(FORCED, "1"); self.log(&app.id, format!("Asked Steam for the controller layout of {}", b.name)); }
+        ok
+    }
+
+    /// Lets Steam choose the layout itself again.
+    pub fn free_layout(&self) {
+        if self.db.setting(FORCED).as_deref() != Some("1") { return }
+        if running() { let _ = ask("steam://forceinputappid/0"); }
+        let _ = self.db.set_setting(FORCED, "");
+    }
+
+    /// Steam started OpenClient for one app: "--play <id>". Closes OpenClient again when you're done.
+    pub async fn play_now(self: &Arc<Self>, id: &str) -> R<()> {
+        let b = self.db.get(id).map_err(|_| "Steam wants to start something that isn't in OpenClient anymore.")?;
+        let tile = b.shortcut.is_some().then(|| id.to_string());
+        let (app, args) = self.target_of(b)?;
+        if !app.trusted { return Err(format!("Start {} once from here first.", app.name)) }
+        self.sync_before_play(&app.id).await;
+        *self.quit_after.lock().unwrap() = Some(app.id.clone());
+        self.launch(&app.id, &args, tile).inspect_err(|_| *self.quit_after.lock().unwrap() = None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(list: &[(u32, &str, &str, &str)]) -> Vec<u8> {
+        let mut d = b"\x00shortcuts\x00".to_vec();
+        for (i, (id, name, exe, opt)) in list.iter().enumerate() {
+            d.extend(format!("\x00{i}\x00\x02appid\x00").bytes());
+            d.extend(id.to_le_bytes());
+            d.extend(format!("\x01AppName\x00{name}\x00\x01Exe\x00{exe}\x00\x01LaunchOptions\x00{opt}\x00\x02IsHidden\x00\x00\x00\x00\x00\x00tags\x00\x010\x00fav\x00\x08\x08").bytes());
+        }
+        d.extend(b"\x08\x08");
+        d
+    }
+
+    #[test]
+    fn finds_an_app_in_steams_list() {
+        let all = parse(&file(&[(4_000_000_001, "Dolphin", "\"/x/dolphin\"", ""), (4_000_000_002, "Mine", "\"/home/deck/OpenClient.AppImage\"", "--play a--b"), (4_000_000_003, "Other", "\"/home/deck/OpenClient.AppImage\"", "--play a--b--c")]));
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[1], Entry { id: 4_000_000_002, name: "Mine".into(), exe: "\"/home/deck/OpenClient.AppImage\"".into(), options: "--play a--b".into() });
+        assert_eq!(pick(&all, "a--b", None, "Dolphin"), Some(4_000_000_002), "the one we asked for");
+        assert_eq!(pick(&all, "a--b--c", None, ""), Some(4_000_000_003), "not one that only starts the same");
+        assert_eq!(pick(&all, "z", Some(Path::new("/x/dolphin")), "?"), Some(4_000_000_001));
+        assert_eq!(pick(&all, "z", None, "dolphin "), Some(4_000_000_001));
+        assert_eq!(pick(&all, "z", None, "Nope"), None);
+        assert!(parse(b"").is_empty() && parse(b"\x00shortcuts\x00\x00").is_empty() && parse(&file(&[(1, "a", "b", "c")])[..30]).is_empty());
+    }
+}

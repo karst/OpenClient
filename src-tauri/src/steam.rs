@@ -1,197 +1,347 @@
-//! A controller layout per app, when you use OpenClient through Steam.
+//! Puts OpenClient itself in your Steam library, as a "non-Steam game" with its own artwork.
 //!
-//! Steam ties a layout to an entry in its library. Everything you start from OpenClient would share OpenClient's.
-//! So an app that needs its own gets its own entry: Steam adds that itself, the same way as SteamOS's "Add to Steam".
-//! When you play, we ask Steam to use the layout of that entry, and afterwards to go back to choosing by itself.
-//! We only read Steam's files and never write them.
+//! Steam keeps those games in one small file per account, and their pictures in a folder beside it:
+//!
+//!   <Steam>/userdata/<account>/config/shortcuts.vdf
+//!   <Steam>/userdata/<account>/config/grid/<number>p.jpg, <number>_hero.jpg, ...
+//!
+//! That file also holds every other game you added by hand, so we're careful with it: we keep a copy from
+//! before our first change, and if there's anything in it that we don't understand, we leave it alone.
+//! Steam reads the file when it starts. That's why a change only shows up after restarting Steam.
 
-use crate::{find, model::*, runner, Core, R};
-use std::{fs, path::Path, process::{Command, Stdio}, sync::Arc, time::Duration};
+use crate::model::OS;
+use std::{fs, path::{Path, PathBuf}};
 
-/// Remembers that we changed the layout, in case OpenClient closes before the game does.
-const FORCED: &str = "steam_layout_forced";
+type R<T> = Result<T, String>;
 
-/// One entry of yours in Steam's library.
-#[derive(Clone, Debug, Default, PartialEq)]
-struct Entry { id: u32, name: String, exe: String, options: String }
+const NAME: &str = "OpenClient";
+/// Steam knows every non-Steam game by a number, and finds its pictures with it. We always use the same one,
+/// so the entry is still ours after you move OpenClient. The highest bit is what marks a non-Steam game.
+const ID: u32 = 0x8000_0000 | 0x4f43_4c54; // "OCLT"
 
-/// Reads shortcuts.vdf. Each piece is a kind (0 = group, 1 = text, 2 = number, 8 = end of the group), a name and a value.
-fn parse(data: &[u8]) -> Vec<Entry> {
-    let mut at = 0;
-    let text = |at: &mut usize| -> Option<String> {
-        let end = *at + data.get(*at..)?.iter().position(|b| *b == 0)?;
-        let s = String::from_utf8_lossy(&data[*at..end]).into_owned();
-        *at = end + 1;
-        Some(s)
-    };
-    let (mut out, mut depth, mut now) = (vec![], 0, Entry::default());
-    let mut step = || -> Option<()> {
-        let kind = *data.get(at)?;
-        at += 1;
-        if kind == 8 {
-            if depth == 2 { out.push(std::mem::take(&mut now)); }
-            depth -= 1;
-            return (depth > 0).then_some(());
+/// What comes after the number in the file name, and the picture itself. They're built into the program.
+const ART: [(&str, &str, &[u8]); 5] = [
+    ("p", "jpg", include_bytes!("../steam/grid.jpg")),
+    ("", "jpg", include_bytes!("../steam/wide.jpg")),
+    ("_hero", "jpg", include_bytes!("../steam/hero.jpg")),
+    ("_logo", "png", include_bytes!("../steam/logo.png")),
+    ("_icon", "png", include_bytes!("../steam/icon.png")),
+];
+
+// ---------------------------------------------------------------- the file format
+
+/// Steam's "binary VDF". Every value is: one byte for the type, its name, a zero, and then the value.
+/// Names and texts stay plain bytes, so odd characters in someone's game titles come out exactly as they went in.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Val { Map(Map), Text(Vec<u8>), Int(u32), Long(u64) }
+pub type Map = Vec<(Vec<u8>, Val)>;
+
+fn take<'a>(b: &mut &'a [u8], n: usize) -> Option<&'a [u8]> { let (x, rest) = b.split_at_checked(n)?; *b = rest; Some(x) }
+fn text(b: &mut &[u8]) -> Option<Vec<u8>> { let n = b.iter().position(|c| *c == 0)?; let t = take(b, n)?.to_vec(); take(b, 1)?; Some(t) }
+
+fn read_map(b: &mut &[u8], depth: u32) -> Option<Map> {
+    if depth > 16 { return None }
+    let mut out = vec![];
+    loop {
+        let kind = take(b, 1)?[0];
+        if kind == 8 { return Some(out) } // the end of this group
+        let key = text(b)?;
+        out.push((key, match kind {
+            0 => Val::Map(read_map(b, depth + 1)?),
+            1 => Val::Text(text(b)?),
+            2 => Val::Int(u32::from_le_bytes(take(b, 4)?.try_into().ok()?)),
+            7 => Val::Long(u64::from_le_bytes(take(b, 8)?.try_into().ok()?)),
+            _ => return None,
+        }));
+    }
+}
+
+fn write_map(m: &Map, out: &mut Vec<u8>) {
+    for (key, v) in m {
+        out.push(match v { Val::Map(_) => 0, Val::Text(_) => 1, Val::Int(_) => 2, Val::Long(_) => 7 });
+        out.extend(key);
+        out.push(0);
+        match v {
+            Val::Map(m) => write_map(m, out),
+            Val::Text(t) => { out.extend(t); out.push(0); }
+            Val::Int(n) => out.extend(n.to_le_bytes()),
+            Val::Long(n) => out.extend(n.to_le_bytes()),
         }
-        let name = text(&mut at)?.to_lowercase();
-        match kind {
-            0 => depth += 1,
-            1 => {
-                let v = text(&mut at)?;
-                if depth == 2 { match name.as_str() { "appname" => now.name = v, "exe" => now.exe = v, "launchoptions" => now.options = v, _ => {} } }
-            }
-            2 => {
-                let n = u32::from_le_bytes(data.get(at..at + 4)?.try_into().ok()?);
-                at += 4;
-                if depth == 2 && name == "appid" { now.id = n; }
-            }
-            _ => return None, // something new. Stop, and use what we have.
-        }
-        Some(())
-    };
-    while step().is_some() {}
+    }
+    out.push(8);
+}
+
+/// The games in the file. None = something in it is new to us, so we shouldn't write it back.
+pub fn read(file: &[u8]) -> Option<Vec<Map>> {
+    if file.is_empty() { return Some(vec![]) }
+    let mut rest = file;
+    let root = read_map(&mut rest, 0)?;
+    // The real test: does writing it again give exactly the same file?
+    let mut again = vec![];
+    write_map(&root, &mut again);
+    if again != file { return None }
+    let [(key, Val::Map(games))] = &root[..] else { return None };
+    if !key.eq_ignore_ascii_case(b"shortcuts") { return None }
+    games.iter().map(|(_, g)| match g { Val::Map(m) => Some(m.clone()), _ => None }).collect()
+}
+
+fn write(games: Vec<Map>) -> Vec<u8> {
+    let list = games.into_iter().enumerate().map(|(i, g)| (i.to_string().into_bytes(), Val::Map(g))).collect();
+    let mut out = vec![];
+    write_map(&vec![(b"shortcuts".to_vec(), Val::Map(list))], &mut out);
     out
 }
 
-/// The entry for this app: the one we asked for, one you made for its program, or one with the same name.
-fn pick(all: &[Entry], id: &str, program: Option<&Path>, name: &str) -> Option<u32> {
-    let program = program.map(|p| p.to_string_lossy().into_owned());
-    let ours = |e: &&Entry| format!("{} {}", e.exe, e.options).split(['"', ' ']).filter(|w| !w.is_empty()).collect::<Vec<_>>().windows(2).any(|w| w == ["--play", id]);
-    all.iter().filter(|e| e.id != 0).find(ours)
-        .or_else(|| all.iter().filter(|e| e.id != 0).find(|e| program.as_ref().is_some_and(|p| e.exe.trim_matches('"').eq_ignore_ascii_case(p))))
-        .or_else(|| all.iter().filter(|e| e.id != 0).find(|e| e.name.trim().eq_ignore_ascii_case(name.trim())))
-        .map(|e| e.id)
+/// Steam isn't consistent about capitals ("AppName", "appname"), so we don't care about them.
+pub fn get<'a>(m: &'a Map, key: &str) -> Option<&'a Val> { m.iter().find(|(k, _)| k.eq_ignore_ascii_case(key.as_bytes())).map(|(_, v)| v) }
+fn set(m: &mut Map, key: &str, v: Val) {
+    match m.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case(key.as_bytes())) { Some(x) => x.1 = v, None => m.push((key.as_bytes().to_vec(), v)) }
+}
+pub fn id_of(m: &Map) -> Option<u32> { match get(m, "appid") { Some(Val::Int(n)) if *n != 0 => Some(*n), _ => None } }
+
+// ---------------------------------------------------------------- adding and removing
+
+fn quoted(p: &Path) -> Val { Val::Text(format!("\"{}\"", p.display()).into_bytes()) }
+
+/// Does this entry start OpenClient itself? Apps with their own controller layout start it too, but with "--play". See layouts.rs.
+fn starts(m: &Map, exe: &Path) -> bool {
+    if matches!(get(m, "launchoptions"), Some(Val::Text(t)) if String::from_utf8_lossy(t).contains("--play ")) { return false }
+    let Some(Val::Text(t)) = get(m, "exe") else { return false };
+    let (a, b) = (String::from_utf8_lossy(t).trim_matches('"').to_string(), exe.to_string_lossy());
+    if OS == "windows" { a.replace('/', "\\").eq_ignore_ascii_case(&b) } else { a == b }
 }
 
-fn entries() -> Vec<Entry> {
-    find::steam_folders().iter().flat_map(|s| fs::read_dir(s.join("userdata")).into_iter().flatten().flatten())
-        .filter_map(|u| fs::read(u.path().join("config/shortcuts.vdf")).ok()).flat_map(|d| parse(&d)).collect()
+/// Saves under another name first, so a power cut can't leave half a file.
+fn save(file: &Path, data: &[u8]) -> R<()> {
+    let bad = |e: std::io::Error| format!("Can't write {}: {e}", file.display());
+    let mut tmp = file.as_os_str().to_owned();
+    tmp.push(".openclient-tmp");
+    fs::write(&tmp, data).map_err(bad)?;
+    fs::rename(&tmp, file).map_err(|e| { let _ = fs::remove_file(&tmp); bad(e) })
 }
 
-/// Asking Steam something while it's closed would start it, so check first.
-#[cfg(target_os = "linux")]
-fn running() -> bool {
-    fs::read_dir("/proc").into_iter().flatten().flatten().any(|p| fs::read_to_string(p.path().join("comm")).is_ok_and(|c| c.trim() == "steam"))
-}
-#[cfg(windows)]
-fn running() -> bool {
-    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
-    RegKey::predef(HKEY_CURRENT_USER).open_subkey("Software\\Valve\\Steam\\ActiveProcess").and_then(|k| k.get_value::<u32, _>("pid")).is_ok_and(|p| p != 0)
-}
-#[cfg(not(any(windows, target_os = "linux")))]
-fn running() -> bool { false }
-
-fn ask(url: &str) -> R<()> {
-    if OS != "linux" { return crate::open_url(url) }
-    let mut c = Command::new("steam");
-    runner::clean_env(&mut c);
-    // Steam gives what it starts its own libraries. Its own launcher doesn't want those.
-    c.arg(url).env_remove("LD_PRELOAD").env_remove("LD_LIBRARY_PATH").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    match c.spawn() {
-        Ok(mut child) => { std::thread::spawn(move || child.wait()); Ok(()) }
-        Err(_) => crate::open_url(url), // Steam from Flatpak
-    }
+fn load(config: &Path) -> R<(PathBuf, Vec<u8>, Vec<Map>)> {
+    let file = config.join("shortcuts.vdf");
+    let old = match fs::read(&file) {
+        Ok(d) => d,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
+        Err(e) => return Err(format!("Can't read {}: {e}", file.display())),
+    };
+    let games = read(&old).ok_or("Steam's list of non-Steam games looks different than expected, so OpenClient left it alone. You can still add OpenClient by hand in Steam.")?;
+    Ok((file, old, games))
 }
 
-/// Makes a file that starts this app through OpenClient, and hands it to Steam.
-fn add(b: &AppBox, dir: &Path) -> R<()> {
-    let me = std::env::var_os("APPIMAGE").map(Into::into).or_else(|| std::env::current_exe().ok()).ok_or("Can't find OpenClient itself.")?;
-    let clean = |s: &str| s.chars().filter(|c| !c.is_control()).collect::<String>();
-    let quoted = clean(&me.to_string_lossy()).replace('\\', "\\\\").replace('"', "\\\"").replace('`', "\\`").replace('$', "\\$").replace('%', "%%");
-    let icon = b.artwork.get("icon").or(b.artwork.get("grid")).map(|p| format!("Icon={}\n", clean(p))).unwrap_or_default();
-    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let file = dir.join(format!("{}.desktop", b.id));
-    fs::write(&file, format!("[Desktop Entry]\nType=Application\nName={}\nExec=\"{quoted}\" --play {}\n{icon}Categories=Game;\n", clean(&b.name), b.id)).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    { use std::os::unix::fs::PermissionsExt; let _ = fs::set_permissions(&file, fs::Permissions::from_mode(0o755)); }
-    // Steam only accepts this when this file exists, so that a web page can't add things.
-    fs::OpenOptions::new().create(true).append(true).open("/tmp/addnonsteamgamefile").map_err(|e| format!("Can't ask Steam: {e}"))?;
-    let path: String = file.to_string_lossy().bytes().map(|c| if c.is_ascii_alphanumeric() || b"-_.~".contains(&c) { (c as char).to_string() } else { format!("%{c:02X}") }).collect();
-    ask(&format!("steam://addnonsteamgame/{path}"))
+fn store(file: &Path, old: &[u8], games: Vec<Map>) -> R<()> {
+    let new = write(games);
+    if new == old { return Ok(()) }
+    let copy = file.with_file_name("shortcuts.vdf.openclient-backup");
+    if !old.is_empty() && !copy.exists() { save(&copy, old)?; }
+    save(file, &new)
 }
 
-impl Core {
-    fn steam_entry(&self, b: &AppBox) -> Option<u32> {
-        let app = self.dir(&b.id).current();
-        let program = b.settings.executable.as_ref().or(b.installed.as_ref().and_then(|i| i.executable.as_ref())).map(|x| app.join(x));
-        pick(&entries(), &b.id, program.as_deref(), &b.name)
+/// Adds OpenClient, or corrects the entry if OpenClient moved. Doing it twice changes nothing.
+fn add(config: &Path, exe: &Path) -> R<()> {
+    let (file, old, mut games) = load(config)?;
+    let at = games.iter().position(|g| id_of(g) == Some(ID)).or_else(|| games.iter().position(|g| starts(g, exe)));
+    // Did you add OpenClient by hand before? Then that entry stays as it is, and only gets the pictures.
+    let id = at.and_then(|i| id_of(&games[i])).unwrap_or(ID);
+
+    let grid = config.join("grid");
+    fs::create_dir_all(&grid).map_err(|e| format!("Can't make {}: {e}", grid.display()))?;
+    for (part, ext, data) in ART {
+        // A picture that you chose yourself in Steam stays.
+        if !["png", "jpg", "jpeg", "webp"].iter().any(|x| grid.join(format!("{id}{part}.{x}")).exists()) { save(&grid.join(format!("{id}{part}.{ext}")), data)?; }
     }
 
-    /// Gives an app its own layout. Adds it to Steam if it isn't there yet.
-    pub async fn own_layout(&self, id: &str, on: bool) -> R<()> {
-        let b = self.db.get(id)?;
-        if on && self.steam_entry(&b).is_none() {
-            if entries().is_empty() && find::steam_folders().iter().all(|s| !s.is_dir()) { return Err("Steam isn't on this computer.".into()) }
-            if OS != "linux" { return Err(format!("Steam doesn't know {0} yet. In Steam, choose Games > Add a Non-Steam Game, add {0}, and give it the name \"{0}\". Then turn this on again.", b.name)) }
-            if !running() { return Err("Start Steam first. OpenClient then adds this app to it.".into()) }
-            add(&b, &self.data.join("steam"))?;
-            let mut there = false;
-            for _ in 0..30 {
-                tokio::time::sleep(Duration::from_millis(500)).await;
-                if self.steam_entry(&b).is_some() { there = true; break }
-            }
-            if !there { return Err(format!("Steam didn't add {0}. In Desktop Mode, choose Games > Add a Non-Steam Game in Steam, add something with the name \"{0}\", and turn this on again.", b.name)) }
+    if id == ID {
+        let i = at.unwrap_or_else(|| { games.push(vec![]); games.len() - 1 });
+        let g = &mut games[i];
+        let text = |s: &str| Val::Text(s.as_bytes().to_vec());
+        if g.is_empty() {
+            *g = vec![
+                ("appid", Val::Int(ID)), ("AppName", text(NAME)), ("Exe", text("")), ("StartDir", text("")), ("icon", text(&grid.join(format!("{ID}_icon.png")).to_string_lossy())),
+                ("ShortcutPath", text("")), ("LaunchOptions", text("")), ("IsHidden", Val::Int(0)), ("AllowDesktopConfig", Val::Int(1)), ("AllowOverlay", Val::Int(1)),
+                ("OpenVR", Val::Int(0)), ("Devkit", Val::Int(0)), ("DevkitGameID", text("")), ("DevkitOverrideAppID", Val::Int(0)), ("LastPlayTime", Val::Int(0)),
+                ("FlatpakAppID", text("")), ("tags", Val::Map(vec![])),
+            ].into_iter().map(|(k, v)| (k.as_bytes().to_vec(), v)).collect();
         }
-        self.db.edit(id, |b| b.own_layout = on)?;
-        self.changed();
-        Ok(())
+        // Only these change later on. The name, launch options and so on are yours to edit in Steam.
+        set(g, "appid", Val::Int(ID));
+        if !starts(g, exe) {
+            set(g, "Exe", quoted(exe));
+            set(g, "StartDir", quoted(exe.parent().unwrap_or(exe)));
+        }
     }
+    store(&file, &old, games)
+}
 
-    /// Just before an app starts. `tile` has its own layout if you gave it one, otherwise the app's counts.
-    pub fn use_layout(&self, app: &AppBox, tile: Option<&str>) -> bool {
-        let tile = tile.and_then(|t| self.db.get(t).ok()).filter(|t| t.own_layout);
-        let Some(b) = tile.as_ref().or(Some(app)).filter(|b| b.own_layout) else { return false };
-        if !running() { return false }
-        let Some(id) = self.steam_entry(b) else { self.log(&app.id, format!("Steam no longer has an entry for {}, so it keeps the layout of OpenClient", b.name)); return false };
-        let ok = ask(&format!("steam://forceinputappid/{id}")).is_ok();
-        if ok { let _ = self.db.set_setting(FORCED, "1"); self.log(&app.id, format!("Asked Steam for the controller layout of {}", b.name)); }
-        ok
+/// Takes out our entry and our pictures. An entry or picture that you made yourself stays.
+fn remove(config: &Path, exe: &Path) -> R<()> {
+    let (file, old, mut games) = load(config)?;
+    let mut ids = vec![ID];
+    ids.extend(games.iter().filter(|g| starts(g, exe)).filter_map(id_of));
+    games.retain(|g| id_of(g) != Some(ID));
+    store(&file, &old, games)?;
+    for id in ids {
+        for (part, ext, data) in ART {
+            let p = config.join("grid").join(format!("{id}{part}.{ext}"));
+            if fs::read(&p).is_ok_and(|d| d == data) { let _ = fs::remove_file(p); }
+        }
     }
+    Ok(())
+}
 
-    /// Lets Steam choose the layout itself again.
-    pub fn free_layout(&self) {
-        if self.db.setting(FORCED).as_deref() != Some("1") { return }
-        if running() { let _ = ask("steam://forceinputappid/0"); }
-        let _ = self.db.set_setting(FORCED, "");
-    }
+// ---------------------------------------------------------------- finding Steam
 
-    /// Steam started OpenClient for one app: "--play <id>". Closes OpenClient again when you're done.
-    pub async fn play_now(self: &Arc<Self>, id: &str) -> R<()> {
-        let b = self.db.get(id).map_err(|_| "Steam wants to start something that isn't in OpenClient anymore.")?;
-        let tile = b.shortcut.is_some().then(|| id.to_string());
-        let (app, args) = self.target_of(b)?;
-        if !app.trusted { return Err(format!("Start {} once from here first.", app.name)) }
-        self.sync_before_play(&app.id).await;
-        *self.quit_after.lock().unwrap() = Some(app.id.clone());
-        self.launch(&app.id, &args, tile).inspect_err(|_| *self.quit_after.lock().unwrap() = None)
-    }
+/// The settings folder of the account that used Steam last. Steam saves localconfig.vdf all the time.
+fn account(steams: &[PathBuf]) -> Option<PathBuf> {
+    steams.iter().flat_map(|s| fs::read_dir(s.join("userdata")).into_iter().flatten().flatten())
+        .filter(|e| e.file_name().to_string_lossy().parse::<u32>().is_ok_and(|n| n > 0))
+        .filter_map(|e| { let c = e.path().join("config"); Some((fs::metadata(c.join("localconfig.vdf")).ok()?.modified().ok()?, c)) })
+        .max_by_key(|x| x.0).map(|x| x.1)
+}
+
+fn config() -> Option<PathBuf> {
+    // Steam from Flatpak runs in a sealed box, and can't start programs outside of it.
+    let steams: Vec<_> = crate::find::steam_folders().into_iter().filter(|p| !p.components().any(|c| c.as_os_str() == ".var")).collect();
+    account(&steams)
+}
+
+/// Is there a Steam on this computer that someone has logged in to?
+pub fn found() -> bool { config().is_some() }
+
+/// The file that Steam should start.
+fn program() -> R<PathBuf> {
+    // An AppImage runs from a temporary folder, so we need the file itself.
+    let exe = std::env::var_os("APPIMAGE").map(PathBuf::from).map_or_else(std::env::current_exe, Ok).map_err(|e| format!("Can't find OpenClient's own file: {e}"))?;
+    if exe.components().any(|c| c.as_os_str() == "AppTranslocation") { return Err("Move OpenClient to your Applications folder first, and start it from there.".into()) }
+    Ok(exe)
+}
+
+pub fn apply(on: bool) -> R<()> {
+    let Some(config) = config() else {
+        // Steam is gone, and our entry with it.
+        return if on { Err("Can't find Steam. Start it and log in once, then try again.".into()) } else { Ok(()) };
+    };
+    if on { add(&config, &program()?) } else { remove(&config, &program()?) }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn file(list: &[(u32, &str, &str, &str)]) -> Vec<u8> {
-        let mut d = b"\x00shortcuts\x00".to_vec();
-        for (i, (id, name, exe, opt)) in list.iter().enumerate() {
-            d.extend(format!("\x00{i}\x00\x02appid\x00").bytes());
-            d.extend(id.to_le_bytes());
-            d.extend(format!("\x01AppName\x00{name}\x00\x01Exe\x00{exe}\x00\x01LaunchOptions\x00{opt}\x00\x02IsHidden\x00\x00\x00\x00\x00\x00tags\x00\x010\x00fav\x00\x08\x08").bytes());
-        }
-        d.extend(b"\x08\x08");
-        d
+    fn game(id: u32, name: &str, exe: &str) -> Map {
+        [("appid", Val::Int(id)), ("appname", Val::Text(name.into())), ("exe", Val::Text(exe.into())), ("tags", Val::Map(vec![(b"0".to_vec(), Val::Text(b"RPG".to_vec()))]))]
+            .into_iter().map(|(k, v)| (k.as_bytes().to_vec(), v)).collect()
+    }
+    fn games(c: &Path) -> Vec<Map> { read(&fs::read(c.join("shortcuts.vdf")).unwrap()).unwrap() }
+    fn here() -> tempfile::TempDir { tempfile::tempdir().unwrap() }
+    const EXE: &str = "/apps/OpenClient";
+
+    #[test]
+    fn reads_and_writes_the_bytes_steam_uses() {
+        let file = b"\0shortcuts\0\x000\0\x02appid\0\x01\x02\x03\x84\x01AppName\0Doom\0\0tags\0\x08\x08\x08\x08";
+        let g = read(file).unwrap();
+        assert_eq!(id_of(&g[0]), Some(0x84030201));
+        assert_eq!(get(&g[0], "appname"), Some(&Val::Text(b"Doom".to_vec())));
+        assert_eq!(write(g), file);
     }
 
     #[test]
-    fn finds_an_app_in_steams_list() {
-        let all = parse(&file(&[(4_000_000_001, "Dolphin", "\"/x/dolphin\"", ""), (4_000_000_002, "Mine", "\"/home/deck/OpenClient.AppImage\"", "--play a--b"), (4_000_000_003, "Other", "\"/home/deck/OpenClient.AppImage\"", "--play a--b--c")]));
-        assert_eq!(all.len(), 3);
-        assert_eq!(all[1], Entry { id: 4_000_000_002, name: "Mine".into(), exe: "\"/home/deck/OpenClient.AppImage\"".into(), options: "--play a--b".into() });
-        assert_eq!(pick(&all, "a--b", None, "Dolphin"), Some(4_000_000_002), "the one we asked for");
-        assert_eq!(pick(&all, "a--b--c", None, ""), Some(4_000_000_003), "not one that only starts the same");
-        assert_eq!(pick(&all, "z", Some(Path::new("/x/dolphin")), "?"), Some(4_000_000_001));
-        assert_eq!(pick(&all, "z", None, "dolphin "), Some(4_000_000_001));
-        assert_eq!(pick(&all, "z", None, "Nope"), None);
-        assert!(parse(b"").is_empty() && parse(b"\x00shortcuts\x00\x00").is_empty() && parse(&file(&[(1, "a", "b", "c")])[..30]).is_empty());
+    fn adds_itself_once_and_keeps_other_games() {
+        let t = here();
+        let other = game(0x9000_0001, "D\u{e9}j\u{e0} \u{ff}", "\"/x/y\"");
+        let before = write(vec![other.clone()]);
+        fs::write(t.path().join("shortcuts.vdf"), &before).unwrap();
+        add(t.path(), Path::new(EXE)).unwrap();
+        let once = fs::read(t.path().join("shortcuts.vdf")).unwrap();
+        add(t.path(), Path::new(EXE)).unwrap();
+        assert_eq!(fs::read(t.path().join("shortcuts.vdf")).unwrap(), once);
+        let g = games(t.path());
+        assert_eq!((g.len(), &g[0], id_of(&g[1])), (2, &other, Some(ID)));
+        assert_eq!(get(&g[1], "Exe"), Some(&Val::Text(b"\"/apps/OpenClient\"".to_vec())));
+        assert_eq!(fs::read(t.path().join("shortcuts.vdf.openclient-backup")).unwrap(), before);
+        for (part, ext, data) in ART { assert_eq!(fs::read(t.path().join(format!("grid/{ID}{part}.{ext}"))).unwrap(), data); }
+
+        remove(t.path(), Path::new(EXE)).unwrap();
+        assert_eq!(fs::read(t.path().join("shortcuts.vdf")).unwrap(), before);
+        assert_eq!(fs::read_dir(t.path().join("grid")).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn follows_openclient_and_keeps_your_changes() {
+        let t = here();
+        add(t.path(), Path::new(EXE)).unwrap();
+        let mut g = games(t.path());
+        set(&mut g[0], "AppName", Val::Text(b"My launcher".to_vec()));
+        fs::write(t.path().join("shortcuts.vdf"), write(g)).unwrap();
+        let mine = t.path().join(format!("grid/{ID}_hero.jpg"));
+        fs::write(&mine, "my own picture").unwrap();
+
+        add(t.path(), Path::new("/new/OpenClient")).unwrap();
+        let g = games(t.path());
+        assert_eq!(g.len(), 1);
+        assert_eq!(get(&g[0], "AppName"), Some(&Val::Text(b"My launcher".to_vec())));
+        assert_eq!(get(&g[0], "StartDir"), Some(&Val::Text(b"\"/new\"".to_vec())));
+        remove(t.path(), Path::new("/new/OpenClient")).unwrap();
+        assert_eq!(fs::read(&mine).unwrap(), b"my own picture");
+    }
+
+    #[test]
+    fn an_entry_you_made_yourself_only_gets_pictures() {
+        let t = here();
+        let before = write(vec![game(0x9000_0002, "OC", "\"/apps/OpenClient\"")]);
+        fs::write(t.path().join("shortcuts.vdf"), &before).unwrap();
+        add(t.path(), Path::new(EXE)).unwrap();
+        assert!(t.path().join(format!("grid/{}p.jpg", 0x9000_0002u32)).exists());
+        remove(t.path(), Path::new(EXE)).unwrap();
+        assert_eq!(fs::read(t.path().join("shortcuts.vdf")).unwrap(), before);
+        assert_eq!(fs::read_dir(t.path().join("grid")).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_game_that_openclient_plays_is_not_openclient() {
+        let t = here();
+        let mut g = game(0x9000_0003, "Dolphin", "\"/apps/OpenClient\"");
+        set(&mut g, "LaunchOptions", Val::Text(b"--play a--dolphin".to_vec()));
+        fs::write(t.path().join("shortcuts.vdf"), write(vec![g.clone()])).unwrap();
+        add(t.path(), Path::new(EXE)).unwrap();
+        let now = games(t.path());
+        assert_eq!((now.len(), &now[0], id_of(&now[1])), (2, &g, Some(ID)));
+        assert!(!t.path().join(format!("grid/{}p.jpg", 0x9000_0003u32)).exists());
+        remove(t.path(), Path::new(EXE)).unwrap();
+        assert_eq!(games(t.path()), [g]);
+    }
+
+    #[test]
+    fn leaves_a_file_it_does_not_understand_alone() {
+        let good = write(vec![game(1, "a", "b")]);
+        let extra = [&good[..], b"more"].concat();
+        for bad in [&good[..good.len() - 1], &extra[..], b"\0shortcuts\0\x05what\0\x08\x08", b"text"] {
+            let t = here();
+            fs::write(t.path().join("shortcuts.vdf"), bad).unwrap();
+            assert!(add(t.path(), Path::new(EXE)).is_err());
+            assert!(remove(t.path(), Path::new(EXE)).is_err());
+            assert_eq!(fs::read(t.path().join("shortcuts.vdf")).unwrap(), bad);
+            assert!(!t.path().join("grid").exists());
+        }
+    }
+
+    #[test]
+    fn picks_the_account_that_used_steam_last() {
+        let t = here();
+        let make = |id: &str, age: u64| {
+            let c = t.path().join("userdata").join(id).join("config");
+            fs::create_dir_all(&c).unwrap();
+            let f = fs::File::create(c.join("localconfig.vdf")).unwrap();
+            f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(age)).unwrap();
+            c
+        };
+        make("111", 500);
+        let want = make("222", 100);
+        make("0", 1);
+        make("anonymous", 1);
+        assert_eq!(account(&[t.path().to_path_buf()]), Some(want));
+        assert_eq!(account(&[]), None);
     }
 }
