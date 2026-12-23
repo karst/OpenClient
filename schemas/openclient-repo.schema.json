@@ -27,6 +27,46 @@
       "items": {
         "$ref": "#/$defs/entry"
       }
+    },
+    "apps": {
+      "type": "array",
+      "description": "Other repos to suggest. They show up in the browser under Apps and games, and adding one is the same as pasting its link",
+      "items": {
+        "type": "object",
+        "required": [
+          "repo"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "repo": {
+            "type": "string",
+            "description": "owner/repo, or owner/repo@version to stay on one version"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "author": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "platforms": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "linux",
+                "windows",
+                "macos"
+              ]
+            },
+            "description": "Leave out for all systems"
+          }
+        }
+      }
     }
   },
   "$defs": {

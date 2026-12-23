@@ -17,7 +17,7 @@ pub struct Total { up: usize, down: usize, conflicts: Vec<String>, waiting: usiz
 
 /// What still has to happen after the files are done, because it needs the internet.
 #[derive(Default)]
-struct Todo { add: Vec<(String, String)>, pick: BTreeMap<String, Vec<String>>, art: Vec<(String, String, String)> }
+struct Todo { add: Vec<(String, RepoEntry)>, pick: BTreeMap<String, Vec<String>>, art: Vec<(String, String, String)> }
 
 /// Turns a relative or "~/" path into a full one, and refuses folders that are far too broad.
 fn save_root(p: PathBuf) -> Option<PathBuf> {
@@ -220,8 +220,8 @@ impl Core {
                 if let Ok(x) = crate::steamgriddb::fetch(&self.http, &url).await { let _ = self.set_art(&id, &kind, &x, url); }
             }
             let mut added = false;
-            for (id, input) in todo.add {
-                match self.add(&input, None).await {
+            for (id, r) in todo.add {
+                match self.add(&r.input, None, Some(r.title)).await {
                     Ok(()) => added = true,
                     Err(e) => total.skipped.push(format!("{id}: {e}")),
                 }
@@ -253,7 +253,7 @@ impl Core {
         let boxes = self.db.boxes()?;
         for (id, e) in &m.repos {
             let here = local.iter().find(|r| r.id == *id);
-            if e.value.present && here.is_none() && only.is_none() && self.provided_by(&e.value.input).is_none() { todo.add.push((id.clone(), e.value.input.clone())); }
+            if e.value.present && here.is_none() && only.is_none() && self.provided_by(&e.value.input).is_none() { todo.add.push((id.clone(), e.value.clone())); }
             // Removed elsewhere. If one of its apps is installed here, leave that decision to you.
             if !e.value.present && here.is_some() && only.is_none() && !boxes.iter().any(|b| b.repo_id == *id && b.installed.is_some()) { self.db.delete_repo(id)?; }
         }

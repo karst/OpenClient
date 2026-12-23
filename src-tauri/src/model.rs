@@ -20,6 +20,21 @@ pub struct Repo {
     /// Everything a side repo offers. Only what you pick becomes a box.
     #[serde(default)]
     pub entries: Vec<Offered>,
+    /// Other repos that a side repo suggests. Adding one is the same as pasting its link.
+    #[serde(default)]
+    pub apps: Vec<Suggested>,
+}
+
+/// An app or game in the browser. OpenClient has no list of its own, these come from side repos.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Suggested {
+    /// "owner/repo", or "owner/repo@version"
+    pub repo: String,
+    pub name: String,
+    pub author: String,
+    pub about: String,
+    pub here: bool,
 }
 
 /// One line in the module browser.
@@ -173,6 +188,8 @@ pub struct AppBox {
     pub backup: BackupDef,
     /// Files that the module downloaded: "folder/path" -> where from
     pub fetched: BTreeMap<String, Timed<Fetched>>,
+    /// Use its own controller layout from Steam, see steam.rs. Only for this computer.
+    pub own_layout: bool,
     /// Keep the app's files in its own folder? None = yes, the normal choice.
     pub contained: Option<bool>,
     /// How this app can be told to do that, from the manifest.
@@ -353,7 +370,14 @@ pub struct Manifest {
     pub schema_version: u32,
     pub name: String,
     pub entries: Vec<ManifestEntry>,
+    /// A list of other repos to choose from.
+    #[serde(default)]
+    pub apps: Vec<AppHint>,
 }
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct AppHint { pub repo: String, pub name: String, pub author: String, pub summary: String, pub platforms: Vec<String> }
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct ManifestEntry {

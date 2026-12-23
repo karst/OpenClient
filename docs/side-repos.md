@@ -11,6 +11,16 @@ Each entry shows up in the module browser, where people pick the ones they want.
 
 `source` says what to install, and `module` adds its own screens. Both are optional.
 
+### A list of apps and games
+
+With `apps` you suggest other repos. They get their own list in the browser, and adding one does the same as pasting its link. So it stays when somebody removes your repo later. Only list projects that publish files OpenClient can unpack. `entries` may be empty if your repo is only a list:
+
+```json
+"apps": [
+  { "repo": "owner/some-game", "name": "Some Game", "author": "The Some Game team", "summary": "One line of at most 60 characters", "platforms": ["windows", "linux"] }
+]
+```
+
 If the project publishes snapshots in another repo, name it in `source.develop_repo`. The "Develop versions" switch then uses it.
 
 `data` says how to keep the app's files in its own folder, next to the program. `{data}` becomes the path of that folder:

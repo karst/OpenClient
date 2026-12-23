@@ -483,6 +483,23 @@ mod tests {
     }
 
     #[test]
+    fn picks_the_right_file_of_real_projects() {
+        let best = |names: &str, os| names.split(' ').max_by_key(|n| score(n, os, "x86_64")).unwrap().to_string();
+        for (names, win, linux) in [
+            ("SuperTuxKart-1.5-installer-x86_64.exe SuperTuxKart-1.5-linux-arm64.tar.gz SuperTuxKart-1.5-linux-x86.tar.gz SuperTuxKart-1.5-linux-x86_64.tar.gz SuperTuxKart-1.5-mac-signed.zip SuperTuxKart-1.5-src.tar.gz SuperTuxKart-1.5-switch.zip SuperTuxKart-1.5-win.zip SuperTuxKart-1.5.apk", "SuperTuxKart-1.5-win.zip", "SuperTuxKart-1.5-linux-x86_64.tar.gz"),
+            ("Endless-Sky-v0.11.4.dmg EndlessSky-v0.11.4-win64-setup.exe EndlessSky-win32-v0.11.4.zip EndlessSky-win64-v0.11.4.zip Endless_Sky-v0.11.4-x86_64.AppImage", "EndlessSky-win64-v0.11.4.zip", "Endless_Sky-v0.11.4-x86_64.AppImage"),
+            ("devilutionx-3ds.cia devilutionx-linux-aarch64.tar.xz devilutionx-linux-x86_64.appimage devilutionx-linux-x86_64.tar.xz devilutionx-miyoo-mini-miniui.zip devilutionx-src.tar.xz devilutionx-windows-i386.zip devilutionx-windows-x86_64.zip devilutionx-windows-xp-32bit.zip devilutionx-xbox.zip", "devilutionx-windows-x86_64.zip", "devilutionx-linux-x86_64.appimage"),
+            ("fheroes2_android.zip fheroes2_macos_x86-64_SDL2.zip fheroes2_psv.zip fheroes2_switch.zip fheroes2_ubuntu_arm64_SDL2.zip fheroes2_ubuntu_x86-64_SDL2.zip fheroes2_windows_x64_SDL2.zip fheroes2_windows_x64_SDL2_installer.exe fheroes2_windows_x86_SDL2.zip", "fheroes2_windows_x64_SDL2.zip", "fheroes2_ubuntu_x86-64_SDL2.zip"),
+            ("linuxFilesForJar.zip Unciv-Linux64.zip Unciv-signed.apk Unciv-Windows64.zip Unciv.jar Unciv.msi UncivServer.jar", "Unciv-Windows64.zip", "Unciv-Linux64.zip"),
+            ("dosbox-staging-linux-x86_64-v0.83.1.tar.xz dosbox-staging-macOS-v0.83.1.dmg dosbox-staging-windows-x64-v0.83.1-setup.exe dosbox-staging-windows-x64-v0.83.1.zip", "dosbox-staging-windows-x64-v0.83.1.zip", "dosbox-staging-linux-x86_64-v0.83.1.tar.xz"),
+            ("melonDS-1.1-appimage-aarch64.zip melonDS-1.1-appimage-x86_64.zip melonDS-1.1-freebsd-x86_64.zip melonDS-1.1-macOS-universal.zip melonDS-1.1-ubuntu-aarch64.zip melonDS-1.1-ubuntu-x86_64.zip melonDS-1.1-windows-aarch64.zip melonDS-1.1-windows-x86_64.zip", "melonDS-1.1-windows-x86_64.zip", "melonDS-1.1-ubuntu-x86_64.zip"),
+        ] {
+            assert_eq!(best(names, "windows"), win);
+            assert_eq!(best(names, "linux"), linux);
+        }
+    }
+
+    #[test]
     fn pattern_survives_a_new_version() {
         let p = pattern_for("Game-1.2.3-linux-x86_64.zip", "v1.2.3");
         let next = [a("Game-1.3.0-linux-x86_64.zip"), a("Game-1.3.0-win-x64.zip")];

@@ -22,7 +22,7 @@ export type Box = {
   latest: { tag: string } | null; file: string | null; files: Asset[];
   installed: Installed | null; previous: Installed | null; skipped: string | null;
   library: string | null; folder: string | null; played: number; prerelease: boolean; develop_repo: string; pinned_tag: string | null;
-  contained: boolean; data_folder: string; data_used: boolean; has_files: boolean;
+  own_layout: boolean; contained: boolean; data_folder: string; data_used: boolean; has_files: boolean;
   secrets?: { name: string; title: string; saved: boolean }[];
   shortcut: { parent: string; key: string; title: string; subtitle: string } | null;
   no_backup: boolean; save_dirs: Record<string, Record<string, string>>; save_folders: string[];
@@ -32,7 +32,9 @@ export type Box = {
 };
 /** Where an app is downloaded from, in plain words. */
 export const origin = (b: Box) => b.feed ? b.feed.hosts[0] : `github.com/${b.source}`;
-export type Repo = { id: string; owner: string; name: string; git_ref: string | null; mode: string; title: string; error: string | null; entries: Offered[] };
+export type Repo = { id: string; owner: string; name: string; git_ref: string | null; mode: string; title: string; error: string | null; entries: Offered[]; apps: Suggested[] };
+/** Another repo that a side repo suggests. */
+export type Suggested = { repo: string; name: string; author: string; about: string; here: boolean };
 /** One line in the module browser. `id` is the box that it becomes. */
 export type Offered = { id: string; name: string; author: string; about: string; module: boolean; here: boolean };
 export type State = { boxes: Box[]; repos: Repo[]; os: string; keys: { sgdb: boolean; github: boolean }; checkOnStart: boolean; lastCheck: number | null;
@@ -48,7 +50,7 @@ export type Item = { id: string; title: string; size: number; files: number; on:
 export type Ask = { box: string; name: string; item: Item };
 export type Backup = { found: boolean; repos?: number; apps?: { id: string; name: string; playtime: number; installed: boolean; saves: number; size: number }[]; devices?: { name: string; os: string; time: number }[] };
 export type Preview =
-  | { mode: "manifest"; id: string; title: string; entries: Offered[] }
+  | { mode: "manifest"; id: string; title: string; entries: Offered[]; apps: number }
   | { mode: "bare"; title: string; tag: string; assets: Asset[]; suggested: string | null };
 export type Game = { id: number; name: string };
 export type Image = { id: number; url: string; thumb: string };
@@ -62,10 +64,11 @@ export const DRIVE = "gdrive:";
 export const api = {
   state: () => invoke<State>("get_state"),
   edit: (id: string, patch: { settings?: Settings; appearance?: Appearance; favorite?: boolean; module_settings?: unknown; no_backup?: boolean; contained?: boolean; save_dirs?: Box["save_dirs"] }) => invoke<void>("edit_box", { id, patch }),
+  ownLayout: (id: string, on: boolean) => invoke<void>("own_layout", { id, on }),
   setCheckOnStart: (on: boolean) => invoke<void>("set_check_on_start", { on }),
   setKey: (which: "sgdb" | "github", value: string) => invoke<string>("set_key", { which, value }),
   preview: (input: string) => invoke<Preview>("preview_repo", { input }),
-  add: (input: string, asset?: string) => invoke<void>("add_repo", { input, asset }),
+  add: (input: string, asset?: string, name?: string) => invoke<void>("add_repo", { input, asset, name }),
   pickModule: (repo: string, id: string) => invoke<void>("pick_module", { repo, id }),
   unpickModule: (id: string) => invoke<void>("unpick_module", { id }),
   removeRepo: (id: string) => invoke<void>("remove_repo", { id }),

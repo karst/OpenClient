@@ -12,6 +12,8 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   return <section className="mt-7"><h3 className="mb-2 text-lg font-bold">{title}</h3>{children}</section>;
 }
 
+const offers = (modules: number, apps: number) => [modules && `${modules} module${modules > 1 ? "s" : ""}`, apps && `a list of ${apps} app${apps > 1 ? "s" : ""} and games`].filter(Boolean).join(" and ") || "nothing in it yet";
+
 function AddRepo({ browse }: { browse: (repo: string) => void }) {
   const [input, setInput] = useState(""), [found, setFound] = useState<Preview | null>(null), [asset, setAsset] = useState(""), [busy, setBusy] = useState(false);
   const box = useRef<HTMLInputElement>(null);
@@ -49,8 +51,8 @@ function AddRepo({ browse }: { browse: (repo: string) => void }) {
       )}
       {found?.mode === "manifest" && (
         <div className="mt-3 rounded bg-raised/50 p-4">
-          <p className="mb-3"><b>{found.title}</b> <span className="text-dim">has {found.entries.length === 1 ? "one module" : `${found.entries.length} modules. After adding it, you pick the ones you want`}: {found.entries.map((e) => e.name).join(", ")}.</span></p>
-          <Btn kind="main" disabled={busy} onClick={add}>{busy ? "Adding..." : found.entries.length === 1 ? "Add" : "Add and choose"}</Btn>
+          <p className="mb-3"><b>{found.title}</b> <span className="text-dim">has {offers(found.entries.length, found.apps)}. {found.entries.length + found.apps > 1 && "After adding it, you pick the ones you want."}</span></p>
+          <Btn kind="main" disabled={busy} onClick={add}>{busy ? "Adding..." : found.entries.length + found.apps === 1 ? "Add" : "Add and choose"}</Btn>
         </div>
       )}
     </>
@@ -153,7 +155,7 @@ export function RepoDrawer({ onClose, start }: { onClose: () => void; start: Gea
           {data.repos.map((r) => (
             <Row key={r.id} title={r.title} hint={<>{r.owner}/{r.name}{r.git_ref && `@${r.git_ref}`}{r.error && <span className="block text-bad">{r.error}</span>}</>}>
               <Btn disabled={!!job} onClick={() => run(r.id, () => api.check(r.id), `Refreshed ${r.title}`)}>{job === r.id ? "Refreshing..." : "Refresh"}</Btn>
-              {r.entries.length > 0 && <Btn onClick={() => setBrowse(r.id)}>Browse</Btn>}
+              {r.entries.length + r.apps.length > 0 && <Btn onClick={() => setBrowse(r.id)}>Browse</Btn>}
               <Btn onClick={() => setRemove(r)}>Remove</Btn>
             </Row>
           ))}

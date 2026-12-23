@@ -61,14 +61,14 @@ fn libraries(steam: &Path) -> Vec<PathBuf> {
 }
 
 #[cfg(windows)]
-fn steam_folders() -> Vec<PathBuf> {
+pub fn steam_folders() -> Vec<PathBuf> {
     use winreg::{enums::HKEY_CURRENT_USER, RegKey};
     let mut out: Vec<PathBuf> = RegKey::predef(HKEY_CURRENT_USER).open_subkey("Software\\Valve\\Steam").and_then(|k| k.get_value::<String, _>("SteamPath")).map(PathBuf::from).into_iter().collect();
     out.extend(std::env::var_os("ProgramFiles(x86)").map(|p| PathBuf::from(p).join("Steam")));
     out
 }
 #[cfg(not(windows))]
-fn steam_folders() -> Vec<PathBuf> {
+pub fn steam_folders() -> Vec<PathBuf> {
     let mut out = crate::runner::steam_dirs();
     if OS == "macos" { out.extend(std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support/Steam"))); }
     out

@@ -19,6 +19,7 @@ mod games;
 mod shortcuts;
 mod sounds;
 mod steamgriddb;
+mod steam;
 mod sync;
 mod twins;
 mod updater;
@@ -70,6 +71,8 @@ struct Core {
     syncing: tokio::sync::Mutex<()>,
     /// What the sync is doing right now, see `sync_note`.
     sync_step: Mutex<Value>,
+    /// Steam started OpenClient just for this app, so close when it's done.
+    quit_after: Mutex<Option<String>>,
     /// Your Google Drive, if you signed in.
     drive: Arc<drive::Drive>,
     sounds: sounds::Sounds,
@@ -137,7 +140,7 @@ impl Core {
     async fn sync_manifest(&self, repo: &mut Repo, m: &Manifest, pick: &[String]) -> R<()> {
         let r = &RepoRef { owner: repo.owner.clone(), name: repo.name.clone(), git_ref: repo.git_ref.clone() };
         let rid = r.id();
-        let first = repo.entries.is_empty();
+        let first = repo.entries.is_empty() && repo.apps.is_empty();
         let offers = offered(r, m);
         if first {
             // Older versions made a box for everything. Leave out what you never used, it's in the browser now.
@@ -215,6 +218,7 @@ impl Core {
         }
         repo.title = m.name.clone();
         repo.entries = offers;
+        repo.apps = suggested(m);
         self.db.save_repo(repo)?;
         self.join_twins();
         Ok(())
@@ -396,9 +400,11 @@ impl Core {
     }
 
     /// Adds a repo and its boxes.
-    async fn add(self: &Arc<Self>, input: &str, asset: Option<String>) -> R<()> {
+    /// `name`: what to call it, if a list of apps knows better than the name of the repo.
+    async fn add(self: &Arc<Self>, input: &str, asset: Option<String>, name: Option<String>) -> R<()> {
         let r = self.new_repo(input)?;
-        let mut repo = Repo { id: r.id(), owner: r.owner.clone(), name: r.name.clone(), git_ref: r.git_ref.clone(), mode: "bare".into(), title: r.name.clone(), error: None, entries: vec![] };
+        let name = name.map(|n| short(&n, 60)).filter(|n| !n.is_empty() && *n != r.name);
+        let mut repo = Repo { id: r.id(), owner: r.owner.clone(), name: r.name.clone(), git_ref: r.git_ref.clone(), mode: "bare".into(), title: r.name.clone(), error: None, entries: vec![], apps: vec![] };
         if let Some(m) = self.github().manifest(&r).await? {
             repo.mode = "manifest".into();
             repo.title = m.name.clone();
@@ -410,12 +416,13 @@ impl Core {
             self.check(Some(&repo.id)).await?;
         } else {
             let rel = self.github().release(&r.full(), r.git_ref.as_deref()).await?.ok_or("This project hasn't published a release yet.")?;
+            if let Some(n) = &name { repo.title = n.clone(); }
             self.db.save_repo(&repo)?;
             self.db.insert_box(&AppBox {
-                id: repo.id.clone(), repo_id: repo.id.clone(), kind: "app".into(), name: r.name.clone(),
+                id: repo.id.clone(), repo_id: repo.id.clone(), kind: "app".into(), name: repo.title.clone(),
                 source: Some(r.full()), pinned_tag: r.git_ref.clone(),
                 asset_match: asset.map(|a| repos::pattern_for(&a, &rel.tag)),
-                sgdb_name: r.name.replace(['-', '_'], " "),
+                sgdb_name: name.unwrap_or_else(|| r.name.replace(['-', '_'], " ")),
                 latest: Some(rel), checked_at: Some(now()), added_at: now(),
                 ..Default::default()
             })?;
@@ -468,8 +475,9 @@ impl Core {
             // With Wine or Proton the game sees other paths than we do.
             if b.settings.runner == "native" && b.is_contained() { for line in find::fill(&b.data.find, &self.place(&b)) { self.log(id, line); } }
         }
+        let layout = self.db.get(id).is_ok_and(|b| self.use_layout(&b, tile.as_deref()));
         let started = self.db.get(id).and_then(|b| runner::launch(&b, &self.dir(id).current(), extra).map(|c| (b, c)));
-        let (b, mut child) = started.inspect_err(|_| { self.running.lock().unwrap().remove(id); })?;
+        let (b, mut child) = started.inspect_err(|_| { self.running.lock().unwrap().remove(id); if layout { self.free_layout(); } })?;
         self.db.edit(id, |b| b.last_played = Some(now()))?;
         if let Some(t) = &tile {
             self.running.lock().unwrap().insert(t.clone());
@@ -506,10 +514,17 @@ impl Core {
             save(&mut unsaved);
             me.running.lock().unwrap().remove(&id);
             if let Some(t) = &tile { me.running.lock().unwrap().remove(t); }
+            if layout { me.free_layout(); }
             let secs = t.elapsed().as_secs();
             me.log(&id, format!("Closed after {secs} s{}", if ok { "" } else { " with an error" }));
             let _ = me.app.emit("ended", json!({ "id": id, "name": b.name, "failed": !ok && secs < 20, "canRollback": b.can_go_back() }));
             me.changed();
+            let quit = me.quit_after.lock().unwrap().take_if(|q| *q == id).is_some();
+            if quit && (ok || secs >= 20) {
+                // Back to Steam, but first put your saves in the backup.
+                let _ = tauri::async_runtime::block_on(me.sync(Some(&id)));
+                return me.app.exit(0);
+            }
             me.sync_later(Some(id));
         });
         Ok(())
@@ -610,6 +625,9 @@ fn edit_box(c: St, id: String, patch: Patch) -> R<()> {
 }
 
 #[tauri::command]
+async fn own_layout(c: St<'_>, id: String, on: bool) -> R<()> { c.own_layout(&id, on).await }
+
+#[tauri::command]
 fn set_check_on_start(c: St, on: bool) -> R<()> {
     c.db.set_setting("check_on_start", if on { "1" } else { "0" })?;
     c.wake.notify_one();
@@ -643,7 +661,7 @@ async fn set_key(c: St<'_>, which: String, value: String) -> R<String> {
 async fn preview_repo(c: St<'_>, input: String) -> R<Value> {
     let r = c.new_repo(&input)?;
     if let Some(m) = c.github().manifest(&r).await? {
-        return Ok(json!({ "mode": "manifest", "id": r.id(), "title": m.name, "entries": offered(&r, &m) }));
+        return Ok(json!({ "mode": "manifest", "id": r.id(), "title": m.name, "entries": offered(&r, &m), "apps": suggested(&m).len() }));
     }
     let rel = c.github().release(&r.full(), r.git_ref.as_deref()).await?.ok_or_else(|| match &r.git_ref {
         Some(t) => format!("{} has no release called \"{t}\".", r.full()),
@@ -656,8 +674,8 @@ async fn preview_repo(c: St<'_>, input: String) -> R<Value> {
 }
 
 #[tauri::command]
-async fn add_repo(c: St<'_>, input: String, asset: Option<String>) -> R<()> {
-    c.add(&input, asset).await?;
+async fn add_repo(c: St<'_>, input: String, asset: Option<String>, name: Option<String>) -> R<()> {
+    c.add(&input, asset, name).await?;
     c.sync_later(None);
     Ok(())
 }
@@ -725,6 +743,20 @@ fn offered(r: &RepoRef, m: &Manifest) -> Vec<Offered> {
         author: if e.author.trim().is_empty() { r.owner.clone() } else { short(&e.author, 40) },
         about: short(if e.summary.trim().is_empty() { &e.description } else { &e.summary }, 60),
         here: e.platforms.is_empty() || e.platforms.iter().any(|p| p == OS),
+    }).collect()
+}
+
+/// The other repos that a side repo suggests. Lines that aren't a GitHub repo are skipped.
+fn suggested(m: &Manifest) -> Vec<Suggested> {
+    m.apps.iter().take(2000).filter_map(|a| {
+        let r = RepoRef::parse(&a.repo).ok()?;
+        Some(Suggested {
+            repo: match &r.git_ref { Some(g) => format!("{}@{g}", r.full()), None => r.full() },
+            name: if a.name.trim().is_empty() { r.name.clone() } else { short(&a.name, 60) },
+            author: if a.author.trim().is_empty() { r.owner.clone() } else { short(&a.author, 40) },
+            about: short(&a.summary, 60),
+            here: a.platforms.is_empty() || a.platforms.iter().any(|p| p == OS),
+        })
     }).collect()
 }
 
@@ -1320,7 +1352,7 @@ pub fn run() {
             let core = Arc::new(Core {
                 drive: Arc::new(drive::Drive::new(http.clone(), &data)), http,
                 app: h.clone(), db, device,
-                sounds: sounds::Sounds::start(), custom_sounds: Default::default(), app_update: Default::default(), syncing: Default::default(), sync_step: Mutex::new(json!(false)),
+                sounds: sounds::Sounds::start(), custom_sounds: Default::default(), app_update: Default::default(), syncing: Default::default(), sync_step: Mutex::new(json!(false)), quit_after: Default::default(),
                 data, keys: Default::default(), module_keys: Default::default(), copying: Default::default(), copy_turn: Default::default(), busy: Default::default(), running: Default::default(),
                 offers: Default::default(), checking: Default::default(), wake: Default::default(),
             });
@@ -1381,6 +1413,11 @@ pub fn run() {
                     let _ = tokio::task::spawn_blocking(move || me.drive.load_login()).await;
                 }
                 core.changed();
+                core.free_layout(); // left over from when OpenClient closed before the game did
+                let args: Vec<String> = std::env::args().collect();
+                if let Some(id) = args.iter().position(|a| a == "--play").and_then(|i| args.get(i + 1)) {
+                    if let Err(e) = core.play_now(id).await { let _ = core.app.emit("problem", e); }
+                }
                 // Saves from your other computers can arrive at any moment, so look every 15 minutes.
                 let me = core.clone();
                 tauri::async_runtime::spawn(async move { loop {
@@ -1401,7 +1438,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            get_state, edit_box, set_check_on_start, set_key, preview_repo, add_repo, remove_repo, pick_module, unpick_module, check_updates,
+            get_state, edit_box, own_layout, set_check_on_start, set_key, preview_repo, add_repo, remove_repo, pick_module, unpick_module, check_updates,
             install_box, update_all, rollback_box, uninstall_box, launch_box, choose_file, launch_options,
             art_auto, art_search, art_images, art_set, module_enable, module_rpc, run_script,
             set_develop, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, backup_set, backup_now, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,
@@ -1413,7 +1450,14 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::short;
+    use super::{short, suggested};
+
+    #[test]
+    fn a_list_of_apps_from_a_side_repo() {
+        let m = serde_json::from_str(r#"{ "schema_version": 1, "name": "x", "entries": [], "apps": [{ "repo": "https://github.com/me/My-Game" }, { "repo": "not a repo" }, { "repo": "a/b@v1", "name": "B", "author": "Bee", "summary": "Buzz", "platforms": ["beos"] }] }"#).unwrap();
+        let l = suggested(&m);
+        assert_eq!(l.iter().map(|a| (a.repo.as_str(), a.name.as_str(), a.author.as_str(), a.here)).collect::<Vec<_>>(), [("me/My-Game", "My-Game", "me", true), ("a/b@v1", "B", "Bee", false)]);
+    }
 
     #[test]
     fn one_line_for_the_module_browser() {

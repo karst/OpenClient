@@ -1,6 +1,6 @@
 // The Modules tab in the settings: everything about turning modules on and off, in one place.
-import { useState } from "react";
-import { api, standalone, type Box, type State } from "../api";
+import { useState, type ReactNode } from "react";
+import { api, standalone, type Box, type State, type Suggested } from "../api";
 import { Blocks, Secret } from "../modules/Blocks";
 import { attempt, set, toast, useStore } from "../state/store";
 import { ModuleSettings } from "./SettingsTab";
@@ -13,11 +13,11 @@ export function ModulesTab({ data }: { data: State }) {
   const list = data.boxes.filter((b) => b.module).sort((a, b) => a.name.localeCompare(b.name));
   const find = (id: string | null) => list.find((b) => b.id === id);
   const [r, o, c, gone] = [find(review), find(open), find(settings), find(remove)];
-  const offers = data.repos.flatMap((x) => x.entries), more = offers.filter((e) => e.here && !data.boxes.some((b) => b.id === e.id)).length;
+  const offers = data.repos.flatMap((x) => x.entries), more = offers.filter((e) => e.here && !data.boxes.some((b) => b.id === e.id)).length, apps = data.repos.flatMap((x) => x.apps).filter((a) => a.here && !hasApp(data, a)).length;
   return (
     <>
-      <Row title="Module browser" hint={!offers.length ? "Add a repository with modules first, under Repositories" : more ? `${more} more to choose from` : "You have them all"}>
-        <Btn kind={list.length ? "" : "main"} disabled={!offers.length} onClick={() => setBrowse(true)}>Browse</Btn>
+      <Row title="Module browser" hint={!data.repos.some(offersAny) ? "Add a repository with modules first, under Repositories" : more + apps ? `${more} more modules, and ${apps} apps and games` : "You have them all"}>
+        <Btn kind={list.length ? "" : "main"} disabled={!data.repos.some(offersAny)} onClick={() => setBrowse(true)}>Browse</Btn>
       </Row>
       {!list.length && <p className="mt-3 text-dim">No modules yet. They add things like mods, downloads or sounds.</p>}
       {list.map((b) => {
@@ -45,10 +45,26 @@ export function ModulesTab({ data }: { data: State }) {
 
 const hasSettings = (b: Box) => !!b.secrets?.length || Object.keys((b.module!.def.settings_schema as { properties?: object } | null)?.properties ?? {}).length > 0;
 
+const offersAny = (r: State["repos"][number]) => r.entries.length + r.apps.length > 0;
+/** Do you have this repo already, by itself or through a module? */
+const hasApp = (data: State, a: Suggested) => {
+  const name = a.repo.toLowerCase(), full = (r: State["repos"][number]) => `${r.owner}/${r.name}${r.git_ref ? `@${r.git_ref}` : ""}`.toLowerCase();
+  return data.repos.some((r) => full(r) === name) || data.boxes.some((b) => !b.pinned_tag && b.source?.toLowerCase() === name);
+};
+
 /** Everything your side repos offer. You pick what you want, the rest stays out of the way. */
 export function ModuleBrowser({ data, repo, onClose }: { data: State; repo?: string; onClose: () => void }) {
   const [busy, setBusy] = useState(""), [fresh, setFresh] = useState(""), [remove, setRemove] = useState("");
-  const repos = data.repos.filter((r) => r.entries.length && (!repo || r.id === repo));
+  const all = data.repos.filter((r) => offersAny(r) && (!repo || r.id === repo));
+  const [kind, setKind] = useState<"entries" | "apps">(all.some((r) => r.entries.length) ? "entries" : "apps"), [query, setQuery] = useState("");
+  const both = all.some((r) => r.entries.length) && all.some((r) => r.apps.length), q = query.trim().toLowerCase();
+  const match = (x: { name: string; author: string; about: string }) => !q || `${x.name} ${x.author} ${x.about}`.toLowerCase().includes(q);
+  const count = all.reduce((n, r) => n + r[kind].length, 0), repos = all.filter((r) => r[kind].some(match));
+  const addApp = async (a: Suggested) => {
+    setBusy(a.repo);
+    if (await attempt(api.add(a.repo, undefined, a.name).then(() => true))) toast(`Added ${a.name}. You can install it from your main page.`);
+    setBusy("");
+  };
   const box = (id: string) => data.boxes.find((b) => b.id === id);
   const add = async (r: string, id: string) => {
     setBusy(id);
@@ -57,20 +73,28 @@ export function ModuleBrowser({ data, repo, onClose }: { data: State; repo?: str
   };
   const ask = box(fresh), gone = box(remove);
   return (
-    <Dialog wide title={repos.length === 1 ? repos[0].title : "Module browser"} onClose={onClose} foot={<Btn onClick={onClose}>Close</Btn>}>
+    <Dialog wide title={all.length === 1 ? all[0].title : "Module browser"} onClose={onClose} foot={<Btn onClick={onClose}>Close</Btn>}>
+      {(both || count > 8) && (
+        <div className="flex flex-wrap items-center gap-2">
+          {both && <div role="tablist" className="flex gap-1">{([["entries", "Modules"], ["apps", "Apps and games"]] as const).map(([k, t]) => <button key={k} data-f type="button" role="tab" aria-selected={k === kind} onClick={() => setKind(k)} className={`rounded-full px-3.5 py-1.5 text-sm font-bold ${k === kind ? "bg-ink text-bg" : "text-dim focus:text-ink"}`}>{t}</button>)}</div>}
+          {count > 8 && <input data-f className="field ml-auto max-w-64" placeholder="Search" aria-label="Search this list" value={query} spellCheck={false} onChange={(e) => setQuery(e.target.value)} />}
+        </div>
+      )}
+      {!repos.length && <p className="text-dim">Nothing matches "{query}".</p>}
       {repos.map((r) => (
         <div key={r.id}>
-          {repos.length > 1 && <h3 className="mt-2 mb-1 font-bold text-accent">{r.title}</h3>}
-          {r.entries.map((e) => (
-            <div key={e.id} className="flex items-center gap-4 border-b border-line py-3 last:border-0">
-              <div className="min-w-0 flex-1">
-                <div><b className="text-lg">{e.name}</b> <b className="text-sm text-dim">by {e.author}</b></div>
-                <div className="text-sm break-words text-dim">{e.about}</div>
-              </div>
-              {!e.here ? <span className="text-sm text-dim">Not for this system</span>
-                : box(e.id) ? <Btn disabled={!!busy || box(e.id)!.busy || box(e.id)!.running} aria-label={`Remove ${e.name}`} onClick={() => setRemove(e.id)}>Remove</Btn>
+          {all.length > 1 && <h3 className="mt-2 mb-1 font-bold text-accent">{r.title}</h3>}
+          {kind === "apps" && r.apps.filter(match).map((a) => (
+            <Line key={a.repo} {...a}>
+              {hasApp(data, a) ? <span className="text-sm text-dim">Added</span>
+                : <Btn kind="main" disabled={!!busy} aria-label={`Add ${a.name}`} onClick={() => addApp(a)}>{busy === a.repo ? "Adding..." : "Add"}</Btn>}
+            </Line>
+          ))}
+          {kind === "entries" && r.entries.filter(match).map((e) => (
+            <Line key={e.id} {...e}>
+              {box(e.id) ? <Btn disabled={!!busy || box(e.id)!.busy || box(e.id)!.running} aria-label={`Remove ${e.name}`} onClick={() => setRemove(e.id)}>Remove</Btn>
                 : <Btn kind="main" disabled={!!busy} aria-label={`Add ${e.name}`} onClick={() => add(r.id, e.id)}>{busy === e.id ? "Adding..." : "Add"}</Btn>}
-            </div>
+            </Line>
           ))}
         </div>
       ))}
@@ -78,6 +102,18 @@ export function ModuleBrowser({ data, repo, onClose }: { data: State; repo?: str
       {ask?.module && !ask.module.enabled && <Review box={ask} onClose={() => setFresh("")} onNo={() => attempt(api.unpickModule(ask.id))} />}
       {gone && <RemoveModule box={gone} onClose={() => setRemove("")} />}
     </Dialog>
+  );
+}
+
+function Line({ name, author, about, here, children }: { name: string; author: string; about: string; here: boolean; children: ReactNode }) {
+  return (
+    <div className="flex items-center gap-4 border-b border-line py-3 last:border-0">
+      <div className="min-w-0 flex-1">
+        <div><b className="text-lg">{name}</b> <b className="text-sm text-dim">by {author}</b></div>
+        <div className="text-sm break-words text-dim">{about}</div>
+      </div>
+      {here ? children : <span className="text-sm text-dim">Not for this system</span>}
+    </div>
   );
 }
 
