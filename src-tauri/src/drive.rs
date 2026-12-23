@@ -285,16 +285,17 @@ impl Drive {
     }
 
     /// Sends what's new. First the saves and only then this computer's list, so no list ever mentions a save that isn't there.
-    pub async fn push(self: &Arc<Self>, note: &(dyn Fn(String) + Sync)) -> R<()> {
+    pub async fn push(self: &Arc<Self>, note: &(dyn Fn(Left) + Sync)) -> R<()> {
         let mut new = vec![];
         for d in fs::read_dir(self.inside("files")).into_iter().flatten().flatten() {
             for f in fs::read_dir(d.path()).into_iter().flatten().flatten() {
                 let name = f.file_name().to_string_lossy().to_string();
-                if is_sha(&name) && !self.has(&name, f.metadata().map_or(0, |m| m.len())) { new.push((format!("files/{name}"), f.path())); }
+                let size = f.metadata().map_or(0, |m| m.len());
+                if is_sha(&name) && !self.has(&name, size) { new.push(((format!("files/{name}"), f.path()), size)); }
             }
         }
         let me = self.clone();
-        each(new, &|done, all| note(format!("Uploading {done} of {all}")), move |(path, from)| { let me = me.clone(); async move { me.upload(&path, &from, &|_, _| {}).await } }).await?;
+        each(new, note, move |(path, from), meter| { let me = me.clone(); async move { me.upload(&path, &from, &meter.file()).await } }).await?;
         for f in fs::read_dir(self.inside("devices")).into_iter().flatten().flatten() {
             let name = f.file_name().to_string_lossy().to_string();
             if !name.ends_with(".json") { continue }
@@ -311,14 +312,16 @@ impl Drive {
     }
 
     /// Gets many saves at the same time. That's a lot faster than one by one. `need`: fingerprint and size.
-    pub async fn fetch(self: &Arc<Self>, need: HashSet<String>, note: &(dyn Fn(String) + Sync)) -> R<()> {
-        let list: Vec<(Entry, PathBuf)> = need.into_iter().filter(|s| is_sha(s)).filter_map(|s| {
+    pub async fn fetch(self: &Arc<Self>, need: HashSet<String>, note: &(dyn Fn(Left) + Sync)) -> R<()> {
+        let list: Vec<((Entry, PathBuf), u64)> = need.into_iter().filter(|s| is_sha(s)).filter_map(|s| {
             let to = self.inside(&format!("files/{}/{s}", &s[..2]));
             if to.exists() { return None }
-            Some((self.index.lock().unwrap().get(&format!("files/{s}"))?.clone(), to))
+            let e = self.index.lock().unwrap().get(&format!("files/{s}"))?.clone();
+            let size = e.size;
+            Some(((e, to), size))
         }).collect();
         let me = self.clone();
-        each(list, &|done, all| note(format!("Downloading {done} of {all}")), move |(e, to)| { let me = me.clone(); async move { me.download(&e, &to, &|_, _| {}).await } }).await
+        each(list, note, move |(e, to), meter| { let me = me.clone(); async move { me.download(&e, &to, &meter.file()).await } }).await
     }
 
     /// The same for one save, from ordinary code that can wait. False = it isn't in your Drive.
@@ -384,6 +387,7 @@ impl Drive {
         } else {
             self.upload_large(how, &at, &about, from, size, step).await?
         };
+        step(size, size);
         let e = entry(&v).ok_or("Google Drive gave a strange answer.")?;
         // A save is named after its fingerprint, so we can tell whether it arrived whole.
         if kind == "files" && !e.sha.is_empty() && e.sha != name {
@@ -479,18 +483,39 @@ fn pass(v: &Value) -> R<Pass> {
     Ok(Pass { key: v["access_token"].as_str().ok_or("Google's answer was incomplete. Try again.")?.into(), until: Instant::now() + Duration::from_secs(v["expires_in"].as_u64().unwrap_or(3600).saturating_sub(60)) })
 }
 
-/// Does something for every item, a few at a time. Stops at the first error.
-async fn each<T, F>(list: Vec<T>, note: &(dyn Fn(usize, usize) + Sync), job: impl Fn(T) -> F) -> R<()> where F: std::future::Future<Output = R<()>> + Send + 'static {
-    let (all, mut done, mut list) = (list.len(), 0, list.into_iter());
-    let mut busy = tokio::task::JoinSet::new();
-    for x in list.by_ref().take(AT_ONCE) { busy.spawn(job(x)); }
-    while let Some(r) = busy.join_next().await {
-        r.map_err(|e| e.to_string())??;
-        done += 1;
-        note(done, all);
-        if let Some(x) = list.next() { busy.spawn(job(x)); }
+/// How far a pile of files is, for the text next to the sync icon.
+pub struct Left { pub files: usize, pub done: u64, pub total: u64 }
+
+/// Counts the bytes of all files together. A file that has to start over counts back.
+#[derive(Default)]
+struct Meter(AtomicU64);
+impl Meter {
+    fn file(self: &Arc<Self>) -> impl Fn(u64, u64) + Send + Sync + 'static {
+        let (all, last) = (self.clone(), AtomicU64::new(0));
+        move |done, _| { let before = last.swap(done, Ordering::Relaxed); all.0.fetch_add(done.wrapping_sub(before), Ordering::Relaxed); }
     }
-    Ok(())
+}
+
+/// Does something for every file (what, size), a few at a time. Stops at the first error.
+async fn each<T, F>(list: Vec<(T, u64)>, note: &(dyn Fn(Left) + Sync), job: impl Fn(T, Arc<Meter>) -> F) -> R<()> where F: std::future::Future<Output = R<()>> + Send + 'static {
+    let (total, mut files) = (list.iter().map(|(_, n)| n).sum::<u64>(), list.len());
+    if files == 0 { return Ok(()) }
+    let (meter, mut list) = (Arc::new(Meter::default()), list.into_iter());
+    let mut busy = tokio::task::JoinSet::new();
+    for (x, _) in list.by_ref().take(AT_ONCE) { busy.spawn(job(x, meter.clone())); }
+    // Large files take a while, so also say how far we are when none of them is done yet.
+    let mut tick = tokio::time::interval(Duration::from_millis(300));
+    loop {
+        tokio::select! {
+            r = busy.join_next() => {
+                let Some(r) = r else { return Ok(()) };
+                r.map_err(|e| e.to_string())??;
+                files -= 1;
+                if let Some((x, _)) = list.next() { busy.spawn(job(x, meter.clone())); }
+            }
+            _ = tick.tick() => note(Left { files, done: meter.0.load(Ordering::Relaxed).min(total), total }),
+        }
+    }
 }
 
 /// Waits until the browser comes back with Google's answer, at most 5 minutes.

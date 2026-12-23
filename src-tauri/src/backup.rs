@@ -110,13 +110,19 @@ impl Core {
     /// New things larger than this (in MB) wait for your choice. 0 = never ask.
     pub fn backup_limit(&self) -> u64 { self.db.setting("backup_limit").and_then(|s| s.parse().ok()).unwrap_or(250) }
 
+    /// What the sync is doing, for the icon at the top of the main screen. False = nothing.
+    fn sync_note(&self, now: Value) {
+        *self.sync_step.lock().unwrap() = now.clone();
+        let _ = self.app.emit("syncing", now);
+    }
+
     /// Syncs everything, or the saves of one app. Does nothing if no backup folder was chosen.
     pub async fn sync(self: &Arc<Self>, only: Option<&str>) -> R<Total> {
         let Some(folder) = self.backup_folder() else { return Ok(Total::default()) };
         let _one_at_a_time = self.syncing.lock().await;
-        let _ = self.app.emit("syncing", true);
+        self.sync_note(json!({ "step": "look" }));
         let result = self.sync_all(&folder, only).await;
-        let _ = self.app.emit("syncing", false);
+        self.sync_note(json!(false));
         let mut status = match &result {
             Ok(r) => json!({ "time": now(), "up": r.up, "down": r.down, "conflicts": r.conflicts, "waiting": r.waiting, "skipped": r.skipped, "ask": r.ask.iter().map(|(id, name, i)| json!({ "box": id, "name": name, "item": i })).collect::<Vec<_>>() }),
             Err(e) => json!({ "time": now(), "error": e }),
@@ -136,13 +142,13 @@ impl Core {
 
     async fn sync_all(self: &Arc<Self>, folder: &Path, only: Option<&str>) -> R<Total> {
         if !self.on_drive() { return self.sync_steps(folder, only.map(str::to_string)).await }
-        let note = |t: String| { let _ = self.app.emit("syncing", t); };
+        let note = |step: &str, l: drive::Left| self.sync_note(json!({ "step": step, "files": l.files, "done": l.done, "total": l.total }));
         self.drive.pull(&self.device).await?;
         let (me, dir, one) = (self.clone(), folder.to_path_buf(), only.map(str::to_string));
         let need = tokio::task::spawn_blocking(move || me.needed(&me.store(&dir), one.as_deref())).await.map_err(|e| e.to_string())??;
-        self.drive.fetch(need, &note).await?;
+        self.drive.fetch(need, &|l| note("down", l)).await?;
         let total = self.sync_steps(folder, only.map(str::to_string)).await?;
-        self.drive.push(&note).await?;
+        self.drive.push(&|l| note("up", l)).await?;
         Ok(total)
     }
 
@@ -310,6 +316,7 @@ impl Core {
             if b.no_backup || only.is_some_and(|o| o != b.id) || self.busy.lock().unwrap().contains(&b.id) { continue }
             let stop = || self.running.lock().unwrap().contains(&b.id);
             if stop() { continue }
+            self.sync_note(json!({ "step": "check", "name": b.name }));
             let ignore = self.downloads(&b);
             let setting = format!("saves:{}", b.id);
             let mut known: Known = self.db.setting(&setting).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();

@@ -68,6 +68,8 @@ struct Core {
     offers: Mutex<HashMap<String, Offer>>,
     checking: tokio::sync::Mutex<()>,
     syncing: tokio::sync::Mutex<()>,
+    /// What the sync is doing right now, see `sync_note`.
+    sync_step: Mutex<Value>,
     /// Your Google Drive, if you signed in.
     drive: Arc<drive::Drive>,
     sounds: sounds::Sounds,
@@ -525,7 +527,7 @@ fn get_state(c: St) -> R<Value> {
         "keys": { "sgdb": c.key(SGDB_KEY).is_some(), "github": c.key(GITHUB_KEY).is_some() },
         "checkOnStart": c.auto_check(),
         "libraries": c.libraries(), "libraryDefault": c.default_library(),
-        "backupLimit": c.backup_limit(), "backupKeys": c.backs_up_keys(), "containedChoice": c.db.setting("contained_choice").as_deref() == Some("ask"),
+        "syncing": *c.sync_step.lock().unwrap(), "backupLimit": c.backup_limit(), "backupKeys": c.backs_up_keys(), "containedChoice": c.db.setting("contained_choice").as_deref() == Some("ask"),
         "sound": { "on": c.sound_on(), "volume": c.volume(), "set": c.db.setting("sound_set").unwrap_or_default() },
         "backup": { "folder": c.backup_folder().map(|f| if c.on_drive() { drive::PLACE.into() } else { f.to_string_lossy().to_string() }), "google": { "ready": drive::app_id().is_some(), "account": c.db.setting("google_account").filter(|a| !a.is_empty()) }, "last": c.db.setting("last_sync").and_then(|s| serde_json::from_str::<Value>(&s).ok()) },
         "app": {
@@ -1231,7 +1233,7 @@ pub fn run() {
             let core = Arc::new(Core {
                 drive: Arc::new(drive::Drive::new(http.clone(), &data)), http,
                 app: h.clone(), db, device,
-                sounds: sounds::Sounds::start(), custom_sounds: Default::default(), app_update: Default::default(), syncing: Default::default(),
+                sounds: sounds::Sounds::start(), custom_sounds: Default::default(), app_update: Default::default(), syncing: Default::default(), sync_step: Mutex::new(json!(false)),
                 data, keys: Default::default(), module_keys: Default::default(), copying: Default::default(), copy_turn: Default::default(), busy: Default::default(), running: Default::default(),
                 offers: Default::default(), checking: Default::default(), wake: Default::default(),
             });

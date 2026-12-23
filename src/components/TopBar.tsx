@@ -1,13 +1,14 @@
 import { useStore } from "../state/store";
 import { tell } from "../modules/ModuleHost";
 import type { GearTab } from "./RepoDrawer";
+import { SyncButton } from "./Sync";
 import { Btn, Gear } from "./ui";
 
 export const FILTERS = ["ALL", "INSTALLED", "UPDATES", "FAVORITES", "MODULES"] as const;
 export type Filter = (typeof FILTERS)[number];
 
 export function TopBar({ query, setQuery, filter, setFilter, openGear }: { query: string; setQuery: (q: string) => void; filter: Filter; setFilter: (f: Filter) => void; openGear: (tab: GearTab) => void }) {
-  const { data, moduleUi, syncing } = useStore();
+  const { data, moduleUi } = useStore();
   const boxes = data?.boxes ?? [];
   const updates = boxes.filter((b) => b.has_update).length, working = boxes.filter((b) => b.busy).length;
   return (
@@ -21,12 +22,12 @@ export function TopBar({ query, setQuery, filter, setFilter, openGear }: { query
           </button>
         ))}
       </nav>
-      <div className="ml-auto flex items-center gap-2">
+      <div className="ml-auto flex min-w-0 items-center gap-2">
         {boxes.flatMap((b) => (moduleUi[b.id]?.actions ?? []).map((a) => <Btn key={b.id + a.id} onClick={() => tell(b.id, "action", { id: a.id })}>{a.label}</Btn>))}
-        {syncing && <span role="status" className="text-sm text-dim">{syncing === true ? "Syncing..." : syncing}</span>}
         {boxes.some((b) => b.module?.changed) && <Btn onClick={() => openGear("modules")}>Review modules</Btn>}
         {data?.app.update && <Btn kind="main" onClick={() => openGear("app")}>Update OpenClient</Btn>}
         {(working > 0 || updates > 0) && <Btn onClick={() => openGear("repos")}>{working > 0 ? `Downloading ${working}` : `${updates} update${updates > 1 ? "s" : ""}`}</Btn>}
+        <SyncButton onClick={() => openGear("backup")} />
         <button data-f type="button" onClick={() => openGear("repos")} aria-label="Repositories and settings" className="rounded-full p-2 focus:bg-raised"><Gear /></button>
       </div>
     </header>

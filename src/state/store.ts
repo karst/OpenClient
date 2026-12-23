@@ -1,7 +1,7 @@
 // A tiny store: one object with everything the UI shows, and a hook that redraws when it changes.
 import { useSyncExternalStore } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { api, type Offer, type State } from "../api";
+import { api, type Offer, type State, type SyncStep } from "../api";
 import { play } from "../sound";
 import type { ModuleUi } from "../modules/ui";
 
@@ -14,8 +14,7 @@ type Store = {
   toast: { text: string; bad: boolean; n: number } | null;
   offer: Offer | null;
   failed: { id: string; name: string } | null;
-  /** true, or what it's doing: "Uploading 3 of 80" */
-  syncing: boolean | string;
+  syncing: SyncStep;
   /** The box we ask about: where should it be installed? */
   install: string | null;
   question: (Question & { answer: (yes: boolean) => void }) | null;
@@ -52,7 +51,8 @@ async function reload() {
   // Something finished installing or updating? Let you know, you may be looking elsewhere.
   const before = store.data?.boxes;
   if (before && data.boxes.some((b) => b.installed && !b.busy && before.some((o) => o.id === b.id && o.busy && o.installed?.sha256 !== b.installed!.sha256))) play("done");
-  set({ data });
+  // Later on, the "syncing" event is always newer than this.
+  set(before ? { data } : { data, syncing: data.syncing });
 }
 
 export function connect() {
@@ -61,7 +61,7 @@ export function connect() {
     listen<Progress & { id: string }>("progress", ({ payload: { id, ...p } }) => set((s) => ({ progress: { ...s.progress, [id]: p } }))),
     listen<{ id: string; line: string }>("log", ({ payload: { id, line } }) =>
       set((s) => ({ logs: { ...s.logs, [id]: [...(s.logs[id] ?? []).slice(-299), line] } }))),
-    listen<boolean | string>("syncing", ({ payload }) => set({ syncing: payload })),
+    listen<SyncStep>("syncing", ({ payload }) => set({ syncing: payload })),
     listen<string>("problem", ({ payload }) => toast(payload, true)),
     listen<Offer>("offer", ({ payload }) => set({ offer: payload })),
     listen<{ id: string; name: string; failed: boolean; canRollback: boolean }>("ended", ({ payload: p }) => {

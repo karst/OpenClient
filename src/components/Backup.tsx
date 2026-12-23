@@ -5,6 +5,7 @@ import { api, DRIVE, type Backup, type State } from "../api";
 import { playtime } from "../format";
 import { attempt, toast, useStore } from "../state/store";
 import { addLocation, pickFolder } from "./Folders";
+import { syncText } from "./Sync";
 import { BackupChoice } from "./SettingsTab";
 import { Btn, Choice, Confirm, Dialog, Row, size, Toggle } from "./ui";
 
@@ -27,7 +28,7 @@ export function BackupTab({ data }: { data: State }) {
       </>
     );
   }
-  const status = syncing ? (syncing === true ? "Syncing..." : syncing) : !last ? "Not synced yet"
+  const status = syncing ? syncText(syncing) : !last ? "Not synced yet"
     : last.error ? <span className="text-bad">{last.error}</span>
     : `Synced ${new Date(last.time * 1000).toLocaleString()}${last.waiting ? `. ${last.waiting} files are still on their way from your cloud app` : ""}`;
   return (

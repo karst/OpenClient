@@ -42,4 +42,8 @@ input, textarea, pre { user-select: text; }
 .card:focus { transform: scale(1.05); outline-width: 3px; z-index: 2; }
 .scroll { overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--color-line) transparent; }
 
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; } .card:focus { transform: none; } }
+/* The sync icon. Its arrows point against the clock, so it turns that way. */
+.turning { animation: turn 1.4s linear infinite; }
+@keyframes turn { to { transform: rotate(-360deg); } }
+
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } .card:focus { transform: none; } }

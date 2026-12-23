@@ -34,7 +34,7 @@ export type Box = {
 export const origin = (b: Box) => b.feed ? b.feed.hosts[0] : `github.com/${b.source}`;
 export type Repo = { id: string; owner: string; name: string; git_ref: string | null; mode: string; title: string; error: string | null };
 export type State = { boxes: Box[]; repos: Repo[]; os: string; keys: { sgdb: boolean; github: boolean }; checkOnStart: boolean; lastCheck: number | null;
-  backupLimit: number; backupKeys: boolean; containedChoice: boolean;
+  syncing: SyncStep; backupLimit: number; backupKeys: boolean; containedChoice: boolean;
   libraries: { id: string; path: string }[]; libraryDefault: string;
   sound: { on: boolean; volume: number; set: string };
   /** folder is DRIVE when it goes to your Google account. */
@@ -51,6 +51,9 @@ export type Preview =
 export type Game = { id: number; name: string };
 export type Image = { id: number; url: string; thumb: string };
 export type Offer = { sha256: string; title: string; from: string; url: string; pinned: boolean; command: string; content: string };
+
+/** What the sync is doing. done and total are bytes. */
+export type SyncStep = false | { step: "look" } | { step: "check"; name: string } | { step: "up" | "down"; files: number; done: number; total: number };
 
 export const DRIVE = "gdrive:";
 
