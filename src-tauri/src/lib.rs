@@ -282,7 +282,11 @@ impl Core {
                 self.db.save_repo(&repo)?;
             }
         }
-        if only_repo.is_none() { self.db.set_setting("last_check", &now().to_string())?; }
+        if only_repo.is_none() {
+            self.db.set_setting("last_check", &now().to_string())?;
+            // All of them failed? Probably no internet, so this version hasn't really read them yet.
+            if problems.len() < self.db.repos()?.len() { self.db.set_setting("last_check_by", &version())?; }
+        }
         self.changed();
         Ok(problems)
     }
@@ -544,6 +548,13 @@ fn installable(r: &Release) -> Vec<Value> {
     r.assets.iter().filter(|a| repos::supported(&a.name)).map(|a| json!({ "name": a.name, "size": a.size })).collect()
 }
 
+/// This OpenClient, like "v0.4.0-test.37".
+fn version() -> String { updater::current().unwrap_or_else(|| concat!("v", env!("CARGO_PKG_VERSION"), ", built from source").into()) }
+
+/// Look at all repos when OpenClient starts? Restarting often shouldn't eat up GitHub's hourly limit. But a new
+/// OpenClient may understand things in a side repo that the old one skipped, like shelves, so it always reads them once.
+fn check_due(seconds_ago: i64, checked_by: Option<&str>, me: &str) -> bool { seconds_ago > 30 * 60 || checked_by != Some(me) }
+
 fn has_files(dir: &std::path::Path, depth: u32) -> bool {
     fs::read_dir(dir).into_iter().flatten().flatten().any(|e| e.file_type().is_ok_and(|t| !t.is_dir() || (depth > 0 && has_files(&e.path(), depth - 1))))
 }
@@ -593,7 +604,7 @@ fn get_state(c: St) -> R<Value> {
         "steam": { "on": c.in_steam(), "found": steam::found() },
         "backup": { "folder": c.backup_folder().map(|f| if c.on_drive() { drive::PLACE.into() } else { f.to_string_lossy().to_string() }), "google": { "ready": drive::app_id().is_some(), "account": c.db.setting("google_account").filter(|a| !a.is_empty()) }, "last": c.db.setting("last_sync").and_then(|s| serde_json::from_str::<Value>(&s).ok()) },
         "app": {
-            "version": updater::current().unwrap_or_else(|| concat!("v", env!("CARGO_PKG_VERSION"), ", built from source").into()),
+            "version": version(),
             "tests": c.test_builds(),
             "canUpdate": updater::current().is_some(), "byHand": updater::kind() == updater::Kind::Deb,
             "update": c.app_update.lock().unwrap().as_ref().map(|(r, a)| json!({ "tag": r.tag, "size": a.size, "page": r.page })),
@@ -1463,9 +1474,8 @@ pub fn run() {
                 } });
                 loop {
                     if core.auto_check() {
-                        // Restarting often shouldn't eat up GitHub's hourly limit.
                         let last = core.db.setting("last_check").and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
-                        if now() - last > 30 * 60 { let _ = core.check(None).await; }
+                        if check_due(now() - last, core.db.setting("last_check_by").as_deref(), &version()) { let _ = core.check(None).await; }
                         let _ = core.check_app().await;
                         let _ = core.update_many(|b| b.settings.auto_update).await;
                     }
@@ -1487,7 +1497,15 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{short, suggested};
+    use super::{check_due, short, suggested};
+
+    #[test]
+    fn a_new_openclient_reads_the_side_repos_again() {
+        assert!(!check_due(60, Some("v0.4.0-test.38"), "v0.4.0-test.38"), "restarting often doesn't check again");
+        assert!(check_due(60, Some("v0.4.0-test.37"), "v0.4.0-test.38"), "just updated");
+        assert!(check_due(60, None, "v0.4.0-test.38"), "coming from a version that didn't write this down");
+        assert!(check_due(31 * 60, Some("v0.4.0-test.38"), "v0.4.0-test.38"));
+    }
 
     #[test]
     fn a_list_of_apps_from_a_side_repo() {
