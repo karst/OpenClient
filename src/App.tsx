@@ -5,6 +5,7 @@ import { Shelf, SortShelves } from "./components/Shelf";
 import { BoxModal } from "./components/BoxModal";
 import { PromptBar } from "./components/PromptBar";
 import { SetupBackup } from "./components/Backup";
+import { Exit } from "./components/Exit";
 import { RepoDrawer, type GearTab } from "./components/RepoDrawer";
 import { FILTERS, TopBar, type Filter } from "./components/TopBar";
 import { Btn, Confirm, Dialog, Gear, size } from "./components/ui";
@@ -26,6 +27,7 @@ export function App() {
   const [query, setQuery] = useState(""), [filter, setFilter] = useState<Filter>("ALL"), [sort, setSort] = useState(0);
   const [gear, setGear] = useState<GearTab | null>(null), [restore, setRestore] = useState(false), [openBox, setOpenBox] = useState<{ id: string; tab: string } | null>(null), [focused, setFocused] = useState<string | null>(null);
 
+  const [leaving, setLeaving] = useState(false);
   const installing = data?.boxes.find((b) => b.id === install && !b.installed);
   const [later, setLater] = useState<string[]>([]); // questions you closed without an answer, until the next start
   useEffect(connect, []);
@@ -55,7 +57,11 @@ export function App() {
     else if (a === "art") open("appearance");
     else if (a === "options") open("settings");
     else if (a === "search") document.getElementById("search")?.focus();
-    else if (a === "back") { if (query) setQuery(""); else setFilter("ALL"); document.querySelector<HTMLElement>("[data-box]")?.focus(); }
+    else if (a === "back") {
+      // First back to all your tiles. When you're already there, the only way back is out.
+      if (query) setQuery(""); else if (filter !== "ALL") setFilter("ALL"); else if (document.activeElement?.id !== "search") return setLeaving(true);
+      document.querySelector<HTMLElement>("[data-box]")?.focus();
+    }
   };
   const playing = data.boxes.some((b) => b.running);
   const ask = playing ? undefined : data.backup.last?.ask?.find((a) => !later.includes(a.box + a.item.id) && data.boxes.some((b) => b.id === a.box));
@@ -83,9 +89,10 @@ export function App() {
             shelves.map((s) => <Shelf key={s.id} title={s.title} boxes={s.boxes} first={first} onFocus={setFocused} onOpen={(id) => setOpenBox({ id, tab: "overview" })} />)
           )}
         </main>
-        <PromptBar mode={mode} sort={SORTS[sort]} onAction={act} onSelect={() => (document.activeElement as HTMLElement | null)?.click()} />
+        <PromptBar mode={mode} back={query || filter !== "ALL" || gear || shown || restore ? "BACK" : "EXIT"} sort={SORTS[sort]} onAction={act} onSelect={() => (document.activeElement as HTMLElement | null)?.click()} />
       </Layer>
       {gear && <RepoDrawer start={gear} onClose={() => setGear(null)} />}
+      {leaving && <Exit mode={mode} onClose={() => setLeaving(false)} />}
       {restore && <SetupBackup onClose={() => setRestore(false)} />}
       {shown && <BoxModal key={shown.id} box={shown} start={openBox!.tab} onClose={() => setOpenBox(null)} />}
       {failed && (

@@ -52,6 +52,7 @@ The first start compiles hundreds of Rust packages and takes several minutes. La
 |---|---|---|---|
 | Move | Arrows | D-pad or left stick | D-pad or left stick |
 | Select / Back | Enter / Esc | A / B | ✕ / ○ |
+| Close OpenClient, on the main page | Esc, then Enter | B, then A | ○, then ✕ |
 | Gear menu | F1 | Menu | Options |
 | Next / previous filter or tab | F2 / Shift+F2 | RB / LB | R1 / L1 |
 | Sort | F3 | View | Create |

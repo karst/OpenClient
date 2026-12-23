@@ -5,12 +5,16 @@ const GLYPHS: Record<string, [keyboard: string, xbox: string, playstation: strin
   options: ["F6", "X", "□"], search: ["F7", "Y", "△"], select: ["Enter", "A", "✕"], back: ["Esc", "B", "○"],
 };
 
-export function PromptBar({ mode, sort, onAction, onSelect }: { mode: Mode; sort: string; onAction: (a: Action) => void; onSelect: () => void }) {
-  const col = mode === "keyboard" ? 0 : mode === "xbox" ? 1 : 2;
+/** The key or button for something, on the kind of controller you use. */
+export const Glyph = ({ name, mode }: { name: string; mode: Mode }) => (
+  <kbd aria-hidden className="grid h-6 min-w-6 place-items-center rounded-full bg-ink px-1.5 font-sans text-xs font-extrabold text-bg">{GLYPHS[name][mode === "keyboard" ? 0 : mode === "xbox" ? 1 : 2]}</kbd>
+);
+
+export function PromptBar({ mode, sort, back, onAction, onSelect }: { mode: Mode; sort: string; back: string; onAction: (a: Action) => void; onSelect: () => void }) {
   const item = (key: string, label: string, run: () => void) => (
     // Not a D-pad stop (no data-f): these are reminders you can also click.
     <button key={key} type="button" tabIndex={-1} onMouseDown={(e) => e.preventDefault()} onClick={run} className="flex items-center gap-2 text-sm font-semibold hover:text-white">
-      <kbd className="grid h-6 min-w-6 place-items-center rounded-full bg-ink px-1.5 font-sans text-xs font-extrabold text-bg">{GLYPHS[key][col]}</kbd>{label}
+      <Glyph name={key} mode={mode} />{label}
     </button>
   );
   const act = (a: Action) => () => onAction(a);
@@ -23,7 +27,7 @@ export function PromptBar({ mode, sort, onAction, onSelect }: { mode: Mode; sort
       {item("art", "SGDB", act("art"))}
       {item("options", "OPTIONS", act("options"))}
       {item("select", "SELECT", onSelect)}
-      {item("back", "BACK", act("back"))}
+      {item("back", back, act("back"))}
     </footer>
   );
 }
