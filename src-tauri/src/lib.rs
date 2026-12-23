@@ -7,6 +7,7 @@ mod cloud;
 mod db;
 mod drive;
 mod gamepad;
+mod home;
 mod installer;
 mod library;
 mod model;
@@ -58,6 +59,8 @@ struct Core {
     db: Db,
     http: reqwest::Client,
     data: PathBuf,
+    /// Where `data` normally is, see home.rs
+    usual: PathBuf,
     /// A made-up name for this computer, to tell play time and backups apart.
     device: String,
     keys: Mutex<HashMap<&'static str, String>>,
@@ -598,6 +601,7 @@ fn get_state(c: St) -> R<Value> {
         "boxes": boxes?, "repos": repos, "os": OS,
         "keys": { "sgdb": c.key(SGDB_KEY).is_some(), "github": c.key(GITHUB_KEY).is_some() },
         "checkOnStart": c.auto_check(),
+        "home": { "path": c.data, "usual": c.data == c.usual },
         "libraries": c.libraries(), "libraryDefault": c.default_library(),
         "syncing": *c.sync_step.lock().unwrap(), "backupLimit": c.backup_limit(), "backupKeys": c.backs_up_keys(), "containedChoice": c.db.setting("contained_choice").as_deref() == Some("ask"),
         "sound": { "on": c.sound_on(), "volume": c.volume(), "set": c.db.setting("sound_set").unwrap_or_default() },
@@ -1123,6 +1127,47 @@ fn open_url(url: &str) -> R<()> {
 
 // ---------------------------------------------------------------- commands: storage
 
+/// The usual folder, and the chosen one that isn't there now. Then OpenClient doesn't really start.
+struct Missing(Option<(PathBuf, PathBuf)>);
+
+#[tauri::command]
+fn missing_home(m: State<Missing>) -> Option<PathBuf> { m.0.as_ref().map(|x| x.1.clone()) }
+
+/// Tries again, or starts empty in the usual folder. The files on the missing drive aren't touched.
+#[tauri::command]
+fn missing_home_solve(app: AppHandle, m: State<Missing>, fresh: bool) -> R<()> {
+    let Some((usual, gone)) = &m.0 else { return Ok(()) };
+    if fresh { home::forget(usual)?; } else if !home::used(gone) { return Err("That folder still isn't there.".into()) }
+    home::start_again()?;
+    app.exit(0);
+    Ok(())
+}
+
+/// Moves OpenClient's own files and starts again. No path means the usual folder.
+/// Returns false if there already are files of OpenClient. With `existing`, it uses those.
+#[tauri::command]
+async fn move_home(c: St<'_>, path: Option<String>, existing: bool) -> R<bool> {
+    let to = match path { Some(p) => home::from_choice(&PathBuf::from(p))?, None => c.usual.clone() };
+    if to == c.data { return Err("They're already in that folder.".into()) }
+    if let Some(l) = c.libraries().iter().find(|l| to.starts_with(&l.path)) { return Err(format!("{} is for your apps. Choose a folder outside of it.", l.path.display())) }
+    if let Some(s) = sync::cloud_folders().iter().find(|s| to.starts_with(&s.path)) { return Err(format!("That folder is synced by {}, which can damage OpenClient's settings. To have them on more computers, use Settings > Backup.", s.name)) }
+    let idle = || if c.busy.lock().unwrap().is_empty() && c.running.lock().unwrap().is_empty() && c.copying.lock().unwrap().is_empty() { Ok(()) } else { Err("Close your apps and wait for downloads to finish first.".to_string()) };
+    idle()?;
+    let _one_at_a_time = c.syncing.lock().await;
+    let old = if home::used(&to) {
+        if !existing { return Ok(false) }
+        None // keep what's here now, in case you want to go back
+    } else {
+        let (me, dir) = (c.inner().clone(), to.clone());
+        tokio::task::spawn_blocking(move || home::copy(&me.db, &me.data, &dir)).await.map_err(|e| e.to_string())??;
+        Some(c.data.clone())
+    };
+    home::switch(&c.usual, &to, old.as_deref())?;
+    home::start_again()?;
+    c.app.exit(0);
+    Ok(true)
+}
+
 #[tauri::command]
 async fn library_add(c: St<'_>, path: String) -> R<()> {
     let path = library::from_choice(&PathBuf::from(path))?;
@@ -1390,10 +1435,20 @@ pub fn run() {
         .setup(|app| {
             let h = app.handle().clone();
             let test_dir = if cfg!(debug_assertions) { std::env::var_os("OPENCLIENT_DATA") } else { None };
-            let data = test_dir.map(PathBuf::from).unwrap_or(app.path().data_dir()?.join("openclient"));
+            let usual = test_dir.map(PathBuf::from).unwrap_or(app.path().data_dir()?.join("openclient"));
+            // Use the whole screen there.
+            if gaming_mode() {
+                if let Some(w) = app.get_webview_window("main") { let _ = w.set_fullscreen(true); }
+            }
+            let data = match home::find(&usual) {
+                Ok(d) => { app.manage(Missing(None)); d }
+                // Starting empty would look as if everything was lost. Explain it instead.
+                Err(gone) => { app.manage(Missing(Some((usual, gone)))); gamepad::start(h); return Ok(()) }
+            };
             fs::create_dir_all(data.join("artwork"))?;
             app.asset_protocol_scope().allow_directory(data.join("artwork"), true)?;
             let db = Db::open(&data.join("openclient.db"))?;
+            home::clean(&usual, &data);
             let device = db.setting("device").unwrap_or_else(sync::new_id);
             db.set_setting("device", &device)?;
             let http = reqwest::Client::builder().user_agent(concat!("OpenClient/", env!("CARGO_PKG_VERSION"))).connect_timeout(Duration::from_secs(15)).build()?;
@@ -1401,7 +1456,7 @@ pub fn run() {
                 drive: Arc::new(drive::Drive::new(http.clone(), &data)), http,
                 app: h.clone(), db, device,
                 sounds: sounds::Sounds::start(), custom_sounds: Default::default(), app_update: Default::default(), syncing: Default::default(), sync_step: Mutex::new(json!(false)), quit_after: Default::default(),
-                data, keys: Default::default(), module_keys: Default::default(), copying: Default::default(), copy_turn: Default::default(), busy: Default::default(), running: Default::default(),
+                data, usual, keys: Default::default(), module_keys: Default::default(), copying: Default::default(), copy_turn: Default::default(), busy: Default::default(), running: Default::default(),
                 offers: Default::default(), checking: Default::default(), wake: Default::default(),
             });
             // First start: choose where apps go. Later starts: use what's in the settings.
@@ -1441,10 +1496,6 @@ pub fn run() {
             core.join_twins();
             app.manage(core.clone());
 
-            // Use the whole screen there.
-            if gaming_mode() {
-                if let Some(w) = app.get_webview_window("main") { let _ = w.set_fullscreen(true); }
-            }
             gamepad::start(h);
 
             tauri::async_runtime::spawn(async move {
@@ -1491,7 +1542,7 @@ pub fn run() {
             get_state, battery, edit_box, own_layout, open_layout, set_check_on_start, set_key, preview_repo, add_repo, remove_repo, pick_module, unpick_module, check_updates,
             install_box, update_all, rollback_box, uninstall_box, launch_box, choose_file, launch_options,
             art_auto, art_search, art_images, art_set, module_enable, module_rpc, run_script,
-            set_develop, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, backup_set, backup_now, backup_forget_lost, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,
+            set_develop, missing_home, missing_home_solve, move_home, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, backup_set, backup_now, backup_forget_lost, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,
             play_sound, set_sound, remove_shortcut, set_test_builds, set_in_steam, trust_box, module_delete, set_module_key, agree_own_games, app_check, app_update
         ])
         .run(tauri::generate_context!())

@@ -63,14 +63,17 @@ The first start compiles hundreds of Rust packages and takes several minutes. La
 
 ## Where things are stored
 
+**Your apps** are in `OpenClientApps` next to OpenClient itself, unless that folder is protected (like `/usr/bin`). Then they're in the data folder below. You can add other locations in *Settings > Storage*.
+
+**OpenClient's own files**, like settings and covers, are in the data folder. To put them somewhere else, choose *Move* in *Settings > Storage*. Normally it's:
+
 - Windows: `%APPDATA%\openclient`
 - Linux: `~/.local/share/openclient`
 - macOS: `~/Library/Application Support/openclient`
 
-Apps are in `OpenClientApps` next to OpenClient itself, unless that folder is protected (like `/usr/bin`). Then they're in the data folder above.
-When sync replaces a save, the old one goes to `save-backups` in the data folder.
+If you moved it, a small file called `location.json` stays there, so OpenClient knows where to look. When sync replaces a save, the old one goes to `save-backups` in the data folder.
 
-API keys go in your system's keyring. If there is none (common in Steam Deck Gaming Mode), they go in a file there that only you can read.
+API keys go in your system's keyring. If there is none (common in Steam Deck Gaming Mode), they go in a file in the data folder that only you can read.
 
 ## More
 

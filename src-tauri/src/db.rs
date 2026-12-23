@@ -29,6 +29,11 @@ impl Db {
         Ok(Self(Mutex::new(c)))
     }
 
+    /// Writes a complete copy to a new file, also while OpenClient is using this one.
+    pub fn copy_to(&self, file: &Path) -> R<()> {
+        self.0.lock().unwrap().execute("VACUUM INTO ?1", [file.to_string_lossy()]).map(|_| ()).map_err(e)
+    }
+
     pub fn repos(&self) -> R<Vec<Repo>> {
         self.rows("SELECT data FROM repos ORDER BY rowid")
     }

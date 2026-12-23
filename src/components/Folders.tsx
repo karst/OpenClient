@@ -1,8 +1,9 @@
 // The Storage tab, and choosing where an app goes.
+import { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, origin, type Box, type State } from "../api";
 import { attempt, toast, useStore } from "../state/store";
-import { Btn, Dialog, Row } from "./ui";
+import { Btn, Confirm, Dialog, Row } from "./ui";
 
 /** Opens the system's folder picker. */
 export async function pickFolder(title: string): Promise<string | null> {
@@ -13,6 +14,41 @@ export async function pickFolder(title: string): Promise<string | null> {
 export async function addLocation() {
   const p = await pickFolder("Where should OpenClient make an OpenClientApps folder?");
   if (p && (await attempt(api.libraryAdd(p).then(() => true)))) toast("Location added");
+}
+
+/** Settings, covers and so on. Not the apps, those have their own locations. */
+function Home({ data }: { data: State }) {
+  const { path, usual } = data.home;
+  // `to` null = the usual folder. `existing`: OpenClient was there before.
+  const [ask, setAsk] = useState<{ to: string | null; existing: boolean } | null>(null), [busy, setBusy] = useState(false);
+  const go = async (to: string | null, existing: boolean) => {
+    setBusy(true);
+    if ((await attempt(api.moveHome(to, existing))) === false) setAsk({ to, existing: true });
+    setBusy(false);
+  };
+  const choose = async () => { const to = await pickFolder("Where should OpenClient make an OpenClientData folder?"); if (to) setAsk({ to, existing: false }); };
+  const where = ask?.to ?? "the usual folder of your system";
+  return (
+    <>
+      <h3 className="mt-8 mb-1 text-lg font-bold">OpenClient's own files</h3>
+      <p className="mb-2 text-dim">Your settings, covers and list of apps. If you back up to Google Drive, also a copy of that backup.</p>
+      <Row title={path} hint={busy ? "Copying..." : usual ? "The usual folder of your system" : "A folder you chose"}>
+        {!usual && <Btn disabled={busy} onClick={() => setAsk({ to: null, existing: false })}>Use the usual folder</Btn>}
+        <Btn disabled={busy} onClick={choose}>Move</Btn>
+      </Row>
+      {ask && (ask.existing ? (
+        <Confirm key="existing" title="OpenClient was there before" yes="Use those files" onClose={() => setAsk(null)} onYes={() => go(ask.to, true)}>
+          <p>There are already settings and covers in {where}. OpenClient can restart and use those instead of the ones you have now.</p>
+          <p>Nothing is deleted. The files you use now stay in {path}, so you can go back.</p>
+        </Confirm>
+      ) : (
+        <Confirm key="move" title="Move OpenClient's own files?" yes="Move and restart" onClose={() => setAsk(null)} onYes={() => go(ask.to, false)}>
+          <p>They go to {where}. OpenClient copies everything, restarts, and only then deletes the old files. Your apps stay where they are.</p>
+          {ask.to && <p>On a USB drive or SD card? Then OpenClient can only start while it's connected.</p>}
+        </Confirm>
+      ))}
+    </>
+  );
 }
 
 export function StorageTab({ data }: { data: State }) {
@@ -30,6 +66,7 @@ export function StorageTab({ data }: { data: State }) {
       })}
       <Btn className="mt-4" kind="main" onClick={addLocation}>Add a location</Btn>
       <p className="mt-3 text-sm text-dim">To move an app, open it and go to Settings &gt; Stored in.</p>
+      <Home data={data} />
     </>
   );
 }

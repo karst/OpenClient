@@ -71,7 +71,7 @@ pub fn move_dir(from: &Path, to: &Path) -> R<()> {
     fs::remove_dir_all(from).map_err(|e| format!("It was moved, but the old copy in {} couldn't be deleted: {e}", from.display()))
 }
 
-fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
+pub fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
     fs::create_dir_all(to)?;
     for e in fs::read_dir(from)? {
         let e = e?;

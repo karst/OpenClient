@@ -42,6 +42,8 @@ export type Suggested = { repo: string; name: string; author: string; about: str
 export type Offered = { id: string; name: string; author: string; about: string; module: boolean; here: boolean };
 export type State = { boxes: Box[]; repos: Repo[]; os: string; keys: { sgdb: boolean; github: boolean }; checkOnStart: boolean; lastCheck: number | null;
   syncing: SyncStep; backupLimit: number; backupKeys: boolean; containedChoice: boolean;
+  /** OpenClient's own files: settings and covers. */
+  home: { path: string; usual: boolean };
   libraries: { id: string; path: string }[]; libraryDefault: string;
   sound: { on: boolean; volume: number; set: string };
   steam: { on: boolean; found: boolean };
@@ -87,6 +89,9 @@ export const api = {
   install: (id: string, library?: string) => invoke<void>("install_box", { id, library }),
   setDevelop: (id: string, on: boolean, repo?: string) => invoke<void>("set_develop", { id, on, repo }),
   move: (id: string, library: string) => invoke<void>("move_box", { id, library }),
+  missingHome: () => invoke<string | null>("missing_home"),
+  missingHomeSolve: (fresh: boolean) => invoke<void>("missing_home_solve", { fresh }),
+  moveHome: (path: string | null, existing: boolean) => invoke<boolean>("move_home", { path, existing }),
   libraryAdd: (path: string) => invoke<void>("library_add", { path }),
   libraryDefault: (id: string) => invoke<void>("library_default", { id }),
   libraryRemove: (id: string) => invoke<void>("library_remove", { id }),
