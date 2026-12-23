@@ -543,6 +543,20 @@
     {"repo": "ihhub/fheroes2", "name": "fheroes2", "author": "fheroes2 team", "summary": "Heroes of Might and Magic II. Needs the original files", "platforms": ["windows", "linux"], "shelf": "games"},
     {"repo": "diasurgical/devilutionX", "name": "DevilutionX", "author": "diasurgical", "summary": "Diablo and Hellfire. Needs the original files", "platforms": ["windows", "linux"], "shelf": "games"},
     {"repo": "dosbox-staging/dosbox-staging", "name": "DOSBox Staging", "author": "The DOSBox Staging Team", "summary": "Runs old DOS games on modern computers", "platforms": ["windows", "linux"], "shelf": "apps"},
-    {"repo": "melonDS-emu/melonDS", "name": "melonDS", "author": "melonDS team", "summary": "Nintendo DS emulator. Needs your own games", "platforms": ["windows", "linux"], "shelf": "apps"}
+    {"repo": "melonDS-emu/melonDS", "name": "melonDS", "author": "melonDS team", "summary": "Nintendo DS emulator. Needs your own games", "platforms": ["windows", "linux"], "shelf": "apps"},
+    {"repo": "TraceApps/fathom", "name": "Fathom", "author": "TraceApps", "summary": "Jellyfin client: films, series, music and live TV", "platforms": ["windows", "linux"], "shelf": "media"},
+    {"repo": "shy1132/VacuumTube", "name": "VacuumTube", "author": "shy", "summary": "YouTube as on a TV, made for a controller", "platforms": ["windows", "linux"], "shelf": "media"},
+    {"repo": "FreeTubeApp/FreeTube", "name": "FreeTube", "author": "FreeTube team", "summary": "Private YouTube app, no account needed", "platforms": ["windows", "linux"], "shelf": "media"},
+    {"repo": "jeffvli/feishin", "name": "Feishin", "author": "jeffvli", "summary": "Music from your own Jellyfin or Navidrome server", "platforms": ["linux"], "shelf": "media"},
+    {"repo": "brave/brave-browser", "name": "Brave", "author": "Brave Software", "summary": "Browser that blocks ads and trackers", "platforms": ["linux"], "shelf": "media"},
+    {"repo": "zen-browser/desktop", "name": "Zen Browser", "author": "Zen Browser team", "summary": "Calm browser based on Firefox", "platforms": ["linux"], "shelf": "media"},
+    {"repo": "imputnet/helium-linux", "name": "Helium", "author": "imput", "summary": "Light and private browser. No Netflix", "platforms": ["linux"], "shelf": "media"},
+    {"repo": "imputnet/helium-windows", "name": "Helium", "author": "imput", "summary": "Light and private browser. No Netflix", "platforms": ["windows"], "shelf": "media"},
+    {"repo": "moonlight-stream/moonlight-qt", "name": "Moonlight", "author": "Moonlight team", "summary": "Stream games from your own gaming PC", "platforms": ["windows", "linux"], "shelf": "apps"},
+    {"repo": "unknownskl/greenlight", "name": "Greenlight", "author": "unknownskl", "summary": "Xbox cloud gaming, and streaming from your own Xbox", "platforms": ["windows", "linux"], "shelf": "apps"},
+    {"repo": "streetpea/chiaki-ng", "name": "chiaki-ng", "author": "Street Pea", "summary": "Play your PlayStation 4 or 5 from another screen", "platforms": ["windows"], "shelf": "apps"},
+    {"repo": "Heroic-Games-Launcher/HeroicGamesLauncher", "name": "Heroic Games Launcher", "author": "Heroic team", "summary": "Your games from Epic, GOG and Amazon", "platforms": ["windows", "linux"], "shelf": "apps"},
+    {"repo": "DavidoTek/ProtonUp-Qt", "name": "ProtonUp-Qt", "author": "DavidoTek", "summary": "Install other Proton versions for Windows games", "platforms": ["linux"], "shelf": "apps"},
+    {"repo": "localsend/localsend", "name": "LocalSend", "author": "LocalSend team", "summary": "Send files between your devices at home", "platforms": ["linux"], "shelf": "apps"}
   ]
 }
