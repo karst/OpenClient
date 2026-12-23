@@ -15,7 +15,7 @@ const SIGN_IN = "Please sign in again";
 export function BackupTab({ data }: { data: State }) {
   const { syncing } = useStore();
   const [setup, setSetup] = useState(false), [stop, setStop] = useState(false);
-  const [keys, setKeys] = useState(false);
+  const [keys, setKeys] = useState(false), [forget, setForget] = useState(false);
   const [choose, setChoose] = useState<string | null>(null), chosen = data.boxes.find((b) => b.id === choose);
   const { folder, last, google } = data.backup, drive = folder === DRIVE;
   if (!folder) {
@@ -30,7 +30,7 @@ export function BackupTab({ data }: { data: State }) {
   }
   const status = syncing ? syncText(syncing) : !last ? "Not synced yet"
     : last.error ? <span className="text-bad">{last.error}</span>
-    : `Synced ${new Date(last.time * 1000).toLocaleString()}${last.waiting ? `. ${last.waiting} files are still on their way from your cloud app` : ""}`;
+    : `Synced ${new Date(last.time * 1000).toLocaleString()}${last.waiting ? (drive ? `. ${last.waiting} file${last.waiting === 1 ? " is" : "s are"} missing, see below` : `. ${last.waiting} files haven't arrived yet from your cloud app`) : ""}`;
   return (
     <>
       <Row title={drive ? `Google Drive (${google.account ?? "signed out"})` : folder} hint={status}>
@@ -65,6 +65,18 @@ export function BackupTab({ data }: { data: State }) {
         </Row>
       )}
       {setup && <SetupBackup onClose={() => setSetup(false)} />}
+      {!!last?.lost?.length && (
+        <>
+          <Details title={`${last.lost.length} file${last.lost.length === 1 ? "" : "s"} on the list, but not in the backup itself`} items={last.lost} />
+          <p className="mt-2 text-sm text-dim">{drive ? "" : "Your cloud app may still be busy with them. If this stays: "}A computer that still has them puts them back by itself, the next time it syncs. So open OpenClient on your other computers first.</p>
+          <Btn className="mt-2" disabled={!!syncing} onClick={() => setForget(true)}>Stop looking for them</Btn>
+        </>
+      )}
+      {forget && (
+        <Confirm title="Take these files off the list?" yes="Stop looking" onClose={() => setForget(false)} onYes={() => attempt(api.backupForgetLost())}>
+          <p>Only do this if none of your computers still has them. Everything that is in your backup stays.</p>
+        </Confirm>
+      )}
       {!!last?.conflicts?.length && <Details title="Changed on two computers. The newest was kept, the other is in save-backups in OpenClient's data folder" items={last.conflicts} />}
       {!!last?.skipped?.length && <Details title="Not in the backup, because they look like game files or gave an error" items={last.skipped} />}
       {stop && (

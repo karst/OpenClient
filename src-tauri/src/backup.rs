@@ -9,11 +9,14 @@ pub const SETTING: &str = "backup_folder";
 const REPO_LOG: &str = "repo_log";
 const PIN_LOG: &str = "pin_log";
 const PICK_LOG: &str = "pick_log";
+/// The backup folder from before you switched to another one.
+pub const OLD_PLACE: &str = "backup_folder_before";
+pub const FORGET: &str = "backup_forget_lost";
 type PinLog = BTreeMap<String, Timed<Option<Shortcut>>>;
 
 /// The result for all apps together.
 #[derive(Default)]
-pub struct Total { up: usize, down: usize, conflicts: Vec<String>, waiting: usize, skipped: Vec<String>, ask: Vec<(String, String, Item)> }
+pub struct Total { up: usize, down: usize, conflicts: Vec<String>, waiting: usize, lost: Vec<String>, skipped: Vec<String>, ask: Vec<(String, String, Item)> }
 
 /// What still has to happen after the files are done, because it needs the internet.
 #[derive(Default)]
@@ -109,6 +112,23 @@ impl Core {
         out
     }
 
+    /// A save is on the list, but the backup doesn't have it. Looks for exactly the same file elsewhere on this computer:
+    /// where the app kept its files before, in older backups, and in the safety copies.
+    fn find_lost(&self, b: &AppBox, olds: &[PathBuf], key: &str, e: &Entry) -> Option<PathBuf> {
+        let (sha, (folder, rel)) = (e.sha.as_ref()?, key.split_once('/')?);
+        if !safe(rel) { return None }
+        let mut places = vec![];
+        if let Some((_, per_os)) = b.backup.folders.iter().find(|(n, _)| format!("repo-{}", crate::repos::slug(n)) == folder) {
+            let list = per_os.get(OS).cloned().unwrap_or_default();
+            let now = self.place(b);
+            let usual = rpc::Place { app: now.app.clone(), data: None, folders: now.folders.clone() };
+            places.extend([now, usual].iter().flat_map(|at| rpc::expand_all(&list, at)).filter_map(save_root).map(|d| d.join(rel)));
+        }
+        places.extend(olds.iter().filter_map(|o| Store::at(o).path(sha).ok()));
+        places.extend(fs::read_dir(self.data.join("save-backups").join(&b.id)).into_iter().flatten().flatten().map(|d| d.path().join(key)));
+        places.into_iter().find(|p| fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() == e.size) && installer::sha256_file(p).is_ok_and(|s| s == *sha))
+    }
+
     /// Downloads by the module: path on this computer -> fingerprint. Those aren't backed up.
     pub fn downloads(&self, b: &AppBox) -> HashMap<PathBuf, String> {
         let at = self.place(b);
@@ -134,7 +154,7 @@ impl Core {
         let result = self.sync_all(&folder, only).await;
         self.sync_note(json!(false));
         let mut status = match &result {
-            Ok(r) => json!({ "time": now(), "up": r.up, "down": r.down, "conflicts": r.conflicts, "waiting": r.waiting, "skipped": r.skipped, "ask": r.ask.iter().map(|(id, name, i)| json!({ "box": id, "name": name, "item": i })).collect::<Vec<_>>() }),
+            Ok(r) => json!({ "time": now(), "up": r.up, "down": r.down, "conflicts": r.conflicts, "waiting": r.waiting, "lost": r.lost, "skipped": r.skipped, "ask": r.ask.iter().map(|(id, name, i)| json!({ "box": id, "name": name, "item": i })).collect::<Vec<_>>() }),
             Err(e) => json!({ "time": now(), "error": e }),
         };
         // After syncing one app, keep what we knew about the others and only renew its questions.
@@ -213,6 +233,7 @@ impl Core {
             total.up += r.up;
             total.down += r.down;
             total.waiting = r.waiting;
+            total.lost = r.lost;
             total.skipped = r.skipped;
             total.ask = r.ask;
             total.conflicts.extend(r.conflicts);
@@ -293,6 +314,10 @@ impl Core {
         let mut later: Vec<(String, String)> = vec![];
         let names: HashMap<String, String> = all.iter().map(|d| (d.device.id.clone(), d.device.name.clone())).collect();
         if only.is_none() { self.take_keys(&all)?; }
+        let forget = only.is_none() && self.db.setting(FORGET).as_deref() == Some("1");
+        // Backups that you used before may still have what's missing in this one.
+        let mut olds: Vec<PathBuf> = self.db.setting(OLD_PLACE).filter(|s| !s.is_empty()).map(PathBuf::from).into_iter().collect();
+        olds.extend(cloud_folders().into_iter().map(|c| c.path.into()));
         for b in self.db.boxes()? {
             let e = m.boxes.entry(b.id.clone()).or_default();
             e.name = b.name.clone();
@@ -357,7 +382,7 @@ impl Core {
             let deleted: Vec<PathBuf> = self.db.setting(&gone).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
             let limit = match self.backup_limit() { 0 => u64::MAX, mb => mb << 20 };
             let folders = self.save_folders(&b);
-            let r = sync_saves(&folders, &mut known, &mut e.files, &mut e.items, &Job { store, backups: &backups, ignore: &ignore, limit, deleted: &deleted, stop: &stop });
+            let r = sync_saves(&folders, &mut known, &mut e.files, &mut e.items, &Job { store, backups: &backups, ignore: &ignore, limit, deleted: &deleted, stop: &stop, search: &|key, e| self.find_lost(&b, &olds, key, e) });
             // Somebody can throw away files in Google Drive. If this computer still has that save, put it back.
             if r.is_ok() && store.1.is_some() {
                 for f in &folders {
@@ -380,7 +405,13 @@ impl Core {
                     for c in &r.conflicts { self.log(&b.id, format!("{c} changed on two computers. The newest was kept, the other is in {}", backups.display())); }
                     total.up += r.up;
                     total.down += r.down;
-                    total.waiting += r.waiting;
+                    if forget {
+                        // You said to stop looking. The other computers do that too, from this list.
+                        for k in &r.lost { if let Some(t) = e.files.get_mut(k) { *t = Timed { time: now().max(t.time + 1), value: Entry::default() }; } }
+                    } else {
+                        total.waiting += r.waiting;
+                        total.lost.extend(r.lost.iter().map(|k| format!("{}: {}", b.name, k.split_once('/').map_or(k.as_str(), |x| x.1))));
+                    }
                     total.ask.extend(r.ask.into_iter().map(|i| (b.id.clone(), b.name.clone(), i)));
                     total.conflicts.extend(r.conflicts.into_iter().map(|c| format!("{}: {c}", b.name)));
                     total.skipped.extend(r.skipped.into_iter().map(|c| format!("{}: {c}", b.name)));
@@ -399,6 +430,7 @@ impl Core {
             let left: Vec<PathBuf> = self.db.setting(&k).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
             self.db.set_setting(&k, &serde_json::to_string(&left.into_iter().filter(|p| !done.contains(p)).collect::<Vec<_>>()).unwrap_or_default())?;
         }
+        if forget { self.db.set_setting(FORGET, "")?; }
         if only.is_none() {
             all.retain(|d| d.device.id != self.device);
             all.push(m);

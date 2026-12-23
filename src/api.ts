@@ -49,7 +49,7 @@ export type State = { boxes: Box[]; repos: Repo[]; os: string; keys: { sgdb: boo
   backup: { folder: string | null; last: SyncStatus | null; google: { ready: boolean; account: string | null } };
   app: { version: string; tests: boolean; canUpdate: boolean; byHand: boolean; update: { tag: string; size: number; page: string } | null };
 };
-type SyncStatus = { time: number; error?: string; up?: number; down?: number; conflicts?: string[]; waiting?: number; skipped?: string[]; ask?: Ask[] };
+type SyncStatus = { time: number; error?: string; up?: number; down?: number; conflicts?: string[]; waiting?: number; lost?: string[]; skipped?: string[]; ask?: Ask[] };
 export type Item = { id: string; title: string; size: number; files: number; on: boolean | null };
 export type Ask = { box: string; name: string; item: Item };
 export type Backup = { found: boolean; repos?: number; apps?: { id: string; name: string; playtime: number; installed: boolean; saves: number; size: number }[]; devices?: { name: string; os: string; time: number }[] };
@@ -97,6 +97,7 @@ export const api = {
   backupLimit: (mb: number) => invoke<void>("backup_limit", { mb }),
   backupInspect: (folder: string) => invoke<Backup>("backup_inspect", { folder }),
   backupSet: (folder: string | null) => invoke<void>("backup_set", { folder }),
+  backupForgetLost: () => invoke<void>("backup_forget_lost"),
   backupKeys: (on: boolean) => invoke<void>("backup_keys", { on }),
   modulesLikeElsewhere: (ids: [string, string][], on: boolean) => invoke<void>("modules_like_elsewhere", { ids, on }),
   backupNow: () => invoke<void>("backup_now"),

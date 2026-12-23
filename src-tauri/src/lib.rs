@@ -955,6 +955,13 @@ fn modules_like_elsewhere(c: St, ids: Vec<(String, String)>, on: bool) -> R<()> 
     Ok(())
 }
 
+/// Files that are on the list, but in no backup and on none of your computers: take them off the list.
+#[tauri::command]
+async fn backup_forget_lost(c: St<'_>) -> R<()> {
+    c.db.set_setting(backup::FORGET, "1")?;
+    c.sync(None).await.map(|_| ())
+}
+
 /// Should this computer put its API keys in the backup?
 #[tauri::command]
 async fn backup_keys(c: St<'_>, on: bool) -> R<()> {
@@ -1170,6 +1177,7 @@ async fn backup_inspect(c: St<'_>, folder: String) -> R<Value> {
 #[tauri::command]
 async fn backup_set(c: St<'_>, folder: Option<String>) -> R<()> {
     let old = c.db.setting(backup::SETTING).unwrap_or_default();
+    if !old.is_empty() && old != drive::PLACE { c.db.set_setting(backup::OLD_PLACE, &old)?; }
     if folder.as_deref() == Some(drive::PLACE) && old != drive::PLACE {
         {
             let _one_at_a_time = c.syncing.lock().await;
@@ -1470,7 +1478,7 @@ pub fn run() {
             get_state, battery, edit_box, own_layout, set_check_on_start, set_key, preview_repo, add_repo, remove_repo, pick_module, unpick_module, check_updates,
             install_box, update_all, rollback_box, uninstall_box, launch_box, choose_file, launch_options,
             art_auto, art_search, art_images, art_set, module_enable, module_rpc, run_script,
-            set_develop, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, backup_set, backup_now, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,
+            set_develop, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, backup_set, backup_now, backup_forget_lost, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,
             play_sound, set_sound, remove_shortcut, set_test_builds, set_in_steam, trust_box, module_delete, set_module_key, agree_own_games, app_check, app_update
         ])
         .run(tauri::generate_context!())

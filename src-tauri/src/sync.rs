@@ -196,7 +196,7 @@ impl Store {
         Ok(())
     }
 
-    fn path(&self, sha: &str) -> R<PathBuf> {
+    pub fn path(&self, sha: &str) -> R<PathBuf> {
         if sha.len() != 64 || !sha.chars().all(|c| c.is_ascii_hexdigit()) { return Err(self.e("it contains something odd.")) }
         Ok(self.0.join("files").join(&sha[..2]).join(sha))
     }
@@ -411,6 +411,8 @@ pub struct Report {
     pub conflicts: Vec<String>,
     /// In the backup, but the cloud app hasn't delivered it here yet.
     pub waiting: usize,
+    /// Which files those are.
+    pub lost: Vec<String>,
     /// Left out on purpose: it looks like game data.
     pub skipped: Vec<String>,
     /// New and large, so you decide.
@@ -476,11 +478,13 @@ pub struct Job<'a> {
     pub deleted: &'a [PathBuf],
     /// Asked before every change, so we never touch the saves of a game that just started.
     pub stop: &'a dyn Fn() -> bool,
+    /// Not in the backup? Then this computer may have the same file somewhere else.
+    pub search: &'a dyn Fn(&str, &Entry) -> Option<PathBuf>,
 }
 
 /// Syncs the saves of one app. `files` and `items` hold what all computers know, and are updated with what's new here.
 pub fn sync_saves(folders: &[Folder], known: &mut Known, files: &mut Files, items: &mut Items, job: &Job) -> R<Report> {
-    let Job { store, backups, ignore, limit, deleted, stop } = *job;
+    let Job { store, backups, ignore, limit, deleted, stop, search } = *job;
     let mut rep = Report::default();
     let keep_dir = backups.join(now().to_string());
     // Before anything here is replaced or removed, it goes to save-backups.
@@ -594,7 +598,11 @@ pub fn sync_saves(folders: &[Folder], known: &mut Known, files: &mut Files, item
             if escapes(&f.root, &path) { continue }
             let bad = |e: io::Error| format!("Can't restore {}: {e}", path.display());
             let tmp = beside(&path);
-            if !store.get(sha, &tmp).map_err(bad)? { rep.waiting += 1; continue }
+            if !store.get(sha, &tmp).map_err(bad)? {
+                // Put it back in the backup, so your other computers get it too.
+                let found = search(&key, &entry.value).is_some_and(|p| store.add(&p, sha, entry.value.size).is_ok());
+                if !found || !store.get(sha, &tmp).map_err(bad)? { rep.waiting += 1; rep.lost.push(key); continue }
+            }
             // This may also replace a settings file that came with the app.
             keep(&key, &path)?;
             let when = UNIX_EPOCH + Duration::from_secs(entry.time.max(0) as u64);
@@ -698,7 +706,7 @@ mod tests {
             let f = Folder { key: "app".into(), root: self.dir.join("game"), include: self.include.clone(), exclude: vec![], only: self.only.clone(), items: vec![(glob("worlds/*"), 2, "World".into())], by_hand: vec![(glob("mods/*.jar*"), ".index".into())], depth: 1 };
             let b = all.boxes.entry("g".into()).or_default();
             for (id, on) in self.choose.drain(..) { b.items.insert(id.into(), Timed { time: 50, value: on }); }
-            let r = sync_saves(&[f], &mut self.known, &mut b.files, &mut b.items, &Job { store: &store, backups: &self.dir.join("backups"), ignore, limit: self.limit, deleted: &self.deleted, stop: &|| false }).unwrap();
+            let r = sync_saves(&[f], &mut self.known, &mut b.files, &mut b.items, &Job { store: &store, backups: &self.dir.join("backups"), ignore, limit: self.limit, deleted: &self.deleted, stop: &|| false, search: &|_, e| fs::read_dir(self.dir.join("elsewhere")).ok()?.flatten().map(|f| f.path()).find(|p| crate::installer::sha256_file(p).ok() == e.sha) }).unwrap();
             all.version = 1;
             all.device.id = self.name.into();
             store.write(&all).unwrap();
@@ -880,6 +888,27 @@ mod tests {
         a.sync();
         b.sync();
         assert_eq!(b.read("worlds/Only/level.dat").unwrap(), "new");
+    }
+
+    #[test]
+    fn a_save_that_is_missing_from_the_backup_comes_back() {
+        let t = tempfile::tempdir().unwrap();
+        let (mut a, mut b) = (Pc::new(t.path(), "a"), Pc::new(t.path(), "b"));
+        a.write("park.sav", "my park", 100);
+        a.sync();
+        let sha = crate::installer::sha256(b"my park");
+        let blob = t.path().join("cloud").join(FOLDER).join("files").join(&sha[..2]).join(&sha);
+        fs::remove_file(&blob).unwrap();
+        let r = b.sync();
+        assert_eq!((r.waiting, r.lost.len()), (1, 1));
+        // b still has it, in a folder that the app used before.
+        fs::create_dir_all(b.dir.join("elsewhere")).unwrap();
+        fs::write(b.dir.join("elsewhere/old.sav"), "my park").unwrap();
+        fs::write(b.dir.join("elsewhere/other.sav"), "not this").unwrap();
+        let r = b.sync();
+        assert_eq!((r.waiting, r.down), (0, 1));
+        assert_eq!(b.read("park.sav").as_deref(), Some("my park"));
+        assert_eq!(fs::read(&blob).unwrap(), b"my park");
     }
 
     #[test]
