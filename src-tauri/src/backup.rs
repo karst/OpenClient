@@ -8,6 +8,7 @@ use tauri::Emitter;
 pub const SETTING: &str = "backup_folder";
 const REPO_LOG: &str = "repo_log";
 const PIN_LOG: &str = "pin_log";
+const PICK_LOG: &str = "pick_log";
 type PinLog = BTreeMap<String, Timed<Option<Shortcut>>>;
 
 /// The result for all apps together.
@@ -16,7 +17,7 @@ pub struct Total { up: usize, down: usize, conflicts: Vec<String>, waiting: usiz
 
 /// What still has to happen after the files are done, because it needs the internet.
 #[derive(Default)]
-struct Todo { add: Vec<(String, String)>, art: Vec<(String, String, String)> }
+struct Todo { add: Vec<(String, String)>, pick: BTreeMap<String, Vec<String>>, art: Vec<(String, String, String)> }
 
 /// Turns a relative or "~/" path into a full one, and refuses folders that are far too broad.
 fn save_root(p: PathBuf) -> Option<PathBuf> {
@@ -44,6 +45,15 @@ impl Core {
         let mut log = self.repo_log();
         log.insert(r.id.clone(), Timed { time: now(), value: repo_entry(r, present) });
         let _ = self.db.set_setting(REPO_LOG, &serde_json::to_string(&log).unwrap_or_default());
+    }
+
+    fn pick_log(&self) -> BTreeMap<String, Timed<bool>> { self.db.setting(PICK_LOG).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default() }
+
+    /// Remembers what you picked in the module browser, so the other computers can follow.
+    pub fn log_pick(&self, id: &str, on: bool) {
+        let mut log = self.pick_log();
+        log.insert(id.into(), Timed { time: now(), value: on });
+        let _ = self.db.set_setting(PICK_LOG, &serde_json::to_string(&log).unwrap_or_default());
     }
 
     fn pin_log(&self) -> PinLog { self.db.setting(PIN_LOG).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default() }
@@ -196,8 +206,8 @@ impl Core {
 
     async fn sync_steps(self: &Arc<Self>, folder: &Path, only: Option<String>) -> R<Total> {
         let mut total = Total::default();
-        // The second round is for apps that the first one added.
-        for _ in 0..2 {
+        // The next rounds are for what the one before added: first repos, then what you picked from them, then its saves.
+        for _ in 0..3 {
             let (me, dir, one) = (self.clone(), folder.to_path_buf(), only.clone());
             let (r, todo) = tokio::task::spawn_blocking(move || me.sync_files(&me.store(&dir), one.as_deref())).await.map_err(|e| e.to_string())??;
             total.up += r.up;
@@ -214,6 +224,12 @@ impl Core {
                 match self.add(&input, None).await {
                     Ok(()) => added = true,
                     Err(e) => total.skipped.push(format!("{id}: {e}")),
+                }
+            }
+            for (repo, ids) in todo.pick {
+                match self.pick(&repo, &ids).await {
+                    Ok(()) => added = true,
+                    Err(e) => total.skipped.push(format!("{repo}: {e}")),
                 }
             }
             if !added { break }
@@ -242,6 +258,22 @@ impl Core {
             if !e.value.present && here.is_some() && only.is_none() && !boxes.iter().any(|b| b.repo_id == *id && b.installed.is_some()) { self.db.delete_repo(id)?; }
         }
         self.db.set_setting(REPO_LOG, &serde_json::to_string(&m.repos).map_err(|e| e.to_string())?)?;
+
+        // What you picked from side repos
+        for (id, p) in self.pick_log() { m.boxes.entry(id).or_default().picked.merge(&p); }
+        for b in boxes.iter().filter(|b| b.id != b.repo_id && b.shortcut.is_none()) {
+            let p = &mut m.boxes.entry(b.id.clone()).or_default().picked;
+            if p.time == 0 { *p = Timed { time: 1, value: true }; }
+        }
+        for (id, e) in m.boxes.iter().filter(|_| only.is_none()) {
+            let Some(repo) = local.iter().find(|r| r.entries.iter().any(|o| o.here && o.id == *id)) else { continue };
+            match boxes.iter().find(|b| b.id == *id) {
+                None if e.picked.value || (e.picked.time == 0 && e.installed) => todo.pick.entry(repo.id.clone()).or_default().push(id.clone()),
+                // Removed elsewhere. If the app is installed here, leave that decision to you.
+                Some(b) if !e.picked.value && b.installed.is_none() => self.db.delete_box(id)?,
+                _ => {}
+            }
+        }
 
         // Tiles that modules added
         for (id, s) in self.pin_log() { m.boxes.entry(id).or_default().shortcut.merge(&s); }
@@ -460,7 +492,7 @@ pub fn inspect(folder: &Path) -> R<Value> {
     if !store.0.join("devices").is_dir() { return Ok(json!({ "found": false })) }
     let all = store.read()?;
     let m = merge(&all);
-    let apps: Vec<Value> = m.boxes.iter().filter(|(id, b)| b.app && m.repos.iter().any(|(r, e)| e.value.present && (*id == r || id.starts_with(&format!("{r}--"))))).map(|(id, b)| {
+    let apps: Vec<Value> = m.boxes.iter().filter(|(id, b)| b.app && (m.repos.contains_key(*id) || b.picked.value || (b.picked.time == 0 && (b.installed || !b.files.is_empty()))) && m.repos.iter().any(|(r, e)| e.value.present && (*id == r || id.starts_with(&format!("{r}--"))))).map(|(id, b)| {
         let files: Vec<&Entry> = b.files.values().map(|f| &f.value).filter(|f| f.sha.is_some()).collect();
         json!({ "id": id, "name": b.name, "playtime": b.playtime.values().sum::<u64>(), "installed": b.installed, "saves": files.len(), "size": files.iter().map(|f| f.size).sum::<u64>() })
     }).collect();

@@ -57,7 +57,7 @@ impl Core {
     /// The opposite: a side repo goes away, but its app stays, as a repo of your own.
     pub fn split(&self, m: &AppBox) -> R<()> {
         let r = RepoRef::parse(m.source.as_deref().ok_or("There is no app to keep.")?)?;
-        let repo = Repo { id: r.id(), owner: r.owner.clone(), name: r.name.clone(), git_ref: m.pinned_tag.clone(), mode: "bare".into(), title: r.name.clone(), error: None };
+        let repo = Repo { id: r.id(), owner: r.owner.clone(), name: r.name.clone(), git_ref: m.pinned_tag.clone(), mode: "bare".into(), title: r.name.clone(), error: None, entries: vec![] };
         let own = AppBox { id: repo.id.clone(), repo_id: repo.id.clone(), kind: "app".into(), module: None, artwork: Default::default(), ..m.clone() };
         // "data" and "backup" stay in it: without those the app would look for its saves somewhere else.
         let (from, to) = (self.dir(&m.id).0, self.library_path(m.library.as_deref()).join(&own.id));

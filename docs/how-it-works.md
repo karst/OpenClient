@@ -54,6 +54,10 @@ What counts as a save? Everything in the app's folder that wasn't in the release
 
 Play time is kept per computer and then added up. That way, syncing twice never counts anything twice.
 
+### Picking modules
+
+A side repo can offer many things. OpenClient remembers that list (`Repo.entries`) and only makes a box for what you pick in the module browser. Your picks go in the backup, so your other computers get the same ones. (`sync_manifest` and `pick` in `lib.rs`)
+
 ### Modules and keys on your other computers
 
 A module only runs after you approved it. The backup remembers a fingerprint of what you approved: its code plus its permissions. A new computer with exactly the same module then asks one question for all of them. If one byte of the code or one permission differs, you get the full question again. (`module_elsewhere` in `backup.rs`)

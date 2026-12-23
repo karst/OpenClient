@@ -132,15 +132,30 @@ impl Core {
         Ok(Busy(self, id.into()))
     }
 
-    /// Adds the boxes of a manifest, or updates them while keeping everything the user set.
-    async fn sync_manifest(&self, r: &RepoRef, m: &Manifest) -> R<()> {
+    /// Updates the list of what a side repo offers, and the boxes you picked from it. Keeps everything the user set.
+    /// `pick`: also make boxes for these.
+    async fn sync_manifest(&self, repo: &mut Repo, m: &Manifest, pick: &[String]) -> R<()> {
+        let r = &RepoRef { owner: repo.owner.clone(), name: repo.name.clone(), git_ref: repo.git_ref.clone() };
         let rid = r.id();
+        let first = repo.entries.is_empty();
+        let offers = offered(r, m);
+        if first {
+            // Older versions made a box for everything. Leave out what you never used, it's in the browser now.
+            for b in self.db.boxes()?.iter().filter(|b| b.repo_id == rid && b.id != rid && b.shortcut.is_none()) {
+                let used = b.installed.is_some() || b.favorite || b.played() > 0 || b.module.as_ref().is_some_and(|m| m.enabled || m.changed) || self.dir(&b.id).0.exists();
+                if !used { self.db.delete_box(&b.id)?; }
+            }
+        }
         let old = self.db.boxes()?;
+        let here: Vec<&str> = offers.iter().filter(|o| o.here).map(|o| o.id.as_str()).collect();
+        // Nothing to choose from? Then don't ask.
+        let only = first && here.len() == 1;
         let mut keep = HashSet::new();
-        for e in &m.entries {
-            if !e.platforms.is_empty() && !e.platforms.iter().any(|p| p == OS) { continue }
-            let id = format!("{rid}--{}", repos::slug(&e.id));
+        for (e, o) in m.entries.iter().zip(&offers) {
+            if !o.here { continue }
+            let id = o.id.clone();
             keep.insert(id.clone());
+            if !only && !pick.contains(&id) && !old.iter().any(|b| b.id == id) { continue }
             let module = match &e.module {
                 None => None,
                 Some(def) => {
@@ -198,15 +213,44 @@ impl Core {
         for b in old.iter().filter(|b| b.repo_id == rid && !keep.contains(&b.id) && b.installed.is_none() && !b.shortcut.as_ref().is_some_and(|s| keep.contains(&s.parent))) {
             self.db.delete_box(&b.id)?;
         }
+        repo.title = m.name.clone();
+        repo.entries = offers;
+        self.db.save_repo(repo)?;
         self.join_twins();
         Ok(())
     }
 
-    async fn refresh_repo(&self, repo: &Repo) -> R<()> {
+    /// Turns things that a side repo offers into boxes.
+    pub async fn pick(self: &Arc<Self>, repo: &str, ids: &[String]) -> R<()> {
+        let mut repo = self.db.repos()?.into_iter().find(|r| r.id == repo).ok_or("That repository is gone.")?;
+        if let Some(id) = ids.iter().find(|i| !repo.entries.iter().any(|o| o.here && o.id == **i)) { return Err(format!("{id} isn't available here.")) }
+        let r = RepoRef { owner: repo.owner.clone(), name: repo.name.clone(), git_ref: repo.git_ref.clone() };
+        let m = self.github().manifest(&r).await?.ok_or("openclient-repo.json is gone from this repo.")?;
+        self.sync_manifest(&mut repo, &m, ids).await?;
+        for id in ids {
+            let b = self.db.get(id)?;
+            // No release found now? The next check tries again.
+            if b.source.is_some() { if let Ok(rel) = self.github().newest(&b).await { self.db.edit(id, |b| { b.latest = rel; b.checked_at = Some(now()); })?; } }
+        }
+        self.changed();
+        self.art_for(ids.to_vec());
+        Ok(())
+    }
+
+    /// Looks for covers in the background.
+    fn art_for(self: &Arc<Self>, ids: Vec<String>) {
+        let me = self.clone();
+        tauri::async_runtime::spawn(async move {
+            // A backup may have brought artwork already.
+            for id in ids { if me.db.get(&id).is_ok_and(|b| b.art_src.is_empty()) { let _ = me.auto_art(&id).await; } }
+        });
+    }
+
+    async fn refresh_repo(&self, repo: &mut Repo) -> R<()> {
         if repo.mode != "manifest" { return Ok(()) }
         let r = RepoRef { owner: repo.owner.clone(), name: repo.name.clone(), git_ref: repo.git_ref.clone() };
         let m = self.github().manifest(&r).await?.ok_or("openclient-repo.json is gone from this repo.")?;
-        self.sync_manifest(&r, &m).await
+        self.sync_manifest(repo, &m, &[]).await
     }
 
     /// Asks GitHub for the newest release of every box. Returns one message per problem.
@@ -214,7 +258,7 @@ impl Core {
         let _one_at_a_time = self.checking.lock().await;
         let mut problems = vec![];
         for mut repo in self.db.repos()?.into_iter().filter(|r| only_repo.is_none_or(|o| o == r.id)) {
-            let mut error = self.refresh_repo(&repo).await.err();
+            let mut error = self.refresh_repo(&mut repo).await.err();
             for b in self.db.boxes()?.into_iter().filter(|b| b.repo_id == repo.id) {
                 if b.source.is_none() { continue }
                 match self.github().newest(&b).await {
@@ -354,12 +398,12 @@ impl Core {
     /// Adds a repo and its boxes.
     async fn add(self: &Arc<Self>, input: &str, asset: Option<String>) -> R<()> {
         let r = self.new_repo(input)?;
-        let mut repo = Repo { id: r.id(), owner: r.owner.clone(), name: r.name.clone(), git_ref: r.git_ref.clone(), mode: "bare".into(), title: r.name.clone(), error: None };
+        let mut repo = Repo { id: r.id(), owner: r.owner.clone(), name: r.name.clone(), git_ref: r.git_ref.clone(), mode: "bare".into(), title: r.name.clone(), error: None, entries: vec![] };
         if let Some(m) = self.github().manifest(&r).await? {
             repo.mode = "manifest".into();
             repo.title = m.name.clone();
             self.db.save_repo(&repo)?;
-            if let Err(e) = self.sync_manifest(&r, &m).await {
+            if let Err(e) = self.sync_manifest(&mut repo, &m, &[]).await {
                 self.db.delete_repo(&repo.id)?;
                 return Err(e);
             }
@@ -378,13 +422,7 @@ impl Core {
         }
         self.log_repo(&repo, true);
         self.changed();
-        let me = self.clone();
-        tauri::async_runtime::spawn(async move {
-            for b in me.db.boxes().unwrap_or_default().iter().filter(|b| b.repo_id == repo.id) {
-                // A backup may have brought artwork already.
-                if me.db.get(&b.id).is_ok_and(|b| b.art_src.is_empty()) { let _ = me.auto_art(&b.id).await; }
-            }
-        });
+        self.art_for(self.db.boxes()?.into_iter().filter(|b| b.repo_id == repo.id).map(|b| b.id).collect());
         Ok(())
     }
 
@@ -605,11 +643,7 @@ async fn set_key(c: St<'_>, which: String, value: String) -> R<String> {
 async fn preview_repo(c: St<'_>, input: String) -> R<Value> {
     let r = c.new_repo(&input)?;
     if let Some(m) = c.github().manifest(&r).await? {
-        let entries: Vec<Value> = m.entries.iter().map(|e| json!({
-            "name": e.name, "kind": e.kind, "description": e.description,
-            "module": e.module.is_some(), "here": e.platforms.is_empty() || e.platforms.iter().any(|p| p == OS),
-        })).collect();
-        return Ok(json!({ "mode": "manifest", "title": m.name, "entries": entries }));
+        return Ok(json!({ "mode": "manifest", "id": r.id(), "title": m.name, "entries": offered(&r, &m) }));
     }
     let rel = c.github().release(&r.full(), r.git_ref.as_deref()).await?.ok_or_else(|| match &r.git_ref {
         Some(t) => format!("{} has no release called \"{t}\".", r.full()),
@@ -639,7 +673,7 @@ async fn remove_repo(c: St<'_>, id: String) -> R<()> {
         for b in boxes.iter().filter(|b| b.source.is_some() && c.dir(&b.id).0.exists()) { c.split(b)?; }
     }
     for b in &boxes {
-        if b.shortcut.is_some() { c.log_pin(&b.id, None); }
+        if b.shortcut.is_some() { c.log_pin(&b.id, None); } else if b.id != b.repo_id { c.log_pick(&b.id, false); }
         delete_dirs(&[c.dir(&b.id).0, c.art_dir(&b.id), c.data.join("sounds").join(&b.id)])?;
         for k in ["saves", "synced"] { c.db.set_setting(&format!("{k}:{}", b.id), "")?; }
     }
@@ -648,6 +682,59 @@ async fn remove_repo(c: St<'_>, id: String) -> R<()> {
     c.load_sounds();
     c.sync_later(None);
     Ok(())
+}
+
+/// Adds one thing from the module browser.
+#[tauri::command]
+async fn pick_module(c: St<'_>, repo: String, id: String) -> R<()> {
+    c.pick(&repo, std::slice::from_ref(&id)).await?;
+    c.log_pick(&id, true);
+    c.sync_later(None);
+    Ok(())
+}
+
+/// Takes it away again. An app that you installed stays, as a normal repo without the module.
+#[tauri::command]
+async fn unpick_module(c: St<'_>, id: String) -> R<()> {
+    let b = c.db.get(&id)?;
+    if b.id == b.repo_id || b.shortcut.is_some() { return Err("This one didn't come from the module browser.".into()) }
+    let used = c.dir(&id).0.exists();
+    // Make sure the newest saves are in the backup before anything moves.
+    if used { c.sync(None).await?; }
+    let gone: Vec<_> = c.db.boxes()?.into_iter().filter(|x| x.id == id || x.shortcut.as_ref().is_some_and(|s| s.parent == id)).collect();
+    let _busy = gone.iter().map(|b| c.claim(&b.id)).collect::<R<Vec<_>>>()?;
+    if b.source.is_some() && used { c.split(&b)?; }
+    for x in &gone {
+        if x.shortcut.is_some() { c.log_pin(&x.id, None); }
+        delete_dirs(&[c.dir(&x.id).0, c.art_dir(&x.id), c.data.join("sounds").join(&x.id)])?;
+        for k in ["saves", "synced", "module_asked", "module_elsewhere"] { c.db.set_setting(&format!("{k}:{}", x.id), "")?; }
+        c.db.delete_box(&x.id)?;
+    }
+    c.log_pick(&id, false);
+    if c.db.setting("sound_set").as_deref() == Some(&id) { c.db.set_setting("sound_set", "")?; }
+    c.load_sounds();
+    c.changed();
+    c.sync_later(None);
+    Ok(())
+}
+
+/// The lines for the module browser.
+fn offered(r: &RepoRef, m: &Manifest) -> Vec<Offered> {
+    m.entries.iter().map(|e| Offered {
+        id: format!("{}--{}", r.id(), repos::slug(&e.id)), name: e.name.clone(), module: e.module.is_some(),
+        author: if e.author.trim().is_empty() { r.owner.clone() } else { short(&e.author, 40) },
+        about: short(if e.summary.trim().is_empty() { &e.description } else { &e.summary }, 60),
+        here: e.platforms.is_empty() || e.platforms.iter().any(|p| p == OS),
+    }).collect()
+}
+
+/// Cuts a text off after a whole word, so that it fits.
+fn short(text: &str, max: usize) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.chars().count() <= max { return text }
+    let cut: String = text.chars().take(max - 1).collect();
+    let cut = if text.chars().nth(max - 1) == Some(' ') { &cut } else { cut.rsplit_once(' ').map_or(cut.as_str(), |(a, _)| a) };
+    format!("{}…", cut.trim_end_matches(|c: char| !c.is_alphanumeric()))
 }
 
 fn delete_dirs(dirs: &[PathBuf]) -> R<()> {
@@ -1314,7 +1401,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            get_state, edit_box, set_check_on_start, set_key, preview_repo, add_repo, remove_repo, check_updates,
+            get_state, edit_box, set_check_on_start, set_key, preview_repo, add_repo, remove_repo, pick_module, unpick_module, check_updates,
             install_box, update_all, rollback_box, uninstall_box, launch_box, choose_file, launch_options,
             art_auto, art_search, art_images, art_set, module_enable, module_rpc, run_script,
             set_develop, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, backup_set, backup_now, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,
@@ -1322,4 +1409,18 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("OpenClient couldn't start");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::short;
+
+    #[test]
+    fn one_line_for_the_module_browser() {
+        assert_eq!(short("GameCube  and\nWii emulator", 60), "GameCube and Wii emulator");
+        let long = short("Minecraft with mods. Make instances, choose versions and loaders, and manage mods", 60);
+        assert_eq!(long, "Minecraft with mods. Make instances, choose versions and…");
+        assert!(long.chars().count() <= 60);
+        assert_eq!(short(&"x".repeat(80), 60).chars().count(), 60);
+    }
 }

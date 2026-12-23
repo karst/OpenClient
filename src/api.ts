@@ -32,7 +32,9 @@ export type Box = {
 };
 /** Where an app is downloaded from, in plain words. */
 export const origin = (b: Box) => b.feed ? b.feed.hosts[0] : `github.com/${b.source}`;
-export type Repo = { id: string; owner: string; name: string; git_ref: string | null; mode: string; title: string; error: string | null };
+export type Repo = { id: string; owner: string; name: string; git_ref: string | null; mode: string; title: string; error: string | null; entries: Offered[] };
+/** One line in the module browser. `id` is the box that it becomes. */
+export type Offered = { id: string; name: string; author: string; about: string; module: boolean; here: boolean };
 export type State = { boxes: Box[]; repos: Repo[]; os: string; keys: { sgdb: boolean; github: boolean }; checkOnStart: boolean; lastCheck: number | null;
   syncing: SyncStep; backupLimit: number; backupKeys: boolean; containedChoice: boolean;
   libraries: { id: string; path: string }[]; libraryDefault: string;
@@ -46,7 +48,7 @@ export type Item = { id: string; title: string; size: number; files: number; on:
 export type Ask = { box: string; name: string; item: Item };
 export type Backup = { found: boolean; repos?: number; apps?: { id: string; name: string; playtime: number; installed: boolean; saves: number; size: number }[]; devices?: { name: string; os: string; time: number }[] };
 export type Preview =
-  | { mode: "manifest"; title: string; entries: { name: string; kind: string; description: string; here: boolean; module: boolean }[] }
+  | { mode: "manifest"; id: string; title: string; entries: Offered[] }
   | { mode: "bare"; title: string; tag: string; assets: Asset[]; suggested: string | null };
 export type Game = { id: number; name: string };
 export type Image = { id: number; url: string; thumb: string };
@@ -64,6 +66,8 @@ export const api = {
   setKey: (which: "sgdb" | "github", value: string) => invoke<string>("set_key", { which, value }),
   preview: (input: string) => invoke<Preview>("preview_repo", { input }),
   add: (input: string, asset?: string) => invoke<void>("add_repo", { input, asset }),
+  pickModule: (repo: string, id: string) => invoke<void>("pick_module", { repo, id }),
+  unpickModule: (id: string) => invoke<void>("unpick_module", { id }),
   removeRepo: (id: string) => invoke<void>("remove_repo", { id }),
   check: (repo?: string) => invoke<string[]>("check_updates", { repo }),
   updateAll: () => invoke<string[]>("update_all"),

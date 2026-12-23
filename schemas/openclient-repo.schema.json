@@ -55,6 +55,16 @@
         "description": {
           "type": "string"
         },
+        "summary": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "One short line for the module browser. Without it, the start of the description is used"
+        },
+        "author": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Shown in the module browser. Without it, the owner of the repo"
+        },
         "platforms": {
           "type": "array",
           "items": {

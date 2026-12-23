@@ -100,6 +100,8 @@ pub struct BoxEntry {
     pub items: Items,
     /// computer -> which module (Module::fingerprint) you turned on there. Empty = it's off.
     pub modules: BTreeMap<String, Timed<String>>,
+    /// Did you pick this one in the module browser? Time 0 = written by an older version, that doesn't say.
+    pub picked: Timed<bool>,
     /// For a tile that a module added. Empty = it was taken away.
     pub shortcut: Timed<Option<Shortcut>>,
 }
@@ -139,6 +141,7 @@ pub fn merge(files: &[DeviceFile]) -> DeviceFile {
             merge_map(&mut o.items, &b.items);
             merge_map(&mut o.modules, &b.modules);
             o.shortcut.merge(&b.shortcut);
+            o.picked.merge(&b.picked);
             o.last_played = o.last_played.max(b.last_played);
             o.installed |= b.installed;
             o.app |= b.app;

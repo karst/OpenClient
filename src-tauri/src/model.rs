@@ -17,6 +17,24 @@ pub struct Repo {
     pub mode: String,
     pub title: String,
     pub error: Option<String>,
+    /// Everything a side repo offers. Only what you pick becomes a box.
+    #[serde(default)]
+    pub entries: Vec<Offered>,
+}
+
+/// One line in the module browser.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Offered {
+    /// The id of the box that it becomes.
+    pub id: String,
+    pub name: String,
+    pub author: String,
+    /// At most 60 characters.
+    pub about: String,
+    pub module: bool,
+    /// Does it work on this system?
+    pub here: bool,
 }
 
 /// One downloadable file of a GitHub release.
@@ -344,6 +362,11 @@ pub struct ManifestEntry {
     pub name: String,
     #[serde(default)]
     pub description: String,
+    /// One short line for the module browser.
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub author: String,
     /// "linux", "windows", "macos". Empty = everywhere.
     #[serde(default)]
     pub platforms: Vec<String>,

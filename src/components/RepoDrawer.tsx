@@ -5,14 +5,14 @@ import { Layer } from "../input/input";
 import { attempt, toast, useStore } from "../state/store";
 import { BackupTab } from "./Backup";
 import { StorageTab } from "./Folders";
-import { ModulesTab } from "./Modules";
+import { ModuleBrowser, ModulesTab } from "./Modules";
 import { Btn, Choice, Confirm, Row, size, TextField, Toggle } from "./ui";
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return <section className="mt-7"><h3 className="mb-2 text-lg font-bold">{title}</h3>{children}</section>;
 }
 
-function AddRepo({ showModules }: { showModules: () => void }) {
+function AddRepo({ browse }: { browse: (repo: string) => void }) {
   const [input, setInput] = useState(""), [found, setFound] = useState<Preview | null>(null), [asset, setAsset] = useState(""), [busy, setBusy] = useState(false);
   const box = useRef<HTMLInputElement>(null);
   const run = async (job: () => Promise<void>) => { setBusy(true); await attempt(job()); setBusy(false); };
@@ -24,9 +24,8 @@ function AddRepo({ showModules }: { showModules: () => void }) {
   });
   const add = () => run(async () => {
     await api.add(input, found?.mode === "bare" && asset && asset !== found.suggested ? asset : undefined);
-    const modules = found?.mode === "manifest" && found.entries.some((e) => e.here && e.module);
-    toast(modules ? `Added ${found!.title}. Choose which modules to turn on.` : `Added ${found!.title}`);
-    if (modules) return showModules();
+    toast(`Added ${found!.title}`);
+    if (found?.mode === "manifest") browse(found.id);
     setFound(null); setInput("");
     box.current?.focus(); // ready for the next one
   });
@@ -50,11 +49,8 @@ function AddRepo({ showModules }: { showModules: () => void }) {
       )}
       {found?.mode === "manifest" && (
         <div className="mt-3 rounded bg-raised/50 p-4">
-          <p className="mb-2"><b>{found.title}</b> <span className="text-dim">adds:</span></p>
-          <ul className="mb-3 flex flex-col gap-1">
-            {found.entries.map((e) => <li key={e.name} className={e.here ? "" : "opacity-50"}>{e.name} <span className="text-sm text-dim">{e.here ? e.description : "not for this system"}</span></li>)}
-          </ul>
-          <Btn kind="main" disabled={busy} onClick={add}>{busy ? "Adding..." : "Add"}</Btn>
+          <p className="mb-3"><b>{found.title}</b> <span className="text-dim">has {found.entries.length === 1 ? "one module" : `${found.entries.length} modules. After adding it, you pick the ones you want`}: {found.entries.map((e) => e.name).join(", ")}.</span></p>
+          <Btn kind="main" disabled={busy} onClick={add}>{busy ? "Adding..." : found.entries.length === 1 ? "Add" : "Add and choose"}</Btn>
         </div>
       )}
     </>
@@ -119,6 +115,7 @@ export function RepoDrawer({ onClose, start }: { onClose: () => void; start: Gea
   const step = (n: number) => setTab(names[(names.indexOf(tab) + n + names.length) % names.length]);
   const [job, setJob] = useState(""), [remove, setRemove] = useState<Repo | null>(null);
   const updates = data.boxes.filter((b) => b.has_update);
+  const [browse, setBrowse] = useState<string | null>(null);
   const run = async (name: string, work: () => Promise<string[]>, done: string) => {
     setJob(name);
     const problems = await attempt(work());
@@ -134,7 +131,7 @@ export function RepoDrawer({ onClose, start }: { onClose: () => void; start: Gea
         </div>
         {tab !== "repos" && <div className="pt-5">{tab === "modules" ? <ModulesTab data={data} /> : tab === "storage" ? <StorageTab data={data} /> : tab === "backup" ? <BackupTab data={data} /> : tab === "sound" ? <SoundTab data={data} /> : <AppTab data={data} />}</div>}
         {tab === "repos" && <>
-        <Section title="Add from GitHub"><AddRepo showModules={() => setTab("modules")} /></Section>
+        <Section title="Add from GitHub"><AddRepo browse={setBrowse} /></Section>
 
         <Section title="Updates">
           <Row title={updates.length ? `${updates.length} update${updates.length > 1 ? "s" : ""} ready` : "Everything is up to date"}
@@ -156,6 +153,7 @@ export function RepoDrawer({ onClose, start }: { onClose: () => void; start: Gea
           {data.repos.map((r) => (
             <Row key={r.id} title={r.title} hint={<>{r.owner}/{r.name}{r.git_ref && `@${r.git_ref}`}{r.error && <span className="block text-bad">{r.error}</span>}</>}>
               <Btn disabled={!!job} onClick={() => run(r.id, () => api.check(r.id), `Refreshed ${r.title}`)}>{job === r.id ? "Refreshing..." : "Refresh"}</Btn>
+              {r.entries.length > 0 && <Btn onClick={() => setBrowse(r.id)}>Browse</Btn>}
               <Btn onClick={() => setRemove(r)}>Remove</Btn>
             </Row>
           ))}
@@ -167,6 +165,7 @@ export function RepoDrawer({ onClose, start }: { onClose: () => void; start: Gea
         </Section>
         </>}
       </Layer>
+      {browse !== null && <ModuleBrowser data={data} repo={browse} onClose={() => setBrowse(null)} />}
       {remove && (
         <Confirm title={`Remove ${remove.title}?`} yes={remove.mode === "manifest" ? "Remove" : "Remove and delete"} onClose={() => setRemove(null)} onYes={async () => { if ((await attempt(api.removeRepo(remove.id))) !== undefined) toast(`Removed ${remove.title}`); }}>
           {remove.mode === "manifest"

@@ -3,7 +3,13 @@
 Put an `openclient-repo.json` in the root of a public GitHub repo. Anyone can then add it with the gear menu.
 Add `"$schema"` with the address of [openclient-repo.schema.json](../schemas/openclient-repo.schema.json) and your editor will help you fill it in.
 
-Each entry becomes a box. `source` says what to install, and `module` adds its own screens. Both are optional.
+Each entry shows up in the module browser, where people pick the ones they want. Only those become a box. (With a single entry there's nothing to pick, so it's added right away.) The browser shows `name`, `by <author>` and `summary`, one line of at most 60 characters:
+
+```json
+{ "id": "my-game", "kind": "integration", "name": "My Game", "author": "you", "summary": "Mods and maps for My Game", ... }
+```
+
+`source` says what to install, and `module` adds its own screens. Both are optional.
 
 If the project publishes snapshots in another repo, name it in `source.develop_repo`. The "Develop versions" switch then uses it.
 
