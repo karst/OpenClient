@@ -7,6 +7,8 @@
     {
       "id": "prismlauncher",
       "kind": "integration",
+      "shelf": "apps",
+      "tiles_shelf": "games",
       "name": "PrismLauncher",
       "author": "karst",
       "summary": "Minecraft instances, mods, worlds, servers and more",
@@ -180,6 +182,7 @@
     {
       "id": "openrct2",
       "kind": "integration",
+      "shelf": "games",
       "name": "OpenRCT2",
       "author": "karst",
       "summary": "Plugins and parks for RollerCoaster Tycoon 2",
@@ -350,6 +353,8 @@
     {
       "id": "dolphin",
       "kind": "integration",
+      "shelf": "apps",
+      "tiles_shelf": "games",
       "name": "Dolphin",
       "author": "karst",
       "summary": "Your GameCube and Wii games, with saves and cheats",
@@ -531,13 +536,13 @@
     }
   ],
   "apps": [
-    {"repo": "supertuxkart/stk-code", "name": "SuperTuxKart", "author": "SuperTuxKart Team", "summary": "Kart racing with Tux and friends", "platforms": ["windows", "linux"]},
-    {"repo": "endless-sky/endless-sky", "name": "Endless Sky", "author": "Michael Zahniser and others", "summary": "Trade, fight and explore in space", "platforms": ["windows", "linux"]},
-    {"repo": "yairm210/Unciv", "name": "Unciv", "author": "yairm210", "summary": "Civilization V remade as a small open-source game", "platforms": ["windows", "linux"]},
-    {"repo": "luanti-org/luanti", "name": "Luanti", "author": "Luanti contributors", "summary": "Voxel games and mods, formerly called Minetest", "platforms": ["windows"]},
-    {"repo": "ihhub/fheroes2", "name": "fheroes2", "author": "fheroes2 team", "summary": "Heroes of Might and Magic II. Needs the original files", "platforms": ["windows", "linux"]},
-    {"repo": "diasurgical/devilutionX", "name": "DevilutionX", "author": "diasurgical", "summary": "Diablo and Hellfire. Needs the original files", "platforms": ["windows", "linux"]},
-    {"repo": "dosbox-staging/dosbox-staging", "name": "DOSBox Staging", "author": "The DOSBox Staging Team", "summary": "Runs old DOS games on modern computers", "platforms": ["windows", "linux"]},
-    {"repo": "melonDS-emu/melonDS", "name": "melonDS", "author": "melonDS team", "summary": "Nintendo DS emulator. Needs your own games", "platforms": ["windows", "linux"]}
+    {"repo": "supertuxkart/stk-code", "name": "SuperTuxKart", "author": "SuperTuxKart Team", "summary": "Kart racing with Tux and friends", "platforms": ["windows", "linux"], "shelf": "games"},
+    {"repo": "endless-sky/endless-sky", "name": "Endless Sky", "author": "Michael Zahniser and others", "summary": "Trade, fight and explore in space", "platforms": ["windows", "linux"], "shelf": "games"},
+    {"repo": "yairm210/Unciv", "name": "Unciv", "author": "yairm210", "summary": "Civilization V remade as a small open-source game", "platforms": ["windows", "linux"], "shelf": "games"},
+    {"repo": "luanti-org/luanti", "name": "Luanti", "author": "Luanti contributors", "summary": "Voxel games and mods, formerly called Minetest", "platforms": ["windows"], "shelf": "games"},
+    {"repo": "ihhub/fheroes2", "name": "fheroes2", "author": "fheroes2 team", "summary": "Heroes of Might and Magic II. Needs the original files", "platforms": ["windows", "linux"], "shelf": "games"},
+    {"repo": "diasurgical/devilutionX", "name": "DevilutionX", "author": "diasurgical", "summary": "Diablo and Hellfire. Needs the original files", "platforms": ["windows", "linux"], "shelf": "games"},
+    {"repo": "dosbox-staging/dosbox-staging", "name": "DOSBox Staging", "author": "The DOSBox Staging Team", "summary": "Runs old DOS games on modern computers", "platforms": ["windows", "linux"], "shelf": "apps"},
+    {"repo": "melonDS-emu/melonDS", "name": "melonDS", "author": "melonDS team", "summary": "Nintendo DS emulator. Needs your own games", "platforms": ["windows", "linux"], "shelf": "apps"}
   ]
 }
