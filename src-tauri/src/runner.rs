@@ -170,13 +170,22 @@ fn own_folders(os: &str, runner: &str, data: &Path) -> Vec<(&'static str, PathBu
     }
 }
 
+/// An AppImage puts /usr/share in front of the list of places with apps, while it's also further on in that list.
+/// On a Steam Deck the system then finds its own "Firefox", which only opens Discover, before the one you installed.
+/// So when a folder is in there twice, only the last one counts.
+fn original_order(dirs: Vec<&str>) -> Vec<&str> {
+    let name = |d: &str| d.trim_end_matches('/').to_string();
+    dirs.iter().enumerate().filter(|(i, d)| !dirs[i + 1..].iter().any(|later| name(later) == name(d))).map(|(_, d)| *d).collect()
+}
+
 /// When OpenClient itself runs as an AppImage, it carries its own libraries.
 /// Games must not inherit those, or they may crash.
 pub fn clean_env(cmd: &mut Command) {
     let Some(appdir) = std::env::var_os("APPDIR").map(|s| s.to_string_lossy().into_owned()) else { return };
     for (k, v) in std::env::vars() {
         if v.contains(&appdir) {
-            let rest: Vec<&str> = v.split(':').filter(|p| !p.is_empty() && !p.contains(&appdir)).collect();
+            let mut rest: Vec<&str> = v.split(':').filter(|p| !p.is_empty() && !p.contains(&appdir)).collect();
+            if k == "XDG_DATA_DIRS" { rest = original_order(rest); }
             if rest.is_empty() { cmd.env_remove(k); } else { cmd.env(k, rest.join(":")); }
         }
     }
@@ -200,6 +209,13 @@ pub fn run_in_terminal(script: &Path) -> R<()> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_your_own_browser_before_the_systems_placeholder() {
+        assert_eq!(original_order(vec!["/usr/share", "/home/deck/.local/share/flatpak/exports/share", "/var/lib/flatpak/exports/share", "/usr/local/share", "/usr/share/"]),
+            ["/home/deck/.local/share/flatpak/exports/share", "/var/lib/flatpak/exports/share", "/usr/local/share", "/usr/share/"]);
+        assert_eq!(original_order(vec!["/usr/share"]), ["/usr/share"]);
+    }
 
     #[test]
     fn starts_dolphin_and_not_its_tools() {

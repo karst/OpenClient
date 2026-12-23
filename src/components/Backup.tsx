@@ -1,5 +1,6 @@
 // The Backup tab, and the screen that restores a backup on a new computer.
 import { useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { api, DRIVE, type Backup, type State } from "../api";
 import { playtime } from "../format";
 import { attempt, toast, useStore } from "../state/store";
@@ -91,6 +92,8 @@ export function SetupBackup({ onClose }: { onClose: () => void }) {
     if (b) { setFolder(path); setFound(b); }
   };
   const [signing, setSigning] = useState(false);
+  const [page, setPage] = useState("");
+  useEffect(() => { const off = listen<string>("google_page", (e) => setPage(e.payload)); return () => void off.then((f) => f()); }, []);
   const { google } = data.backup;
   const signIn = async () => {
     setSigning(true);
@@ -118,7 +121,8 @@ export function SetupBackup({ onClose }: { onClose: () => void }) {
         </>
       )}
       {google.ready && !(found && folder === DRIVE) && (
-        <Row title="Your Google account" hint={signing ? "Sign in on the page that opened in your browser" : google.account ? `Signed in as ${google.account}` : "Works everywhere, also on a Steam Deck. OpenClient can only see the files it makes itself"}>
+        <Row title="Your Google account" hint={signing ? "Sign in on the page that opened in your browser. No page? Copy the link, and paste it in a browser on this computer" : google.account ? `Signed in as ${google.account}` : "Works everywhere, also on a Steam Deck. OpenClient can only see the files it makes itself"}>
+          {signing && page && <Btn onClick={() => navigator.clipboard.writeText(page).then(() => toast("Link copied"), () => toast("Couldn't copy the link", true))}>Copy link</Btn>}
           {signing ? <Btn onClick={() => api.googleCancel()}>Cancel</Btn> : <Btn kind="main" onClick={signIn}>{google.account ? "Use this" : "Sign in"}</Btn>}
         </Row>
       )}

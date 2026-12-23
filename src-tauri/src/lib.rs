@@ -1088,6 +1088,7 @@ async fn cloud_install(id: String) -> R<()> { tokio::task::spawn_blocking(move |
 async fn google_sign_in(c: St<'_>) -> R<String> {
     if gaming_mode() { return Err("Signing in needs a web browser. Switch to Desktop Mode, sign in there once, and it keeps working in Gaming Mode.".into()) }
     let account = c.drive.sign_in(|page| {
+        let _ = c.app.emit("google_page", page); // for the "Copy link" button
         // Our tests have no browser. They ask the pretend Google directly.
         if cfg!(debug_assertions) && std::env::var_os("OPENCLIENT_TEST_NET").is_some() {
             let (http, page) = (c.http.clone(), page.to_string());
