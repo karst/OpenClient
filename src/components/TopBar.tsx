@@ -1,6 +1,7 @@
 import { useStore } from "../state/store";
 import { tell } from "../modules/ModuleHost";
 import type { GearTab } from "./RepoDrawer";
+import { Battery } from "./Battery";
 import { SyncButton } from "./Sync";
 import { Btn, Gear } from "./ui";
 
@@ -29,6 +30,7 @@ export function TopBar({ query, setQuery, filter, setFilter, openGear }: { query
         {(working > 0 || updates > 0) && <Btn onClick={() => openGear("repos")}>{working > 0 ? `Downloading ${working}` : `${updates} update${updates > 1 ? "s" : ""}`}</Btn>}
         <SyncButton onClick={() => openGear("backup")} />
         <button data-f type="button" onClick={() => openGear("repos")} aria-label="Repositories and settings" className="rounded-full p-2 focus:bg-raised"><Gear /></button>
+        <Battery />
       </div>
     </header>
   );

@@ -60,10 +60,13 @@ export type Offer = { sha256: string; title: string; from: string; url: string; 
 /** What the sync is doing. done and total are bytes. */
 export type SyncStep = false | { step: "look" } | { step: "check"; name: string } | { step: "up" | "down"; files: number; done: number; total: number };
 
+export type Battery = { percent: number; charging: boolean };
+
 export const DRIVE = "gdrive:";
 
 export const api = {
   state: () => invoke<State>("get_state"),
+  battery: () => invoke<Battery | null>("battery"),
   edit: (id: string, patch: { settings?: Settings; appearance?: Appearance; favorite?: boolean; module_settings?: unknown; no_backup?: boolean; contained?: boolean; save_dirs?: Box["save_dirs"] }) => invoke<void>("edit_box", { id, patch }),
   ownLayout: (id: string, on: boolean) => invoke<void>("own_layout", { id, on }),
   setCheckOnStart: (on: boolean) => invoke<void>("set_check_on_start", { on }),
