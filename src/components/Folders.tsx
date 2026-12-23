@@ -39,13 +39,18 @@ export function InstallWhere({ box, onClose }: { box: Box; onClose: () => void }
   const data = useStore().data!;
   return (
     <Dialog title={data.libraries.length > 1 ? `Where should ${box.name} go?` : `Install ${box.name}?`} onClose={onClose}>
-      <p className="mb-2 text-dim">OpenClient downloads {box.latest?.tag ? `version ${box.latest.tag}` : "it"} from {origin(box)}.{data.libraries.length > 1 ? "" : " Choose the folder to start:"}</p>
-      <div className="flex flex-col gap-1">
+      <p className="mb-2 text-dim">OpenClient downloads {box.latest?.tag ? `version ${box.latest.tag}` : "it"} from {origin(box)}.{data.libraries.length > 1 ? "" : ` It goes in ${data.libraries[0].path}.`}</p>
+      {data.libraries.length === 1 ? (
+        <div className="flex justify-end gap-3">
+          <Btn onClick={onClose}>Cancel</Btn>
+          <Btn data-first kind="main" onClick={() => { onClose(); attempt(api.install(box.id)); }}>Install</Btn>
+        </div>
+      ) : (<div className="flex flex-col gap-1">
         {data.libraries.map((l) => (
           <button key={l.id} data-f data-first={l.id === data.libraryDefault || undefined} type="button" className="rounded px-3 py-2 text-left break-all focus:bg-raised"
             onClick={() => { onClose(); attempt(api.install(box.id, l.id)); }}>{l.path}</button>
         ))}
-      </div>
+      </div>)}
     </Dialog>
   );
 }
