@@ -23,7 +23,7 @@ export function TopBar({ query, setQuery, filter, setFilter, openGear }: { query
       </nav>
       <div className="ml-auto flex items-center gap-2">
         {boxes.flatMap((b) => (moduleUi[b.id]?.actions ?? []).map((a) => <Btn key={b.id + a.id} onClick={() => tell(b.id, "action", { id: a.id })}>{a.label}</Btn>))}
-        {syncing && <span role="status" className="text-sm text-dim">Syncing...</span>}
+        {syncing && <span role="status" className="text-sm text-dim">{syncing === true ? "Syncing..." : syncing}</span>}
         {boxes.some((b) => b.module?.changed) && <Btn onClick={() => openGear("modules")}>Review modules</Btn>}
         {data?.app.update && <Btn kind="main" onClick={() => openGear("app")}>Update OpenClient</Btn>}
         {(working > 0 || updates > 0) && <Btn onClick={() => openGear("repos")}>{working > 0 ? `Downloading ${working}` : `${updates} update${updates > 1 ? "s" : ""}`}</Btn>}

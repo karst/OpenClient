@@ -1,8 +1,8 @@
 //! Connects sync.rs to the rest of OpenClient: collects what this computer knows, and applies what the others changed.
 
-use crate::{installer, model::*, repos::RepoRef, rpc, sync::*, Core, R};
+use crate::{drive, installer, model::*, repos::RepoRef, rpc, sync::*, Core, R};
 use serde_json::{json, Value};
-use std::{collections::{BTreeMap, HashMap}, fs, path::{Path, PathBuf}, sync::Arc, time::Duration};
+use std::{collections::{BTreeMap, HashMap, HashSet}, fs, path::{Path, PathBuf}, sync::Arc, time::Duration};
 use tauri::Emitter;
 
 pub const SETTING: &str = "backup_folder";
@@ -25,7 +25,15 @@ fn save_root(p: PathBuf) -> Option<PathBuf> {
 }
 
 impl Core {
-    pub fn backup_folder(&self) -> Option<PathBuf> { self.db.setting(SETTING).filter(|s| !s.is_empty()).map(PathBuf::from) }
+    pub fn backup_folder(&self) -> Option<PathBuf> {
+        if self.on_drive() { return Some(self.drive.local()) }
+        self.db.setting(SETTING).filter(|s| !s.is_empty()).map(PathBuf::from)
+    }
+
+    /// Does the backup go to your Google account, instead of to a folder?
+    pub fn on_drive(&self) -> bool { self.db.setting(SETTING).as_deref() == Some(drive::PLACE) }
+
+    fn store(&self, folder: &Path) -> Store { Store(Store::at(folder).0, self.on_drive().then(|| self.drive.clone())) }
 
     fn repo_log(&self) -> BTreeMap<String, Timed<RepoEntry>> {
         self.db.setting(REPO_LOG).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
@@ -107,7 +115,7 @@ impl Core {
         let Some(folder) = self.backup_folder() else { return Ok(Total::default()) };
         let _one_at_a_time = self.syncing.lock().await;
         let _ = self.app.emit("syncing", true);
-        let result = self.sync_steps(&folder, only.map(str::to_string)).await;
+        let result = self.sync_all(&folder, only).await;
         let _ = self.app.emit("syncing", false);
         let mut status = match &result {
             Ok(r) => json!({ "time": now(), "up": r.up, "down": r.down, "conflicts": r.conflicts, "waiting": r.waiting, "skipped": r.skipped, "ask": r.ask.iter().map(|(id, name, i)| json!({ "box": id, "name": name, "item": i })).collect::<Vec<_>>() }),
@@ -126,12 +134,66 @@ impl Core {
         result
     }
 
+    async fn sync_all(self: &Arc<Self>, folder: &Path, only: Option<&str>) -> R<Total> {
+        if !self.on_drive() { return self.sync_steps(folder, only.map(str::to_string)).await }
+        let note = |t: String| { let _ = self.app.emit("syncing", t); };
+        self.drive.pull(&self.device).await?;
+        let (me, dir, one) = (self.clone(), folder.to_path_buf(), only.map(str::to_string));
+        let need = tokio::task::spawn_blocking(move || me.needed(&me.store(&dir), one.as_deref())).await.map_err(|e| e.to_string())??;
+        self.drive.fetch(need, &note).await?;
+        let total = self.sync_steps(folder, only.map(str::to_string)).await?;
+        self.drive.push(&note).await?;
+        Ok(total)
+    }
+
+    /// Saves in the backup that this computer doesn't have yet. Only a guess, to download them all at once:
+    /// `sync_files` decides, and gets what's missing here one by one.
+    fn needed(&self, store: &Store, only: Option<&str>) -> R<HashSet<String>> {
+        store.prepare()?;
+        let m = merge(&store.read()?);
+        let mut need = HashSet::new();
+        for b in self.db.boxes()? {
+            if b.no_backup || only.is_some_and(|o| o != b.id) || self.running.lock().unwrap().contains(&b.id) { continue }
+            let Some(there) = m.boxes.get(&b.id) else { continue };
+            let known: Known = self.db.setting(&format!("saves:{}", b.id)).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+            for f in self.save_folders(&b) {
+                let prefix = format!("{}/", f.key);
+                for (k, e) in &there.files {
+                    let (Some(rel), Some(sha)) = (k.strip_prefix(&prefix), &e.value.sha) else { continue };
+                    let on = |i: &str| b.backup_items.get(i).or(there.items.get(i)).is_none_or(|c| c.value);
+                    if known.get(k).is_some_and(|s| s.sha == *sha) || !f.wants(rel) || !on(&f.item(rel).0) { continue }
+                    let here = f.root.join(rel);
+                    if fs::metadata(&here).is_ok_and(|m| m.len() == e.value.size) && installer::sha256_file(&here).is_ok_and(|s| s == *sha) { continue }
+                    need.insert(sha.clone());
+                }
+            }
+        }
+        Ok(need)
+    }
+
+    /// You used a folder first and now Google Drive. Takes along what's in that folder, and leaves the folder itself alone.
+    pub fn import(&self, old: &Path) -> R<()> {
+        let (from, to) = (Store::at(old), self.store(&self.drive.local()));
+        if !from.0.join("devices").is_dir() { return Ok(()) }
+        to.prepare()?;
+        let index = self.drive.index();
+        for d in from.read()? {
+            for (sha, size) in d.boxes.values().flat_map(|b| b.files.values().filter_map(|f| Some((f.value.sha.clone()?, f.value.size)))
+                .chain(b.shared.value.art.values().filter_map(|a| { let s = a.strip_prefix("file:")?.split('.').next()?.to_string(); let n = from.size(&s)?; Some((s, n)) }))) {
+                if !to.has(&sha, size) { from.hand_over(&sha, &to)?; }
+            }
+            let name = format!("devices/{}.json", d.device.id);
+            if index.get(&name).is_none() && !to.0.join(&name).exists() { to.write(&d)?; }
+        }
+        Ok(())
+    }
+
     async fn sync_steps(self: &Arc<Self>, folder: &Path, only: Option<String>) -> R<Total> {
         let mut total = Total::default();
         // The second round is for apps that the first one added.
         for _ in 0..2 {
             let (me, dir, one) = (self.clone(), folder.to_path_buf(), only.clone());
-            let (r, todo) = tokio::task::spawn_blocking(move || me.sync_files(&Store::at(&dir), one.as_deref())).await.map_err(|e| e.to_string())??;
+            let (r, todo) = tokio::task::spawn_blocking(move || me.sync_files(&me.store(&dir), one.as_deref())).await.map_err(|e| e.to_string())??;
             total.up += r.up;
             total.down += r.down;
             total.waiting = r.waiting;
@@ -246,7 +308,18 @@ impl Core {
             let gone = format!("deleted:{}", b.id);
             let deleted: Vec<PathBuf> = self.db.setting(&gone).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
             let limit = match self.backup_limit() { 0 => u64::MAX, mb => mb << 20 };
-            let r = sync_saves(&self.save_folders(&b), &mut known, &mut e.files, &mut e.items, &Job { store, backups: &backups, ignore: &ignore, limit, deleted: &deleted, stop: &stop });
+            let folders = self.save_folders(&b);
+            let r = sync_saves(&folders, &mut known, &mut e.files, &mut e.items, &Job { store, backups: &backups, ignore: &ignore, limit, deleted: &deleted, stop: &stop });
+            // Somebody can throw away files in Google Drive. If this computer still has that save, put it back.
+            if r.is_ok() && store.1.is_some() {
+                for f in &folders {
+                    let prefix = format!("{}/", f.key);
+                    for (k, s) in &known {
+                        let Some(rel) = k.strip_prefix(&prefix) else { continue };
+                        if e.files.get(k).is_some_and(|x| x.value.sha.as_ref() == Some(&s.sha)) && !store.has(&s.sha, s.size) && f.root.join(rel).is_file() { store.add(&f.root.join(rel), &s.sha, s.size)?; }
+                    }
+                }
+            }
             // Something may have been deleted while we were busy. That's for the next round.
             if r.is_ok() && !deleted.is_empty() { handled.push((gone, deleted)); }
             let chosen = e.items.clone();

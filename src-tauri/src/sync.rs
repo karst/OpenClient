@@ -8,6 +8,8 @@
 //! To sync, a computer reads everyone's file, lets the newest change win for each item, applies that
 //! here, and writes the result to its own file.
 //!
+//! Without a cloud app, drive.rs keeps such a folder the same as your Google Drive.
+//!
 //! Things you can download again are never copied: we only keep what they are and where they came from.
 
 use crate::model::*;
@@ -141,17 +143,19 @@ pub fn merge(files: &[DeviceFile]) -> DeviceFile {
 
 // ---------------------------------------------------------------- the backup folder
 
-pub struct Store(pub PathBuf);
+/// The folder, and your Google Drive if that's what is behind it.
+pub struct Store(pub PathBuf, pub Option<std::sync::Arc<crate::drive::Drive>>);
 
 impl Store {
     /// Picking the backup folder itself works too, not just the folder around it.
     pub fn at(picked: &Path) -> Self {
-        Self(if picked.file_name().is_some_and(|n| n == FOLDER) { picked.to_path_buf() } else { picked.join(FOLDER) })
+        Self(if picked.file_name().is_some_and(|n| n == FOLDER) { picked.to_path_buf() } else { picked.join(FOLDER) }, None)
     }
 
     fn e(&self, e: impl std::fmt::Display) -> String { format!("Problem with the backup folder {}: {e}", self.0.display()) }
 
     pub fn prepare(&self) -> R<()> {
+        if self.1.is_some() { return ["devices", "files"].iter().try_for_each(|d| fs::create_dir_all(self.0.join(d))).map_err(|e| self.e(e)) }
         // A NAS or drive that isn't connected must not turn into a new, empty backup.
         if !self.0.parent().is_some_and(Path::is_dir) { return Err(self.e("it isn't available right now. Is the drive connected?")) }
         for d in ["devices", "files"] { fs::create_dir_all(self.0.join(d)).map_err(|e| self.e(e))?; }
@@ -182,21 +186,46 @@ impl Store {
         Ok(self.0.join("files").join(&sha[..2]).join(sha))
     }
 
+    /// Is it already in the backup?
+    pub fn has(&self, sha: &str, size: u64) -> bool {
+        self.path(sha).is_ok_and(|p| fs::metadata(p).is_ok_and(|m| m.len() == size)) || self.1.as_ref().is_some_and(|d| d.has(sha, size))
+    }
+
+    /// Where it is in the folder. With Google Drive it's downloaded first if needed.
+    fn find(&self, sha: &str) -> R<Option<PathBuf>> {
+        let p = self.path(sha)?;
+        if p.is_file() { return Ok(Some(p)) }
+        Ok(match &self.1 { Some(d) if d.fetch_now(sha, &p)? => Some(p), _ => None })
+    }
+
     pub fn save(&self, sha: &str, data: &[u8]) -> R<()> {
         let p = self.path(sha)?;
-        if fs::metadata(&p).is_ok_and(|m| m.len() == data.len() as u64) { return Ok(()) }
+        if self.has(sha, data.len() as u64) { return Ok(()) }
         put(&p, data).map_err(|e| self.e(e))
     }
 
     /// None = not there yet, or only half there (your cloud app may still be working on it).
     pub fn load(&self, sha: &str) -> Option<Vec<u8>> {
-        fs::read(self.path(sha).ok()?).ok().filter(|d| crate::installer::sha256(d) == sha)
+        fs::read(self.find(sha).ok()??).ok().filter(|d| crate::installer::sha256(d) == sha)
+    }
+
+    pub fn size(&self, sha: &str) -> Option<u64> { fs::metadata(self.path(sha).ok()?).ok().map(|m| m.len()) }
+
+    /// Gives a save to another backup. Not there (yet)? Then there's nothing to give.
+    pub fn hand_over(&self, sha: &str, to: &Store) -> R<()> {
+        let (a, b) = (self.path(sha)?, to.path(sha)?);
+        if !a.is_file() { return Ok(()) }
+        let tmp = beside(&b);
+        fs::create_dir_all(b.parent().unwrap()).map_err(|e| to.e(e))?;
+        // Your cloud app may still be busy with this one. Only a whole save counts.
+        if copy_hashed(&a, &tmp).map_err(|e| to.e(e))?.0 != sha { let _ = fs::remove_file(&tmp); return Ok(()) }
+        fs::rename(&tmp, &b).map_err(|e| to.e(e))
     }
 
     /// Copies a file into the backup, piece by piece, so size doesn't matter. Returns its real fingerprint:
     /// it may have changed since we looked.
-    fn add(&self, from: &Path, sha: &str, size: u64) -> R<(String, u64)> {
-        if fs::metadata(self.path(sha)?).is_ok_and(|m| m.len() == size) { return Ok((sha.into(), size)) }
+    pub fn add(&self, from: &Path, sha: &str, size: u64) -> R<(String, u64)> {
+        if self.has(sha, size) { return Ok((sha.into(), size)) }
         let tmp = self.0.join("files").join(format!("{sha}.openclient-tmp"));
         let (sha, size) = copy_hashed(from, &tmp).map_err(|e| self.e(e))?;
         let to = self.path(&sha)?;
@@ -206,7 +235,7 @@ impl Store {
 
     /// Copies a file out of the backup to `to`. False = it isn't completely there yet.
     fn get(&self, sha: &str, to: &Path) -> io::Result<bool> {
-        let Some(from) = self.path(sha).ok().filter(|p| p.is_file()) else { return Ok(false) };
+        let Some(from) = self.find(sha).map_err(io::Error::other)? else { return Ok(false) };
         fs::create_dir_all(to.parent().unwrap())?;
         let whole = copy_hashed(&from, to)?.0 == sha;
         if !whole { let _ = fs::remove_file(to); }
@@ -219,6 +248,7 @@ impl Store {
         let used: HashSet<&str> = all.iter().flat_map(|d| d.boxes.values())
             .flat_map(|b| b.files.values().filter_map(|f| f.value.sha.as_deref())
                 .chain(b.shared.value.art.values().filter_map(|a| a.strip_prefix("file:")?.split('.').next()))).collect();
+        if let Some(d) = &self.1 { return d.clean(&used, now() - KEEP_UNUSED.as_secs() as i64) }
         for d in fs::read_dir(self.0.join("files")).into_iter().flatten().flatten() {
             for f in fs::read_dir(d.path()).into_iter().flatten().flatten() {
                 let old = f.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|a| a > KEEP_UNUSED);
@@ -306,12 +336,12 @@ fn is_clutter(path: &str) -> bool {
 }
 
 impl Folder {
-    fn wants(&self, rel: &str) -> bool {
+    pub fn wants(&self, rel: &str) -> bool {
         safe(rel) && !is_clutter(rel) && !self.exclude.iter().any(|r| r.is_match(rel)) && (self.include.is_empty() || self.include.iter().any(|r| r.is_match(rel)))
     }
     /// A module may list such files by name in "include". Otherwise they stay on this computer.
     /// Which item a file belongs to: its id and title. Items are folders; loose files belong to the folder they're in.
-    fn item(&self, rel: &str) -> (String, String) {
+    pub fn item(&self, rel: &str) -> (String, String) {
         let parts: Vec<&str> = rel.split('/').collect();
         for (re, n, title) in &self.items {
             if parts.len() <= *n || self.is_list(rel) { continue }

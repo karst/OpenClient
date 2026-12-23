@@ -37,7 +37,7 @@ Your files are recognised by comparing the folder with the list of files that th
 
 ## How sync works
 
-The backup is a normal folder. Google Drive, Dropbox or your NAS does the copying between computers, so OpenClient needs no login.
+The backup is a normal folder. Dropbox, your NAS or another cloud app does the copying between computers, so OpenClient needs no login.
 
     OpenClient Backup/
       devices/<computer>.json   what one computer knows: repos, settings, play time, list of saves
@@ -53,6 +53,17 @@ Every world, folder and so on is an *item* with its own switch. New ones are add
 What counts as a save? Everything in the app's folder that wasn't in the release (`current.files.json` again), minus what modules downloaded, minus programs and game data. Apps normally keep their files in `data/`. Those that insist on another place need a folder in their Settings tab, or in the repo's manifest.
 
 Play time is kept per computer and then added up. That way, syncing twice never counts anything twice.
+
+### Google Drive without Google's app
+
+Google Drive can also work without such an app, because Google has none for Linux. Then OpenClient does the copying itself (`drive.rs`):
+
+1. You sign in on Google's page in your own browser. OpenClient never sees your password. It gets a proof that it may use Drive, and keeps that in your system's keyring. (On a Steam Deck it's a file that only you can read, because Gaming Mode has no keyring.)
+2. The only permission it asks for is `drive.file`: files that OpenClient made itself. Google doesn't show it anything else.
+3. Before a sync it gets the lists of your other computers. After it, it sends new saves first and its own list last. So a list never mentions a save that isn't there, even if the connection drops halfway.
+4. What's no longer used goes to the trash of your Drive, where Google keeps it for 30 days.
+
+Google wants every app to have its own ID, and doesn't allow that ID in open-source code. The official builds get it from two GitHub secrets, `OPENCLIENT_GOOGLE_ID` and `OPENCLIENT_GOOGLE_SECRET`. Building OpenClient yourself? Then make a *Desktop app* ID in the Google Cloud console and set those two variables before you build. Without them, the button isn't there and everything else works.
 
 ## How OpenClient updates itself
 
@@ -75,6 +86,7 @@ GitHub puts a build number inside the program (`OPENCLIENT_BUILD`). `updater.rs`
 | `src-tauri/src/sync.rs` | Comparing and merging backups |
 | `src-tauri/src/cloud.rs` | Getting a cloud app |
 | `src-tauri/src/backup.rs` | Connects sync to the rest |
+| `src-tauri/src/drive.rs` | The backup in Google Drive, without Google's app |
 | `src-tauri/src/updater.rs` | Updating OpenClient itself |
 | `src-tauri/src/sounds.rs` | Menu sounds |
 | `src-tauri/src/rpc.rs` | What modules may do |

@@ -25,3 +25,5 @@ jobs:
         with:
           name: macos
           bundles: dmg
+          google-id: ${{ secrets.OPENCLIENT_GOOGLE_ID }}
+          google-secret: ${{ secrets.OPENCLIENT_GOOGLE_SECRET }}

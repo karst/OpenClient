@@ -25,7 +25,7 @@ These are test builds and they aren't signed, so Windows and macOS show a warnin
 - **Develop versions**: a switch per app for betas, snapshots and nightlies.
 - **Storage**: apps go in an `OpenClientApps` folder next to OpenClient. Add more locations in the gear menu, and move apps between them.
 - **Own folders**: apps keep their saves and settings next to the program, instead of all over your computer. Not every app without a module listens to that.
-- **Backup and sync**: choose a folder in Google Drive, Dropbox or on your NAS. It holds your saves, play time, settings and list of repos, and nothing you can download again. You choose per app what goes in, down to a single Minecraft world. On a new computer, choose *Restore a backup* on the first screen.
+- **Backup and sync**: sign in with your Google account, or choose a folder in Dropbox, another cloud app or on your NAS. Signing in also works on a Steam Deck: do it once in Desktop Mode. It holds your saves, play time, settings and list of repos, and nothing you can download again. You choose per app what goes in, down to a single Minecraft world. On a new computer, choose *Restore a backup* on the first screen.
 - **Modules** add screens for one app, such as mods or downloads, and can replace the menu sounds. To try some, add `karst/OpenClient@modules`: PrismLauncher, OpenRCT2 and a retro sound set.
 
 ## Run it from source
@@ -74,5 +74,7 @@ API keys go in your system's keyring. If there is none (common in Steam Deck Gam
 
 - [How OpenClient works](docs/how-it-works.md): a tour of the code for beginners
 - [Making a side repo](docs/side-repos.md): `openclient-repo.json` and UI modules
+
+[Privacy](https://karst.github.io/OpenClient/privacy.html): OpenClient has no server. Your backup goes straight from your computer to the place you choose.
 
 MIT licensed. Not affiliated with Valve or SteamGridDB.

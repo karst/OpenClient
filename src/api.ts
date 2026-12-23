@@ -35,7 +35,8 @@ export type State = { boxes: Box[]; repos: Repo[]; os: string; keys: { sgdb: boo
   backupLimit: number; containedChoice: boolean;
   libraries: { id: string; path: string }[]; libraryDefault: string;
   sound: { on: boolean; volume: number; set: string };
-  backup: { folder: string | null; last: SyncStatus | null };
+  /** folder is DRIVE when it goes to your Google account. */
+  backup: { folder: string | null; last: SyncStatus | null; google: { ready: boolean; account: string | null } };
   app: { version: string; tests: boolean; canUpdate: boolean; byHand: boolean; update: { tag: string; size: number; page: string } | null };
 };
 type SyncStatus = { time: number; error?: string; up?: number; down?: number; conflicts?: string[]; waiting?: number; skipped?: string[]; ask?: Ask[] };
@@ -48,6 +49,8 @@ export type Preview =
 export type Game = { id: number; name: string };
 export type Image = { id: number; url: string; thumb: string };
 export type Offer = { sha256: string; title: string; from: string; url: string; pinned: boolean; command: string; content: string };
+
+export const DRIVE = "gdrive:";
 
 export const api = {
   state: () => invoke<State>("get_state"),
@@ -76,6 +79,9 @@ export const api = {
   backupInspect: (folder: string) => invoke<Backup>("backup_inspect", { folder }),
   backupSet: (folder: string | null) => invoke<void>("backup_set", { folder }),
   backupNow: () => invoke<void>("backup_now"),
+  googleSignIn: () => invoke<string>("google_sign_in"),
+  googleCancel: () => invoke<void>("google_cancel"),
+  googleSignOut: () => invoke<void>("google_sign_out"),
   playSound: (name: string) => invoke<void>("play_sound", { name }),
   setSound: (patch: { on?: boolean; volume?: number; set?: string }) => invoke<void>("set_sound", patch),
   moduleDelete: (id: string, root: string, paths: string[]) => invoke<void>("module_delete", { id, root, paths }),

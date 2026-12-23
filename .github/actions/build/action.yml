@@ -8,6 +8,10 @@ inputs:
   bundles:
     description: Which kinds of installers to make
     required: true
+  google-id:
+    description: OpenClient's ID at Google, for backups to Google Drive. Empty = that button isn't shown
+  google-secret:
+    description: The "client secret" that belongs to it
 runs:
   using: composite
   steps:
@@ -24,6 +28,9 @@ runs:
     - run: npm run tauri build -- --bundles ${{ inputs.bundles }}
       shell: bash
       env:
+        # Google doesn't allow these in the code of an open-source project. They come from the repo's settings.
+        OPENCLIENT_GOOGLE_ID: ${{ inputs.google-id }}
+        OPENCLIENT_GOOGLE_SECRET: ${{ inputs.google-secret }}
         # Ends up inside the program, so it can tell whether a newer build exists.
         OPENCLIENT_BUILD: ${{ github.ref == 'refs/heads/main' && 'dev' || 'test' }}.${{ github.run_number }}
     - name: Collect the files

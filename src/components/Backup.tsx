@@ -1,34 +1,38 @@
 // The Backup tab, and the screen that restores a backup on a new computer.
 import { useEffect, useState } from "react";
-import { api, type Backup, type State } from "../api";
+import { api, DRIVE, type Backup, type State } from "../api";
 import { playtime } from "../format";
 import { attempt, toast, useStore } from "../state/store";
 import { addLocation, pickFolder } from "./Folders";
 import { BackupChoice } from "./SettingsTab";
 import { Btn, Choice, Confirm, Dialog, Row, size, Toggle } from "./ui";
 
+/** drive.rs ends an error with this when only signing in helps. */
+const SIGN_IN = "Please sign in again";
+
 export function BackupTab({ data }: { data: State }) {
   const { syncing } = useStore();
   const [setup, setSetup] = useState(false), [stop, setStop] = useState(false);
   const [choose, setChoose] = useState<string | null>(null), chosen = data.boxes.find((b) => b.id === choose);
-  const { folder, last } = data.backup;
+  const { folder, last, google } = data.backup, drive = folder === DRIVE;
   if (!folder) {
     return (
       <>
-        <p className="mb-3 text-dim">Keeps your saves, play time, settings and list of repositories in a folder that you choose. Pick one inside Google Drive or Dropbox, or on your NAS, and your other computers can use it too.</p>
+        <p className="mb-3 text-dim">Keeps your saves, play time, settings and list of repositories in a place that you choose. That can be your Google Drive, a folder of another cloud app like Dropbox, or your NAS. Your other computers can use it too.</p>
         <p className="mb-4 text-dim">Games, mods and other things you can download again are left out. API keys are too.</p>
         <Btn kind="main" onClick={() => setSetup(true)}>Set up or restore</Btn>
         {setup && <SetupBackup onClose={() => setSetup(false)} />}
       </>
     );
   }
-  const status = syncing ? "Syncing..." : !last ? "Not synced yet"
+  const status = syncing ? (syncing === true ? "Syncing..." : syncing) : !last ? "Not synced yet"
     : last.error ? <span className="text-bad">{last.error}</span>
     : `Synced ${new Date(last.time * 1000).toLocaleString()}${last.waiting ? `. ${last.waiting} files are still on their way from your cloud app` : ""}`;
   return (
     <>
-      <Row title={folder} hint={status}>
-        <Btn kind="main" disabled={syncing} onClick={() => attempt(api.backupNow())}>{syncing ? "Syncing..." : "Sync now"}</Btn>
+      <Row title={drive ? `Google Drive (${google.account ?? "signed out"})` : folder} hint={status}>
+        {last?.error?.includes(SIGN_IN) && !syncing ? <Btn kind="main" onClick={async () => { if (await attempt(api.googleSignIn())) await attempt(api.backupNow()); }}>Sign in</Btn>
+          : <Btn kind="main" disabled={!!syncing} onClick={() => attempt(api.backupNow())}>{syncing ? "Syncing..." : "Sync now"}</Btn>}
         <Btn onClick={() => setStop(true)}>Stop</Btn>
       </Row>
       <Row title="Ask about new things larger than" hint="Smaller ones are added by themselves">
@@ -42,12 +46,18 @@ export function BackupTab({ data }: { data: State }) {
         </Row>
       ))}
       {chosen && <BackupChoice box={chosen} onClose={() => setChoose(null)} />}
-      <p className="mt-3 text-sm text-dim">OpenClient syncs when it starts, before and after you play, and every 15 minutes. Your cloud app then uploads the folder.</p>
+      <p className="mt-3 text-sm text-dim">OpenClient syncs when it starts, before and after you play, and every 15 minutes.{drive ? " In your Drive it's the folder OpenClient Cloud Backup. Leave the files in it as they are." : " Your cloud app then uploads the folder."}</p>
+      {!drive && google.ready && (
+        <Row title="Switch to Google Drive" hint="For when one of your computers can't have a cloud app, like a Steam Deck. OpenClient then uploads by itself. What's in this backup comes along">
+          <Btn onClick={() => setSetup(true)}>Switch</Btn>
+        </Row>
+      )}
+      {setup && <SetupBackup onClose={() => setSetup(false)} />}
       {!!last?.conflicts?.length && <Details title="Changed on two computers. The newest was kept, the other is in save-backups in OpenClient's data folder" items={last.conflicts} />}
       {!!last?.skipped?.length && <Details title="Not in the backup, because they look like game files or gave an error" items={last.skipped} />}
       {stop && (
-        <Confirm title="Stop syncing?" yes="Stop" onClose={() => setStop(false)} onYes={() => attempt(api.backupSet(null))}>
-          <p>This computer stops using the backup. The backup itself and your saves stay as they are.</p>
+        <Confirm title="Stop syncing?" yes="Stop" onClose={() => setStop(false)} onYes={() => attempt(drive ? api.googleSignOut() : api.backupSet(null))}>
+          <p>This computer stops using the backup{drive ? " and signs out of Google" : ""}. The backup itself and your saves stay as they are.</p>
         </Confirm>
       )}
     </>
@@ -80,17 +90,37 @@ export function SetupBackup({ onClose }: { onClose: () => void }) {
     const b = await attempt(api.backupInspect(path));
     if (b) { setFolder(path); setFound(b); }
   };
+  const [signing, setSigning] = useState(false);
+  const { google } = data.backup;
+  const signIn = async () => {
+    setSigning(true);
+    try {
+      if (!google.account) throw SIGN_IN;
+      setFound(await api.backupInspect(DRIVE)); setFolder(DRIVE);
+    } catch (e) {
+      if (!String(e).includes(SIGN_IN)) toast(String(e), true);
+      else if (await attempt(api.googleSignIn())) await use(DRIVE);
+    }
+    setSigning(false);
+  };
+  const close = () => { if (signing) void api.googleCancel(); onClose(); };
+  if (found?.found && data.backup.folder) return <Switch folder={folder} backup={found} onClose={onClose} />;
   if (found?.found) return <Restore folder={folder} backup={found} onClose={onClose} />;
   return (
-    <Dialog title="Where is your backup, or where should it go?" onClose={onClose}>
+    <Dialog key={folder} title="Where is your backup, or where should it go?" onClose={close}>
       {found && (
         <>
-          <p>There's no OpenClient backup in <b className="break-all">{folder}</b> yet.</p>
+          <p>There's no OpenClient backup in <b className="break-all">{folder === DRIVE ? `your Google Drive (${google.account})` : folder}</b> yet.{data.backup.folder ? " Everything in your current backup is copied to it. The old one stays where it is, and your other computers have to switch too." : ""}</p>
           <div className="flex flex-wrap gap-3">
-            <Btn kind="main" data-first onClick={async () => { onClose(); if (await attempt(api.backupSet(folder).then(() => true))) toast("Backup started"); }}>Start a new backup here</Btn>
+            <Btn kind="main" data-first onClick={async () => { onClose(); if (await attempt(api.backupSet(folder).then(() => true))) toast("Backup started"); }}>{data.backup.folder ? "Switch to this one" : "Start a new backup here"}</Btn>
           </div>
           <p className="text-dim">Or choose another folder:</p>
         </>
+      )}
+      {google.ready && !(found && folder === DRIVE) && (
+        <Row title="Your Google account" hint={signing ? "Sign in on the page that opened in your browser" : google.account ? `Signed in as ${google.account}` : "Works everywhere, also on a Steam Deck. OpenClient can only see the files it makes itself"}>
+          {signing ? <Btn onClick={() => api.googleCancel()}>Cancel</Btn> : <Btn kind="main" onClick={signIn}>{google.account ? "Use this" : "Sign in"}</Btn>}
+        </Row>
       )}
       {places.map((p) => <Row key={p.path} title={p.name} hint={p.path}><Btn onClick={() => use(p.path)}>Use this</Btn></Row>)}
       <Row title="Another folder" hint="For example on your NAS"><Btn onClick={async () => use(await pickFolder("Choose the backup folder"))}>Choose folder</Btn></Row>
@@ -103,6 +133,19 @@ export function SetupBackup({ onClose }: { onClose: () => void }) {
             <Btn onClick={() => attempt(api.cloudPage(a.id))}>Download page</Btn>
           </Row>
         ))}
+      </div>
+    </Dialog>
+  );
+}
+
+/** You already have a backup on this computer, and there's one in the new place too: put them together. */
+function Switch({ folder, backup, onClose }: { folder: string; backup: Backup; onClose: () => void }) {
+  return (
+    <Dialog title="There's already a backup there" onClose={onClose}>
+      <p>Made by {backup.devices?.map((d) => d.name).join(", ")}. OpenClient puts it together with what you have here. If a save is in both, the newest one is kept, and the other goes to save-backups in OpenClient's data folder.</p>
+      <div className="flex flex-wrap justify-end gap-3">
+        <Btn onClick={onClose}>Cancel</Btn>
+        <Btn kind="main" data-first onClick={async () => { onClose(); if (await attempt(api.backupSet(folder).then(() => true))) toast("Your backup is in one place now"); }}>Put them together</Btn>
       </div>
     </Dialog>
   );

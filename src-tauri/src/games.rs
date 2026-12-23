@@ -5,6 +5,8 @@
 //! and on another computer you press Download. Freeing up space on one computer never touches the others.
 //!
 //!   <backup>/OpenClient Backup/games/<app>/<the same name and folder as on your computer>
+//!
+//! With your Google account as the backup they go straight there, without a second copy on this computer.
 
 use crate::{model::AppBox, rpc, sync::{escapes, glob, safe}, Core, R};
 use serde::Serialize;
@@ -92,12 +94,40 @@ impl Core {
 
     pub fn games(&self, b: &AppBox) -> R<Value> {
         let (here, saved, wanted) = self.game_dirs(b)?;
+        let in_backup: BTreeMap<String, u64> = if self.on_drive() && saved.is_some() {
+            let prefix = format!("games/{}/", b.id);
+            self.drive.index().list().filter_map(|(p, e)| Some((p.strip_prefix(&prefix)?.to_string(), e.size))).filter(|(p, _)| safe(p) && wanted.iter().any(|w| w.is_match(p))).collect()
+        } else { saved.as_ref().map(|d| files(d, &wanted)).unwrap_or_default() };
         let of = |d: &Option<PathBuf>| d.as_ref().map(|d| files(d, &wanted)).unwrap_or_default();
         let copying = self.copying.lock().unwrap().clone();
         Ok(json!({
             "folder": here, "backup": saved.is_some(),
-            "games": list(&of(&here), &of(&saved), &|p| copying.contains(&(b.id.clone(), p.to_string()))),
+            "games": list(&of(&here), &in_backup, &|p| copying.contains(&(b.id.clone(), p.to_string()))),
         }))
+    }
+
+    /// After switching from a folder to Google Drive: send the games that were in that folder, one after another.
+    pub fn games_to_drive(self: &Arc<Self>, old: &Path) {
+        let (me, old) = (self.clone(), crate::sync::Store::at(old).0.join("games"));
+        std::thread::spawn(move || {
+            for b in me.db.boxes().unwrap_or_default() {
+                let Ok((_, _, wanted)) = me.game_dirs(&b) else { continue };
+                for (path, _) in files(&old.join(&b.id), &wanted) {
+                    let at = format!("games/{}/{path}", b.id);
+                    if !me.on_drive() { return }
+                    if me.drive.index().get(&at).is_some() || !me.copying.lock().unwrap().insert((b.id.clone(), path.clone())) { continue }
+                    let turn = me.copy_turn.lock().unwrap_or_else(|e| e.into_inner());
+                    me.changed();
+                    let label = format!("Copying to your backup: {}", path.rsplit('/').next().unwrap_or(&path));
+                    let r = tauri::async_runtime::block_on(me.drive.upload(&at, &old.join(&b.id).join(&path), &|done, total| { let _ = me.app.emit("progress", json!({ "id": b.id, "stage": label, "done": done, "total": total })); }));
+                    drop(turn);
+                    let _ = me.app.emit("progress", json!({ "id": b.id, "stage": "", "done": 0, "total": 0 }));
+                    me.copying.lock().unwrap().remove(&(b.id.clone(), path));
+                    me.changed();
+                    if let Err(e) = r { let _ = me.app.emit("problem", format!("Not all games in your old backup folder are in Google Drive yet: {e}")); return }
+                }
+            }
+        });
     }
 
     /// `how`: "save" copies it to the backup, "forget" removes that copy, "get" brings it to this computer.
@@ -107,8 +137,14 @@ impl Core {
         let saved = saved.ok_or("Choose a backup folder first, in the settings under Backup.")?;
         if !safe(path) || !wanted.iter().any(|w| w.is_match(path)) { return Err("That isn't one of your games.".into()) }
         let (mine, theirs) = (here.join(path), saved.join(path));
+        let cloud = self.on_drive().then(|| format!("games/{}/{path}", b.id));
         if how == "forget" {
             if self.copying.lock().unwrap().contains(&(b.id.clone(), path.to_string())) { return Err("It's still being copied. Wait until that's done.".into()) }
+            if let Some(at) = cloud {
+                let me = self.clone();
+                tauri::async_runtime::spawn(async move { if let Err(e) = me.drive.trash(&at).await { let _ = me.app.emit("problem", e); } me.changed(); });
+                return Ok(())
+            }
             if escapes(&saved, &theirs) { return Err("That path is outside the backup folder.".into()) }
             if theirs.is_file() { fs::remove_file(&theirs).map_err(|e| format!("Can't remove the copy: {e}"))?; }
             self.changed();
@@ -116,11 +152,13 @@ impl Core {
         }
         if self.db.setting(AGREED).as_deref() != Some("1") { return Err("own-games".into()) } // our page then shows the warning, see ModuleHost.tsx
         let (from, to, root) = match how { "save" => (mine, theirs, saved), "get" => (theirs, mine, here), _ => return Err("Unknown request.".into()) };
-        if !from.is_file() { return Err("That game isn't there anymore.".into()) }
+        let entry = cloud.as_ref().and_then(|at| self.drive.index().get(at).cloned());
+        if if how == "get" && cloud.is_some() { entry.is_none() } else { !from.is_file() } { return Err("That game isn't there anymore.".into()) }
         // Never replace a game that you already have here.
         if how == "get" && to.exists() { return Err("You already have a file with that name here.".into()) }
-        fs::create_dir_all(&root).map_err(|e| format!("Can't make {}: {e}", root.display()))?;
-        if escapes(&root, &to) { return Err("That path is outside the folder.".into()) }
+        let from_drive = cloud.is_some() && how == "get";
+        if cloud.is_none() || from_drive { fs::create_dir_all(&root).map_err(|e| format!("Can't make {}: {e}", root.display()))?; }
+        if (cloud.is_none() || from_drive) && escapes(&root, &to) { return Err("That path is outside the folder.".into()) }
         let key = (b.id.clone(), path.to_string());
         if !self.copying.lock().unwrap().insert(key.clone()) { return Ok(()) }
         self.changed();
@@ -129,13 +167,19 @@ impl Core {
         std::thread::spawn(move || {
             // One at a time, because two at once only makes both slower.
             let turn = me.copy_turn.lock().unwrap_or_else(|e| e.into_inner());
-            let last = std::cell::Cell::new(None::<Instant>);
-            let r = copy(&from, &to, &|done, total| {
-                if done == total || last.get().is_none_or(|l| l.elapsed().as_millis() > 200) {
-                    last.set(Some(Instant::now()));
+            let last = std::sync::Mutex::new(None::<Instant>);
+            let step = |done, total| {
+                let mut last = last.lock().unwrap();
+                if done == total || last.is_none_or(|l| l.elapsed().as_millis() > 200) {
+                    *last = Some(Instant::now());
                     let _ = me.app.emit("progress", json!({ "id": id, "stage": label, "done": done, "total": total }));
                 }
-            });
+            };
+            let r = match (&cloud, &entry) {
+                (Some(_), Some(e)) if from_drive => tauri::async_runtime::block_on(me.drive.download(e, &to, &step)),
+                (Some(at), _) => tauri::async_runtime::block_on(me.drive.upload(at, &from, &step)),
+                _ => copy(&from, &to, &step),
+            };
             drop(turn);
             let _ = me.app.emit("progress", json!({ "id": id, "stage": "", "done": 0, "total": 0 }));
             me.log(&id, match &r { Ok(()) => format!("{label} done"), Err(e) => e.clone() });

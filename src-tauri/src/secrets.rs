@@ -1,9 +1,14 @@
 //! API keys. They go in the system keyring (Windows Credential Manager, macOS Keychain, KWallet/GNOME Keyring).
-//! Gaming Mode on a Steam Deck often has no keyring running, so then we use a file only you can read.
+//! Gaming Mode on a Steam Deck has no keyring, while Desktop Mode does. What you fill in there should work in both,
+//! so on such systems we always use a file only you can read.
 
 use std::{fs, path::{Path, PathBuf}, sync::mpsc, time::Duration};
 
 fn file(dir: &Path, name: &str) -> PathBuf { dir.join(format!("{name}.key")) }
+
+fn has_gaming_mode() -> bool {
+    cfg!(target_os = "linux") && fs::read_to_string("/etc/os-release").is_ok_and(|t| ["steamos", "bazzite", "chimeraos"].iter().any(|n| t.to_lowercase().contains(n)))
+}
 
 /// A keyring can hang while it waits for a password prompt nobody sees, so give up after a few seconds.
 fn with_timeout<T: Send + 'static>(f: impl FnOnce() -> Option<T> + Send + 'static) -> Option<T> {
@@ -15,8 +20,11 @@ fn with_timeout<T: Send + 'static>(f: impl FnOnce() -> Option<T> + Send + 'stati
 pub fn load(dir: &Path, name: &str) -> Option<String> {
     if let Ok(v) = std::env::var(name) { if !v.is_empty() { return Some(v) } }
     if let Ok(v) = fs::read_to_string(file(dir, name)) { return Some(v.trim().into()) }
-    let name = name.to_string();
-    with_timeout(move || keyring::Entry::new("OpenClient", &name).ok()?.get_password().ok())
+    let entry = name.to_string();
+    let found = with_timeout(move || keyring::Entry::new("OpenClient", &entry).ok()?.get_password().ok());
+    // Saved in Desktop Mode by an older OpenClient. From now on Gaming Mode can find it too.
+    if let Some(v) = found.as_ref().filter(|_| has_gaming_mode()) { let _ = write_private(&file(dir, name), v); }
+    found
 }
 
 /// Returns where the key was saved: "keyring" or "file". An empty value deletes the key.
@@ -28,11 +36,11 @@ pub fn save(dir: &Path, name: &str, value: &str) -> Result<&'static str, String>
         return Ok("removed");
     }
     let v = value.to_string();
-    let stored = with_timeout(move || {
+    let stored = if has_gaming_mode() { None } else { with_timeout(move || {
         let e = keyring::Entry::new("OpenClient", &entry).ok()?;
         e.set_password(&v).ok()?;
         (e.get_password().ok()? == v).then_some(())
-    });
+    }) };
     if stored.is_some() { return Ok("keyring") }
     write_private(&file(dir, name), value).map_err(|e| format!("Can't save the key: {e}"))?;
     Ok("file")

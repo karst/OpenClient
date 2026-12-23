@@ -60,22 +60,27 @@ jobs:
         with:
           name: ${{ matrix.name }}
           bundles: ${{ matrix.bundles }}
+          google-id: ${{ secrets.OPENCLIENT_GOOGLE_ID }}
+          google-secret: ${{ secrets.OPENCLIENT_GOOGLE_SECRET }}
 
   # Separate, because GitHub is often short of Macs. It then gives up after 15 minutes
   # without starting the job, and the next attempt takes over.
   macos:
     name: macOS, attempt 1
     uses: ./.github/workflows/macos.yml
+    secrets: inherit
   macos-2:
     name: macOS, attempt 2
     needs: macos
     if: ${{ !cancelled() && !needs.macos.outputs.started }}
     uses: ./.github/workflows/macos.yml
+    secrets: inherit
   macos-3:
     name: macOS, attempt 3
     needs: macos-2
     if: ${{ !cancelled() && needs.macos-2.result != 'skipped' && !needs.macos-2.outputs.started }}
     uses: ./.github/workflows/macos.yml
+    secrets: inherit
 
   # Runs only after a push, and only when the tests and the Windows and Linux builds succeeded.
   release:

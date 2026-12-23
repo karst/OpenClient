@@ -4,6 +4,7 @@
 mod backup;
 mod cloud;
 mod db;
+mod drive;
 mod gamepad;
 mod installer;
 mod library;
@@ -67,6 +68,8 @@ struct Core {
     offers: Mutex<HashMap<String, Offer>>,
     checking: tokio::sync::Mutex<()>,
     syncing: tokio::sync::Mutex<()>,
+    /// Your Google Drive, if you signed in.
+    drive: Arc<drive::Drive>,
     sounds: sounds::Sounds,
     /// Menu sounds of the module that is chosen in the settings.
     custom_sounds: Mutex<sounds::Set>,
@@ -523,7 +526,7 @@ fn get_state(c: St) -> R<Value> {
         "libraries": c.libraries(), "libraryDefault": c.default_library(),
         "backupLimit": c.backup_limit(), "containedChoice": c.db.setting("contained_choice").as_deref() == Some("ask"),
         "sound": { "on": c.sound_on(), "volume": c.volume(), "set": c.db.setting("sound_set").unwrap_or_default() },
-        "backup": { "folder": c.backup_folder(), "last": c.db.setting("last_sync").and_then(|s| serde_json::from_str::<Value>(&s).ok()) },
+        "backup": { "folder": c.backup_folder().map(|f| if c.on_drive() { drive::PLACE.into() } else { f.to_string_lossy().to_string() }), "google": { "ready": drive::app_id().is_some(), "account": c.db.setting("google_account").filter(|a| !a.is_empty()) }, "last": c.db.setting("last_sync").and_then(|s| serde_json::from_str::<Value>(&s).ok()) },
         "app": {
             "version": updater::current().unwrap_or_else(|| concat!("v", env!("CARGO_PKG_VERSION"), ", built from source").into()),
             "tests": c.test_builds(),
@@ -990,7 +993,13 @@ async fn move_box(c: St<'_>, id: String, library: String) -> R<()> {
 async fn cloud_folders() -> Vec<sync::Suggestion> { tokio::task::spawn_blocking(sync::cloud_folders).await.unwrap_or_default() }
 
 #[tauri::command]
-async fn backup_inspect(folder: String) -> R<Value> {
+async fn backup_inspect(c: St<'_>, folder: String) -> R<Value> {
+    if folder == drive::PLACE {
+        let _one_at_a_time = c.syncing.lock().await;
+        c.drive.pull(&c.device).await?;
+        let dir = c.drive.local();
+        return tokio::task::spawn_blocking(move || backup::inspect(&dir)).await.map_err(|e| e.to_string())?
+    }
     tokio::task::spawn_blocking(move || backup::inspect(&PathBuf::from(folder))).await.map_err(|e| e.to_string())?
 }
 
@@ -998,6 +1007,22 @@ async fn backup_inspect(folder: String) -> R<Value> {
 #[tauri::command]
 async fn backup_set(c: St<'_>, folder: Option<String>) -> R<()> {
     let old = c.db.setting(backup::SETTING).unwrap_or_default();
+    if folder.as_deref() == Some(drive::PLACE) && old != drive::PLACE {
+        {
+            let _one_at_a_time = c.syncing.lock().await;
+            c.drive.pull(&c.device).await?;
+            c.db.set_setting(backup::SETTING, drive::PLACE)?;
+            if !old.is_empty() {
+                let (me, from) = (c.inner().clone(), PathBuf::from(&old));
+                if let Err(e) = tokio::task::spawn_blocking(move || me.import(&from)).await.map_err(|e| e.to_string())? { c.db.set_setting(backup::SETTING, &old)?; return Err(e) }
+            }
+            c.db.set_setting("last_sync", "")?;
+        }
+        c.changed();
+        if !old.is_empty() { c.games_to_drive(&PathBuf::from(old)); }
+        // From here on every sync goes on where the last one stopped, so a hiccup is no reason to go back.
+        return c.sync(None).await.map(|_| ())
+    }
     c.db.set_setting(backup::SETTING, folder.as_deref().unwrap_or(""))?;
     c.db.set_setting("last_sync", "")?;
     if folder.is_some() {
@@ -1057,6 +1082,48 @@ fn cloud_apps() -> Vec<cloud::App> { cloud::available() }
 fn cloud_page(id: String) -> R<()> { open_url(cloud::page(&id)?) }
 #[tauri::command]
 async fn cloud_install(id: String) -> R<()> { tokio::task::spawn_blocking(move || cloud::install(&id)).await.map_err(|e| e.to_string())? }
+
+/// Opens Google's page, and waits until you signed in there.
+#[tauri::command]
+async fn google_sign_in(c: St<'_>) -> R<String> {
+    if gaming_mode() { return Err("Signing in needs a web browser. Switch to Desktop Mode, sign in there once, and it keeps working in Gaming Mode.".into()) }
+    let account = c.drive.sign_in(|page| {
+        // Our tests have no browser. They ask the pretend Google directly.
+        if cfg!(debug_assertions) && std::env::var_os("OPENCLIENT_TEST_NET").is_some() {
+            let (http, page) = (c.http.clone(), page.to_string());
+            tauri::async_runtime::spawn(async move { let _ = http.get(page).send().await; });
+            return Ok(())
+        }
+        open_url(page)
+    }).await?;
+    if c.db.setting("google_account").is_some_and(|a| a != account) {
+        let _one_at_a_time = c.syncing.lock().await;
+        c.drive.forget_local(); // that was the backup in your other account
+    }
+    c.db.set_setting("google_account", &account)?;
+    if let Some(w) = c.app.get_webview_window("main") { let _ = w.set_focus(); }
+    c.changed();
+    Ok(account)
+}
+
+#[tauri::command]
+fn google_cancel(c: St) { c.drive.cancel(); }
+
+/// Stops syncing and forgets the login on this computer. The backup stays in your Drive.
+#[tauri::command]
+async fn google_sign_out(c: St<'_>) -> R<()> {
+    let _one_at_a_time = c.syncing.lock().await;
+    if c.on_drive() { c.db.set_setting(backup::SETTING, "")?; }
+    c.db.set_setting("google_account", "")?;
+    c.drive.sign_out().await?;
+    c.changed();
+    Ok(())
+}
+
+/// Steam Deck Gaming Mode runs apps inside "gamescope".
+fn gaming_mode() -> bool {
+    std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|v| v.eq_ignore_ascii_case("gamescope")) || std::env::var_os("GAMESCOPE_WAYLAND_DISPLAY").is_some()
+}
 
 #[tauri::command]
 async fn backup_now(c: St<'_>) -> R<()> { c.sync(None).await.map(|_| ()) }
@@ -1134,11 +1201,11 @@ pub fn run() {
             let db = Db::open(&data.join("openclient.db"))?;
             let device = db.setting("device").unwrap_or_else(sync::new_id);
             db.set_setting("device", &device)?;
+            let http = reqwest::Client::builder().user_agent(concat!("OpenClient/", env!("CARGO_PKG_VERSION"))).connect_timeout(Duration::from_secs(15)).build()?;
             let core = Arc::new(Core {
+                drive: Arc::new(drive::Drive::new(http.clone(), &data)), http,
                 app: h.clone(), db, device,
                 sounds: sounds::Sounds::start(), custom_sounds: Default::default(), app_update: Default::default(), syncing: Default::default(),
-                http: reqwest::Client::builder().user_agent(concat!("OpenClient/", env!("CARGO_PKG_VERSION")))
-                    .connect_timeout(Duration::from_secs(15)).build()?,
                 data, keys: Default::default(), module_keys: Default::default(), copying: Default::default(), copy_turn: Default::default(), busy: Default::default(), running: Default::default(),
                 offers: Default::default(), checking: Default::default(), wake: Default::default(),
             });
@@ -1176,8 +1243,8 @@ pub fn run() {
             core.join_twins();
             app.manage(core.clone());
 
-            // Steam Deck Gaming Mode runs apps inside "gamescope": use the whole screen there.
-            if std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|v| v.eq_ignore_ascii_case("gamescope")) || std::env::var_os("GAMESCOPE_WAYLAND_DISPLAY").is_some() {
+            // Use the whole screen there.
+            if gaming_mode() {
                 if let Some(w) = app.get_webview_window("main") { let _ = w.set_fullscreen(true); }
             }
             gamepad::start(h);
@@ -1193,6 +1260,10 @@ pub fn run() {
                         let k = key.clone();
                         if let Ok(Some(v)) = tokio::task::spawn_blocking(move || secrets::load(&dir, &k)).await { core.module_keys.lock().unwrap().insert(key, v); }
                     }
+                }
+                if core.db.setting("google_account").is_some_and(|a| !a.is_empty()) {
+                    let me = core.clone();
+                    let _ = tokio::task::spawn_blocking(move || me.drive.load_login()).await;
                 }
                 core.changed();
                 // Saves from your other computers can arrive at any moment, so look every 15 minutes.
@@ -1218,7 +1289,7 @@ pub fn run() {
             get_state, edit_box, set_check_on_start, set_key, preview_repo, add_repo, remove_repo, check_updates,
             install_box, update_all, rollback_box, uninstall_box, launch_box, choose_file, launch_options,
             art_auto, art_search, art_images, art_set, module_enable, module_rpc, run_script,
-            set_develop, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, backup_set, backup_now,
+            set_develop, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, backup_set, backup_now, google_sign_in, google_cancel, google_sign_out,
             play_sound, set_sound, remove_shortcut, set_test_builds, trust_box, module_delete, set_module_key, agree_own_games, app_check, app_update
         ])
         .run(tauri::generate_context!())

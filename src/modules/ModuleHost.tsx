@@ -2,7 +2,7 @@
 // sandbox="allow-scripts" means: it may run code, but can't touch our page, storage or windows.
 import { useEffect, useRef } from "react";
 import { api, origin, moduleUrl, type Box } from "../api";
-import { set, toast, type Question } from "../state/store";
+import { set, toast, useStore, type Question } from "../state/store";
 import { cleanUi } from "./ui";
 
 const frames = new Map<string, HTMLIFrameElement>();
@@ -80,8 +80,9 @@ function Frame({ box: now }: { box: Box }) {
       set((s) => { const { [id]: _, ...moduleUi } = s.moduleUi; return { moduleUi }; });
     };
   }, [id, name]);
-  // Let the module react when its settings or the installed app change.
-  const signal = JSON.stringify([now.module!.settings, now.installed?.version, now.running, now.secrets, now.copying, now.busy]);
+  // Let the module react when its settings, the installed app or the place of your backup change.
+  const backup = useStore().data?.backup.folder;
+  const signal = JSON.stringify([now.module!.settings, now.installed?.version, now.running, now.secrets, now.copying, now.busy, now.no_backup, backup]);
   const first = useRef(true);
   useEffect(() => { if (first.current) first.current = false; else tell(id, "refresh"); }, [id, signal]);
   return <iframe ref={ref} sandbox="allow-scripts" title={name} aria-hidden tabIndex={-1} className="absolute size-0 border-0" />;
