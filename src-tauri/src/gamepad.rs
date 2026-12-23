@@ -3,11 +3,17 @@
 
 use gilrs::{Axis, Button, EventType, Gilrs};
 use serde::Serialize;
-use std::time::{Duration, Instant};
+use std::{sync::atomic::{AtomicBool, Ordering}, time::{Duration, Instant}};
 use tauri::{AppHandle, Emitter, Manager};
 
 #[derive(Clone, Serialize)]
 struct Pad { button: &'static str, style: &'static str }
+
+static CONNECTED: AtomicBool = AtomicBool::new(false);
+/// Is there a controller? A Steam Deck always has one, also when Steam keeps it to itself.
+pub fn there() -> bool {
+    CONNECTED.load(Ordering::Relaxed) || crate::secrets::has_gaming_mode() || (cfg!(debug_assertions) && std::env::var_os("OPENCLIENT_TEST_CONTROLLER").is_some())
+}
 
 const FIRST_REPEAT: Duration = Duration::from_millis(380);
 const NEXT_REPEAT: Duration = Duration::from_millis(110);
@@ -19,6 +25,8 @@ pub fn start(app: AppHandle) {
         let mut stick = [0f32; 2];
         let mut style = "xbox";
         loop {
+            let there = g.gamepads().next().is_some();
+            if CONNECTED.swap(there, Ordering::Relaxed) != there { let _ = app.emit("changed", ()); }
             // Wakes up for a button, or every 30 ms to repeat a held direction.
             let ev = g.next_event_blocking(Some(Duration::from_millis(if held.is_some() { 30 } else { 500 })));
             // While you play a game, its button presses must not control the launcher behind it.

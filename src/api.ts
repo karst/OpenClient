@@ -45,6 +45,8 @@ export type State = { boxes: Box[]; repos: Repo[]; os: string; keys: { sgdb: boo
   libraries: { id: string; path: string }[]; libraryDefault: string;
   sound: { on: boolean; volume: number; set: string };
   steam: { on: boolean; found: boolean };
+  /** Is there a controller, or is this a Steam Deck? */
+  controller: boolean;
   /** folder is DRIVE when it goes to your Google account. */
   backup: { folder: string | null; last: SyncStatus | null; google: { ready: boolean; account: string | null } };
   app: { version: string; tests: boolean; canUpdate: boolean; byHand: boolean; update: { tag: string; size: number; page: string } | null };
@@ -71,6 +73,7 @@ export const api = {
   state: () => invoke<State>("get_state"),
   battery: () => invoke<Battery | null>("battery"),
   edit: (id: string, patch: { settings?: Settings; appearance?: Appearance; favorite?: boolean; module_settings?: unknown; no_backup?: boolean; contained?: boolean; shelf?: ShelfId; save_dirs?: Box["save_dirs"] }) => invoke<void>("edit_box", { id, patch }),
+  openLayout: (id: string) => invoke<void>("open_layout", { id }),
   ownLayout: (id: string, on: boolean) => invoke<void>("own_layout", { id, on }),
   setCheckOnStart: (on: boolean) => invoke<void>("set_check_on_start", { on }),
   setKey: (which: "sgdb" | "github", value: string) => invoke<string>("set_key", { which, value }),

@@ -83,6 +83,13 @@ export function Choice({ title, value, options, onPick }: { title: string; value
   );
 }
 
+export const Pad = () => (
+  <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <path d="M7.5 6.5h9a5 5 0 0 1 4.9 4l.9 4.7a2.5 2.5 0 0 1-4.4 2L16 15H8l-1.9 2.2a2.5 2.5 0 0 1-4.4-2l.9-4.7a5 5 0 0 1 4.9-4z" />
+    <path d="M8 9.3v3M6.5 10.8h3M15 12h.01M17 9.8h.01" />
+  </svg>
+);
+
 export const Gear = () => (
   <svg viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
     <circle cx="12" cy="12" r="3.2" />

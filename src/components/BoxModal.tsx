@@ -9,7 +9,7 @@ import { play } from "../sound";
 import { AppearanceTab } from "./Appearance";
 import { InstallWhere } from "./Folders";
 import { SettingsTab } from "./SettingsTab";
-import { Btn, Confirm } from "./ui";
+import { Btn, Confirm, Pad } from "./ui";
 
 function Overview({ box }: { box: Box }) {
   const { logs } = useStore();
@@ -63,6 +63,12 @@ export function BoxModal({ box, start, onClose }: { box: Box; start: string; onC
     setStarting(false);
     if (problems?.length) toast(problems.join(" "), true);
   };
+  const [asking, setAsking] = useState(false);
+  const buttons = async () => {
+    setAsking(true); // the first time, Steam adds it to the library
+    if (await attempt(api.openLayout(box.id).then(() => true))) toast(`Opening ${box.name} in Steam. Nothing to see? In Steam's library, open ${box.name} and press the controller icon.`);
+    setAsking(false);
+  };
   const install = () => (data!.libraries.length > 1 ? setWhere(true) : attempt(api.install(box.id)));
   const primary: { label: string; kind: "main" | "play" | ""; run?: () => void } =
     box.busy ? { label: p?.stage ? `${p.stage}${p.stage === "Downloading" ? ` ${pct}%` : "..."}` : "Working...", kind: "" }
@@ -90,6 +96,7 @@ export function BoxModal({ box, start, onClose }: { box: Box; start: string; onC
           <div className="relative flex flex-wrap gap-3">
             {(box.source || box.shortcut) && !inside && <Btn data-first kind={primary.kind} disabled={!primary.run} onClick={primary.run} className="min-w-44 !py-3 text-lg">{primary.label}</Btn>}
             {box.has_update && !box.busy && !box.running && !inside && <Btn onClick={() => launch(false)}>Launch {box.installed!.version}</Btn>}
+            {data!.controller && data!.steam.found && (box.installed || parent?.installed) && !inside && <Btn disabled={asking} onClick={buttons} title="Choose its buttons in Steam" className="flex items-center gap-2"><Pad />{asking ? "Asking Steam..." : "Controller"}</Btn>}
             {!inside && <Btn onClick={() => attempt(api.edit(box.id, { favorite: !box.favorite }))}>{box.favorite ? "★ Favorite" : "☆ Add to favorites"}</Btn>}
             {(box.source || box.shortcut) && !inside && (
               <dl className="ml-auto flex items-center gap-6 text-sm">

@@ -89,7 +89,7 @@ No answer means nobody knows, and then the main page asks you. (`SortShelves` in
 
 ## Controller layouts through Steam
 
-Steam ties a controller layout to an entry in its library. Start everything from OpenClient, and it all shares OpenClient's layout. With *Own controller layout* on, an app gets its own entry. OpenClient asks Steam to add it (`steam://addnonsteamgame`, what SteamOS's own "Add to Steam" does), reads which number it got, and asks for that layout while you play (`steam://forceinputappid/<number>`, and `0` afterwards). For this it only reads Steam's files. The entry also works by itself: it starts OpenClient with `--play <app>`, which closes again when you're done. (`layouts.rs`)
+Steam ties a controller layout to an entry in its library. Start everything from OpenClient, and it all shares OpenClient's layout. Press *Controller* next to *Launch*, and an app gets its own entry (it turns on *Own controller layout* in its settings). Then Steam opens its button screen (`steam://controllerconfig/<number>`). The button is there if you have Steam and a controller. OpenClient asks Steam to add it (`steam://addnonsteamgame`, what SteamOS's own "Add to Steam" does), reads which number it got, and asks for that layout while you play (`steam://forceinputappid/<number>`, and `0` afterwards). For this it only reads Steam's files. The entry also works by itself: it starts OpenClient with `--play <app>`, which closes again when you're done. (`layouts.rs`)
 
 ## How OpenClient updates itself
 

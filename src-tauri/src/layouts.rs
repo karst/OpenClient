@@ -105,6 +105,14 @@ impl Core {
         Ok(())
     }
 
+    /// Opens Steam's screen with the buttons of this app. The first time, that also gives it its own layout.
+    pub async fn open_layout(&self, id: &str) -> R<()> {
+        if !self.db.get(id)?.own_layout || self.steam_entry(&self.db.get(id)?).is_none() { self.own_layout(id, true).await?; }
+        if !running() { return Err("Start Steam first. The buttons are chosen there.".into()) }
+        let entry = self.steam_entry(&self.db.get(id)?).ok_or("Steam doesn't have this one in its library.")?;
+        ask(&format!("steam://controllerconfig/{entry}"))
+    }
+
     /// Just before an app starts. `tile` has its own layout if you gave it one, otherwise the app's counts.
     pub fn use_layout(&self, app: &AppBox, tile: Option<&str>) -> bool {
         let tile = tile.and_then(|t| self.db.get(t).ok()).filter(|t| t.own_layout);

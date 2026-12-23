@@ -84,11 +84,11 @@ function Layout({ box }: { box: Box }) {
   const [busy, setBusy] = useState(false);
   const change = async (on: boolean) => {
     setBusy(true);
-    if (await attempt(api.ownLayout(box.id, on).then(() => true)) && on) toast(`Set it up in Steam: ${box.name} > controller settings`);
+    if (await attempt(api.ownLayout(box.id, on).then(() => true)) && on) toast(`Set it up in Steam: open ${box.name} there and press the controller icon`);
     setBusy(false);
   };
   return (
-    <Row title="Own controller layout" hint={busy ? "Asking Steam to add it..." : box.own_layout ? `In Steam's library, open ${box.name} and then its controller settings, to choose the layout. OpenClient switches to it while you play` : "For when you use OpenClient through Steam. Adds this one to your Steam library, so it can have its own buttons"}>
+    <Row title="Own controller layout" hint={busy ? "Asking Steam to add it..." : box.own_layout ? "Press Controller at the top to choose its buttons in Steam. OpenClient switches to them while you play. Turn this off to use the buttons of OpenClient again" : "For when you use OpenClient through Steam. Adds this one to your Steam library, so it can have its own buttons"}>
       <Toggle label="Own controller layout" on={box.own_layout} onChange={(on) => { if (!busy) void change(on); }} />
     </Row>
   );

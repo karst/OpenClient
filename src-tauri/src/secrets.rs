@@ -6,7 +6,7 @@ use std::{fs, path::{Path, PathBuf}, sync::mpsc, time::Duration};
 
 fn file(dir: &Path, name: &str) -> PathBuf { dir.join(format!("{name}.key")) }
 
-fn has_gaming_mode() -> bool {
+pub fn has_gaming_mode() -> bool {
     cfg!(target_os = "linux") && fs::read_to_string("/etc/os-release").is_ok_and(|t| ["steamos", "bazzite", "chimeraos"].iter().any(|n| t.to_lowercase().contains(n)))
 }
 
