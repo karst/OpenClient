@@ -1,0 +1,77 @@
+# Maintainer: karst <https://github.com/karst>
+
+# The recipe that Arch Linux follows to turn OpenClient's code into a package.
+# "-git" means: always build the newest code from the main branch.
+
+pkgname=openclient-git
+pkgver=0.4.0.r27.g79e6ad2 # makepkg updates this, see pkgver() below
+pkgrel=1
+pkgdesc="Launcher that keeps open-source games and apps from GitHub up to date"
+arch=('x86_64')
+url="https://github.com/karst/OpenClient"
+license=('MIT')
+# Needed to run OpenClient.
+depends=(
+  'alsa-lib'
+  'cairo'
+  'dbus'
+  'gcc-libs'
+  'gdk-pixbuf2'
+  'glib2'
+  'glibc'
+  'gstreamer'
+  'gtk3'
+  'hicolor-icon-theme'
+  'libsoup3'
+  'systemd-libs'
+  'webkit2gtk-4.1'
+)
+# Only needed while building. They can be removed afterwards.
+makedepends=('cargo' 'git' 'nodejs' 'npm')
+optdepends=(
+  'org.freedesktop.secrets: keep API keys in the system keyring'
+  'wine: run Windows apps'
+)
+provides=('openclient')
+conflicts=('openclient')
+# !lto: Arch's own link-time optimisation breaks the C code inside some Rust packages.
+# !debug: the program is already stripped, so a debug package would be empty.
+options=('!lto' '!debug')
+source=("openclient::git+$url.git#branch=main")
+sha256sums=('SKIP') # normal for -git: the code changes with every commit
+
+# Version number: the one in package.json, how many commits there are, and the newest commit.
+# It doesn't use tags, because the automatic test builds and their tags are deleted after a while.
+pkgver() {
+  cd openclient
+  printf '%s.r%s.g%s' \
+    "$(node -p "require('./package.json').version")" \
+    "$(git rev-list --count HEAD)" \
+    "$(git rev-parse --short=7 HEAD)"
+}
+
+# Download everything the build needs, in exactly the versions from the lock files.
+prepare() {
+  cd openclient
+  export RUSTUP_TOOLCHAIN=stable
+  npm ci --cache "$srcdir/npm-cache"
+  cargo fetch --locked --manifest-path src-tauri/Cargo.toml
+}
+
+# OPENCLIENT_BUILD is left empty on purpose. That turns off OpenClient's own
+# update button, because pacman does the updates here.
+build() {
+  cd openclient
+  export RUSTUP_TOOLCHAIN=stable
+  unset OPENCLIENT_BUILD
+  export CARGO_TARGET_DIR="$PWD/src-tauri/target"
+  npm run tauri build -- --bundles deb -- --locked
+}
+
+# Tauri has put all files in the right folders for its .deb. We only copy them.
+package() {
+  cd openclient
+  cp -a src-tauri/target/release/bundle/deb/*/data/usr "$pkgdir/"
+  chown -R root:root "$pkgdir/usr"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

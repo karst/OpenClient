@@ -1,0 +1,34 @@
+pkgbase = openclient-git
+	pkgdesc = Launcher that keeps open-source games and apps from GitHub up to date
+	pkgver = 0.4.0.r27.g79e6ad2
+	pkgrel = 1
+	url = https://github.com/karst/OpenClient
+	arch = x86_64
+	license = MIT
+	makedepends = cargo
+	makedepends = git
+	makedepends = nodejs
+	makedepends = npm
+	depends = alsa-lib
+	depends = cairo
+	depends = dbus
+	depends = gcc-libs
+	depends = gdk-pixbuf2
+	depends = glib2
+	depends = glibc
+	depends = gstreamer
+	depends = gtk3
+	depends = hicolor-icon-theme
+	depends = libsoup3
+	depends = systemd-libs
+	depends = webkit2gtk-4.1
+	optdepends = org.freedesktop.secrets: keep API keys in the system keyring
+	optdepends = wine: run Windows apps
+	provides = openclient
+	conflicts = openclient
+	options = !lto
+	options = !debug
+	source = openclient::git+https://github.com/karst/OpenClient.git#branch=main
+	sha256sums = SKIP
+
+pkgname = openclient-git

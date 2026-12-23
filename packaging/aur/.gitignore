@@ -1,0 +1,6 @@
+# What makepkg leaves behind
+*
+!.gitignore
+!PKGBUILD
+!.SRCINFO
+!README.md

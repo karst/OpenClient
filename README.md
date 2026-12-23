@@ -12,10 +12,11 @@ Every change is built automatically and published as a pre-release on the [Relea
 
 - **Windows:** the file ending in `-setup.exe` installs it. The one ending in `-portable.exe` runs without installing.
 - **Linux and Steam Deck:** the `.AppImage` runs on most systems. Make it executable first: right-click > Properties > Permissions, or `chmod +x OpenClient*.AppImage`. There's also a `.deb` for Debian and Ubuntu, and a small `.tar.gz` that you unpack anywhere and start with `./openclient`. That one uses WebKitGTK 4.1 from your system, which a Steam Deck normally doesn't have, so take the `.AppImage` on a Steam Deck.
+- **Arch Linux:** the `.AppImage` works here too. To let pacman manage it, build the `openclient-git` package yourself, see [packaging/aur](packaging/aur/README.md).
 - **macOS:** the `.dmg` is for Apple Silicon. It can appear a while after the other files.
 
 After that, OpenClient updates itself: a button at the top appears when there's a new build.
-(The `.deb` is the exception, there you download the new one.) Builds marked `-test` come from unfinished work. OpenClient only offers those if you turn on *Test versions* in the gear menu.
+(The `.deb` and the Arch package are the exceptions: download the new `.deb`, or build the Arch package again.) Builds marked `-test` come from unfinished work. OpenClient only offers those if you turn on *Test versions* in the gear menu.
 
 These are test builds and they aren't signed, so Windows and macOS show a warning the first time.
 
