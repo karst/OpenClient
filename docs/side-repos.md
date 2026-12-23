@@ -90,6 +90,7 @@ A module without one, like a tool or a sound set, isn't in the library. Its tabs
 | `secrets.list` | none | Which keys are filled in: `{ curseforge: true }`. Never the key itself |
 | `ui.openFolder { root, path }` | `fs:<root>_read` | Opens it in the file manager |
 | `ui.show { tab }` | none | Switches to one of your tabs |
+| `ui.install` | none | Offers to install the app that your module belongs to. The user confirms it |
 | `fs.rename { root, from, to }` | `fs:<root>_write` | Never overwrites |
 | `fs.remove { root, path }` | `fs:<root>_write` | Only for files this module downloaded |
 | `fs.import { root, path, types }` | `fs:<root>_write` | Lets the user pick a file, and copies it into the folder `path` |

@@ -15,13 +15,15 @@ type Store = {
   offer: Offer | null;
   failed: { id: string; name: string } | null;
   syncing: boolean;
+  /** The box we ask about: where should it be installed? */
+  install: string | null;
   question: (Question & { answer: (yes: boolean) => void }) | null;
   /** A module wants you to see one of its tabs. */
   show: { box: string; tile: string; tab: string } | null;
 };
 export type Question = { title: string; text: string; yes: string; lines: string[] };
 
-let store: Store = { data: null, progress: {}, logs: {}, moduleUi: {}, toast: null, offer: null, failed: null, syncing: false, question: null, show: null };
+let store: Store = { data: null, progress: {}, logs: {}, moduleUi: {}, toast: null, offer: null, failed: null, syncing: false, question: null, install: null, show: null };
 const watchers = new Set<() => void>();
 
 export function set(patch: Partial<Store> | ((s: Store) => Partial<Store>)) {

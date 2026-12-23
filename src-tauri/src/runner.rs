@@ -202,6 +202,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn starts_dolphin_and_not_its_tools() {
+        let t = tempfile::tempdir().unwrap();
+        fs::create_dir_all(t.path().join("Dolphin-x64")).unwrap();
+        for f in ["DSPTool.exe", "Dolphin.exe", "DolphinTool.exe", "Updater.exe"] { fs::write(t.path().join("Dolphin-x64").join(f), "MZ").unwrap(); }
+        assert_eq!(find_executables(t.path(), "dolphin")[0], "Dolphin-x64/Dolphin.exe");
+    }
+
+    #[test]
     fn finds_the_main_program() {
         let t = tempfile::tempdir().unwrap();
         for (n, c) in [("bin/OpenRCT2", "#!/bin/sh\n"), ("unins000", "#!/bin/sh\n"), ("readme.txt", "hello"), ("lib/libx.so", "\x7fELF"), ("helper.sh", "#!/bin/sh\n")] {

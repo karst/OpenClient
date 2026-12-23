@@ -22,6 +22,12 @@ const ask = (question: Question) => new Promise<boolean>((answer) => set({ quest
 /** Most requests go straight to Rust. The ones that need your approval stop here first. */
 async function request(box: Box, method: string, params: Record<string, unknown>): Promise<unknown> {
   if (method === "ui.show") return void set({ show: { box: box.id, tile: String(params.tile ?? ""), tab: String(params.tab ?? "") } });
+  // Only for the app this module belongs to. You always get to confirm it.
+  if (method === "ui.install") {
+    if (box.installed) throw `${box.name} is already installed.`;
+    if (!box.source) throw "This module doesn't belong to an app.";
+    return void set({ install: box.id });
+  }
   if (method === "fs.delete") {
     const paths = (Array.isArray(params.paths) ? params.paths : []).map(String).slice(0, 500);
     if (!paths.length) throw "\"paths\" is missing.";
@@ -75,7 +81,7 @@ function Frame({ box: now }: { box: Box }) {
     };
   }, [id, name]);
   // Let the module react when its settings or the installed app change.
-  const signal = JSON.stringify([now.module!.settings, now.installed?.version, now.running, now.secrets, now.copying]);
+  const signal = JSON.stringify([now.module!.settings, now.installed?.version, now.running, now.secrets, now.copying, now.busy]);
   const first = useRef(true);
   useEffect(() => { if (first.current) first.current = false; else tell(id, "refresh"); }, [id, signal]);
   return <iframe ref={ref} sandbox="allow-scripts" title={name} aria-hidden tabIndex={-1} className="absolute size-0 border-0" />;

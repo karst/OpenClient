@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { api, standalone, type Box, type State } from "../api";
 import { Blocks, Secret } from "../modules/Blocks";
-import { attempt, useStore } from "../state/store";
+import { attempt, set, useStore } from "../state/store";
 import { ModuleSettings } from "./SettingsTab";
 import { Btn, Dialog, Row, Toggle } from "./ui";
 
@@ -21,6 +21,7 @@ export function ModulesTab({ data }: { data: State }) {
         const hint = m.changed ? <span className="text-warn">Changed since you approved it. Turn it on to review it again.</span> : alone ? b.description : `Adds to ${b.name}${b.installed ? "" : ", which isn't installed yet"}`;
         return (
           <Row key={b.id} title={b.name} hint={<>{hint}{from && <span className="block">From {from}</span>}</>}>
+            {b.source && !b.installed && <Btn kind="main" disabled={b.busy} onClick={() => set({ install: b.id })}>{b.busy ? "Installing..." : `Install ${b.name}`}</Btn>}
             {m.enabled && alone && !!ui?.tabs.length && <Btn onClick={() => setOpen(b.id)}>Open</Btn>}
             {m.enabled && hasSettings(b) && <Btn onClick={() => setSettings(b.id)}>Settings</Btn>}
             <Toggle label={`${b.name} module`} on={m.enabled} onChange={(on) => (on ? setReview(b.id) : attempt(api.moduleEnable(b.id, false, m.code_sha256)))} />

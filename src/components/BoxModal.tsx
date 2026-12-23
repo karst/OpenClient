@@ -3,7 +3,7 @@ import { api, origin, fileUrl, type Box } from "../api";
 import { Layer, type Action } from "../input/input";
 import { Blocks } from "../modules/Blocks";
 import { tell } from "../modules/ModuleHost";
-import { attempt, set, useStore } from "../state/store";
+import { attempt, set, toast, useStore } from "../state/store";
 import { playtime, when } from "../format";
 import { play } from "../sound";
 import { AppearanceTab } from "./Appearance";
@@ -57,12 +57,20 @@ export function BoxModal({ box, start, onClose }: { box: Box; start: string; onC
     setStarting(false);
     if (ok === false) setTrust(true); else if (ok) play("launch");
   };
+  const look = async () => {
+    setStarting(true);
+    const problems = await attempt(api.check(box.repo_id));
+    setStarting(false);
+    if (problems?.length) toast(problems.join(" "), true);
+  };
   const install = () => (data!.libraries.length > 1 ? setWhere(true) : attempt(api.install(box.id)));
   const primary: { label: string; kind: "main" | "play" | ""; run?: () => void } =
     box.busy ? { label: p?.stage ? `${p.stage}${p.stage === "Downloading" ? ` ${pct}%` : "..."}` : "Working...", kind: "" }
     : box.running ? { label: "Running", kind: "" }
-    : starting ? { label: "Starting...", kind: "" }
-    : box.shortcut ? (parent?.installed ? { label: "Launch", kind: "play", run: () => launch(false) } : { label: `Install ${parent?.name ?? "its app"} first`, kind: "" })
+    : starting ? { label: box.installed || box.shortcut ? "Starting..." : "Checking...", kind: "" }
+    : box.shortcut ? (parent?.installed ? { label: "Launch", kind: "play", run: () => launch(false) } : parent?.busy ? { label: `Installing ${parent.name}...`, kind: "" } : { label: `Install ${parent?.name ?? "its app"}`, kind: "main", run: () => { if (parent) set({ install: parent.id }); } })
+    // Not knowing any version is something else than having none for this computer. Usually the check failed.
+    : !box.installed && !box.latest ? { label: "Look for a download", kind: "main", run: look }
     : !box.installed ? { label: box.file ? "Install" : "No download for this system", kind: box.file ? "main" : "", run: box.file ? install : undefined }
     : box.has_update ? { label: `Update to ${box.latest!.tag}`, kind: "main", run: () => attempt(api.install(box.id)) }
     : { label: "Launch", kind: "play", run: () => launch(false) };

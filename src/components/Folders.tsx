@@ -1,6 +1,6 @@
 // The Storage tab, and choosing where an app goes.
 import { open } from "@tauri-apps/plugin-dialog";
-import { api, type Box, type State } from "../api";
+import { api, origin, type Box, type State } from "../api";
 import { attempt, toast, useStore } from "../state/store";
 import { Btn, Dialog, Row } from "./ui";
 
@@ -34,11 +34,12 @@ export function StorageTab({ data }: { data: State }) {
   );
 }
 
-/** Asks where to install, but only when there is a choice. */
+/** Says what will be downloaded from where, and asks which folder it should go to. */
 export function InstallWhere({ box, onClose }: { box: Box; onClose: () => void }) {
   const data = useStore().data!;
   return (
-    <Dialog title={`Where should ${box.name} go?`} onClose={onClose}>
+    <Dialog title={data.libraries.length > 1 ? `Where should ${box.name} go?` : `Install ${box.name}?`} onClose={onClose}>
+      <p className="mb-2 text-dim">OpenClient downloads {box.latest?.tag ? `version ${box.latest.tag}` : "it"} from {origin(box)}.{data.libraries.length > 1 ? "" : " Choose the folder to start:"}</p>
       <div className="flex flex-col gap-1">
         {data.libraries.map((l) => (
           <button key={l.id} data-f data-first={l.id === data.libraryDefault || undefined} type="button" className="rounded px-3 py-2 text-left break-all focus:bg-raised"

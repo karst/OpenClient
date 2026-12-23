@@ -10,6 +10,7 @@ import { FILTERS, TopBar, type Filter } from "./components/TopBar";
 import { Btn, Confirm, Dialog, Gear, size } from "./components/ui";
 import { Layer, useInput, type Action } from "./input/input";
 import { ModuleHost } from "./modules/ModuleHost";
+import { InstallWhere } from "./components/Folders";
 import { attempt, connect, set, toast, useStore } from "./state/store";
 
 const SORTS = ["Name", "Last played", "Recently added", "Most played"] as const;
@@ -18,11 +19,12 @@ const MATCH: Record<Filter, (b: Box) => boolean> = {
 };
 
 export function App() {
-  const { data, toast: note, offer, question, failed } = useStore();
+  const { data, toast: note, offer, question, install, failed } = useStore();
   const mode = useInput();
   const [query, setQuery] = useState(""), [filter, setFilter] = useState<Filter>("ALL"), [sort, setSort] = useState(0);
   const [gear, setGear] = useState<GearTab | null>(null), [restore, setRestore] = useState(false), [openBox, setOpenBox] = useState<{ id: string; tab: string } | null>(null), [focused, setFocused] = useState<string | null>(null);
 
+  const installing = data?.boxes.find((b) => b.id === install && !b.installed);
   const [later, setLater] = useState<string[]>([]); // questions you closed without an answer, until the next start
   useEffect(connect, []);
   useEffect(() => {
@@ -105,6 +107,7 @@ export function App() {
           </div>
         </Dialog>
       )}
+      {installing && <InstallWhere box={installing} onClose={() => set({ install: null })} />}
       {question && (
         <Confirm title={question.title} yes={question.yes} onClose={() => question.answer(false)} onYes={() => question.answer(true)}>
           <p>{question.text}</p>

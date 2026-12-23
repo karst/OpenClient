@@ -312,7 +312,7 @@ fn matcher(pattern: &str) -> R<Regex> {
 
 pub fn supported(name: &str) -> bool {
     let n = name.to_lowercase();
-    [".zip", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".appimage"].iter().any(|x| n.ends_with(x))
+    [".zip", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".7z", ".appimage"].iter().any(|x| n.ends_with(x))
         || (n.ends_with(".exe") && !["setup", "install"].iter().any(|x| n.contains(x)))
 }
 
@@ -351,6 +351,7 @@ pub fn score(name: &str, os: &str, arch: &str) -> i32 {
     if n.contains("universal") { s += 4 }
     if n.ends_with(".appimage") { s += 3 }
     if n.contains("portable") { s += 2 }
+    if n.ends_with(".7z") { s -= 1 } // the same thing as .zip is simpler to unpack
     s.max(1)
 }
 
@@ -455,6 +456,16 @@ mod tests {
         for s in ["", "abc", "https://gitlab.com/a/b", "../..", "a/..", "a/b@../../x", "a b/c"] {
             assert!(RepoRef::parse(s).is_err(), "{s}");
         }
+    }
+
+    #[test]
+    fn picks_dolphins_files() {
+        // The real names. Windows only has .7z, and that has to count as something we can install.
+        let all = ["universal.dmg", "x64.AppImage", "x86_64.flatpak", "arm64.AppImage", "arm64.7z", "x64.7z"].map(|n| a(&format!("dolphin-2609b-{n}")));
+        assert_eq!(choose(&all, Some("-x64\\.7z$")).map(|x| x.name.as_str()), Some("dolphin-2609b-x64.7z"));
+        assert_eq!(choose(&all, Some("-arm64\\.7z$")).map(|x| x.name.as_str()), Some("dolphin-2609b-arm64.7z"));
+        assert!(score("dolphin-2609b-x64.7z", "windows", "x86_64") > score("dolphin-2609b-arm64.7z", "windows", "x86_64"));
+        assert!(score("App-win-x64.zip", "windows", "x86_64") > score("App-win-x64.7z", "windows", "x86_64"));
     }
 
     #[test]
