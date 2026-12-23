@@ -56,7 +56,9 @@ const hasApp = (data: State, a: Suggested) => {
 export function ModuleBrowser({ data, repo, onClose }: { data: State; repo?: string; onClose: () => void }) {
   const [busy, setBusy] = useState(""), [fresh, setFresh] = useState(""), [remove, setRemove] = useState("");
   const all = data.repos.filter((r) => offersAny(r) && (!repo || r.id === repo));
-  const [kind, setKind] = useState<"entries" | "apps">(all.some((r) => r.entries.length) ? "entries" : "apps"), [query, setQuery] = useState("");
+  // Worked out every time, because right after adding a repo its list may still be on its way.
+  const [picked, setKind] = useState<"entries" | "apps" | null>(null), [query, setQuery] = useState("");
+  const kind = picked ?? (all.some((r) => r.entries.length) || !all.length ? "entries" : "apps");
   const both = all.some((r) => r.entries.length) && all.some((r) => r.apps.length), q = query.trim().toLowerCase();
   const match = (x: { name: string; author: string; about: string }) => !q || `${x.name} ${x.author} ${x.about}`.toLowerCase().includes(q);
   const count = all.reduce((n, r) => n + r[kind].length, 0), repos = all.filter((r) => r[kind].some(match));
@@ -80,7 +82,7 @@ export function ModuleBrowser({ data, repo, onClose }: { data: State; repo?: str
           {count > 8 && <input data-f className="field ml-auto max-w-64" placeholder="Search" aria-label="Search this list" value={query} spellCheck={false} onChange={(e) => setQuery(e.target.value)} />}
         </div>
       )}
-      {!repos.length && <p className="text-dim">Nothing matches "{query}".</p>}
+      {!repos.length && <p className="text-dim">{q ? `Nothing matches "${query}".` : "Loading the list..."}</p>}
       {repos.map((r) => (
         <div key={r.id}>
           {all.length > 1 && <h3 className="mt-2 mb-1 font-bold text-accent">{r.title}</h3>}
