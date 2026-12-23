@@ -515,6 +515,7 @@ fn get_state(c: St) -> R<Value> {
         v["copying"] = json!(copying.iter().filter(|(i, _)| *i == b.id).map(|(_, p)| p).collect::<Vec<_>>());
         if let Some(m) = &b.module {
             v["module"].as_object_mut().unwrap().remove("code");
+            v["module"]["elsewhere"] = json!(c.module_elsewhere(&b));
             v["module"]["explained"] = json!(rpc::explain(&m.def, &c.place(&b)));
         }
         Ok(v)
@@ -524,7 +525,7 @@ fn get_state(c: St) -> R<Value> {
         "keys": { "sgdb": c.key(SGDB_KEY).is_some(), "github": c.key(GITHUB_KEY).is_some() },
         "checkOnStart": c.auto_check(),
         "libraries": c.libraries(), "libraryDefault": c.default_library(),
-        "backupLimit": c.backup_limit(), "containedChoice": c.db.setting("contained_choice").as_deref() == Some("ask"),
+        "backupLimit": c.backup_limit(), "backupKeys": c.backs_up_keys(), "containedChoice": c.db.setting("contained_choice").as_deref() == Some("ask"),
         "sound": { "on": c.sound_on(), "volume": c.volume(), "set": c.db.setting("sound_set").unwrap_or_default() },
         "backup": { "folder": c.backup_folder().map(|f| if c.on_drive() { drive::PLACE.into() } else { f.to_string_lossy().to_string() }), "google": { "ready": drive::app_id().is_some(), "account": c.db.setting("google_account").filter(|a| !a.is_empty()) }, "last": c.db.setting("last_sync").and_then(|s| serde_json::from_str::<Value>(&s).ok()) },
         "app": {
@@ -583,6 +584,7 @@ async fn set_key(c: St<'_>, which: String, value: String) -> R<String> {
     let (dir, v) = (c.data.clone(), value.clone());
     let place = tokio::task::spawn_blocking(move || secrets::save(&dir, name, &v)).await.map_err(|e| e.to_string())??;
     if value.is_empty() { c.keys.lock().unwrap().remove(name); } else { c.keys.lock().unwrap().insert(name, value); }
+    c.key_changed(name);
     c.changed();
     if name == SGDB_KEY && place != "removed" {
         // Fill in covers for the boxes that were added before the key.
@@ -789,16 +791,38 @@ async fn art_set(c: St<'_>, id: String, kind: String, url: Option<String>, path:
 #[tauri::command]
 fn module_enable(c: St, id: String, on: bool, sha256: String) -> R<()> {
     c.db.edit(&id, |b| match &mut b.module {
-        Some(m) if !on || m.code_sha256 == sha256 => { m.enabled = on; m.changed = false; Ok(()) }
+        Some(m) if !on || m.code_sha256 == sha256 => { m.enabled = on; m.changed = false; Ok(m.fingerprint()) }
         _ => Err("The module changed in the meantime. Look at it again first.".to_string()),
-    })??;
+    })?.and_then(|print| c.db.set_setting(&format!("module_asked:{id}"), &print))?;
     // Turned on a module with sounds? Then you probably want to hear them.
     let has_sounds = c.db.get(&id)?.module.is_some_and(|m| !m.def.sounds.is_empty());
     let current = c.db.setting("sound_set").unwrap_or_default();
     if has_sounds && (on || current == id) { c.db.set_setting("sound_set", if on { &id } else { "" })?; }
     c.load_sounds();
     c.changed();
+    c.sync_later(None); // so your other computers can offer it too
     Ok(())
+}
+
+/// The answer to "You use these modules on your other computer. Turn them on here too?"
+#[tauri::command]
+fn modules_like_elsewhere(c: St, ids: Vec<(String, String)>, on: bool) -> R<()> {
+    for (id, sha256) in ids {
+        let b = c.db.get(&id)?;
+        // Only what you really approved on another computer. Anything else gets the full question.
+        if c.module_elsewhere(&b).is_empty() { continue }
+        if on { module_enable(c.clone(), id, true, sha256)?; } else if let Some(m) = &b.module { c.db.set_setting(&format!("module_asked:{id}"), &m.fingerprint())?; }
+    }
+    c.changed();
+    Ok(())
+}
+
+/// Should this computer put its API keys in the backup?
+#[tauri::command]
+async fn backup_keys(c: St<'_>, on: bool) -> R<()> {
+    c.db.set_setting("backup_keys", if on { "1" } else { "" })?;
+    c.changed();
+    c.sync(None).await.map(|_| ())
 }
 
 #[tauri::command]
@@ -902,7 +926,8 @@ async fn set_module_key(c: St<'_>, id: String, name: String, value: String) -> R
     let (key, dir, v) = (Core::secret_id(&b, &name), c.data.clone(), value.trim().to_string());
     if v.contains(|c: char| c.is_control() || !c.is_ascii()) { return Err("That doesn't look like a key.".into()) }
     { let (key, v) = (key.clone(), v.clone()); tokio::task::spawn_blocking(move || secrets::save(&dir, &key, &v)).await.map_err(|e| e.to_string())??; }
-    if v.is_empty() { c.module_keys.lock().unwrap().remove(&key); } else { c.module_keys.lock().unwrap().insert(key, v); }
+    if v.is_empty() { c.module_keys.lock().unwrap().remove(&key); } else { c.module_keys.lock().unwrap().insert(key.clone(), v); }
+    c.key_changed(&key);
     c.changed();
     Ok(())
 }
@@ -1290,7 +1315,7 @@ pub fn run() {
             get_state, edit_box, set_check_on_start, set_key, preview_repo, add_repo, remove_repo, check_updates,
             install_box, update_all, rollback_box, uninstall_box, launch_box, choose_file, launch_options,
             art_auto, art_search, art_images, art_set, module_enable, module_rpc, run_script,
-            set_develop, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, backup_set, backup_now, google_sign_in, google_cancel, google_sign_out,
+            set_develop, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, backup_set, backup_now, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,
             play_sound, set_sound, remove_shortcut, set_test_builds, trust_box, module_delete, set_module_key, agree_own_games, app_check, app_update
         ])
         .run(tauri::generate_context!())

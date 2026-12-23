@@ -35,6 +35,11 @@ function move(dir: Dir) {
   const others = all.filter((e) => e !== now);
   const i = pickNext(now.getBoundingClientRect(), others.map((e) => e.getBoundingClientRect()), dir);
   if (i >= 0) { show(others[i]); play("move"); }
+  // Nothing to go to? Then there may still be text to read above or below.
+  else if (dir === "up" || dir === "down") {
+    const text = [...(top()?.el.querySelectorAll<HTMLElement>(".scroll") ?? [])].find((e) => e.scrollHeight > e.clientHeight + 1);
+    text?.scrollBy({ top: dir === "down" ? 120 : -120 });
+  }
 }
 const ACTION_SOUND = { back: "back", menu: "select", filter: "tab", filterBack: "tab", sort: "tab", art: "select", options: "select", search: "select" } as const;
 const send = (a: Action) => { play(ACTION_SOUND[a]); top()?.on(a); };

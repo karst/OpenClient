@@ -14,13 +14,14 @@ const SIGN_IN = "Please sign in again";
 export function BackupTab({ data }: { data: State }) {
   const { syncing } = useStore();
   const [setup, setSetup] = useState(false), [stop, setStop] = useState(false);
+  const [keys, setKeys] = useState(false);
   const [choose, setChoose] = useState<string | null>(null), chosen = data.boxes.find((b) => b.id === choose);
   const { folder, last, google } = data.backup, drive = folder === DRIVE;
   if (!folder) {
     return (
       <>
         <p className="mb-3 text-dim">Keeps your saves, play time, settings and list of repositories in a place that you choose. That can be your Google Drive, a folder of another cloud app like Dropbox, or your NAS. Your other computers can use it too.</p>
-        <p className="mb-4 text-dim">Games, mods and other things you can download again are left out. API keys are too.</p>
+        <p className="mb-4 text-dim">Games, mods and other things you can download again are left out. API keys are too, unless you switch that on.</p>
         <Btn kind="main" onClick={() => setSetup(true)}>Set up or restore</Btn>
         {setup && <SetupBackup onClose={() => setSetup(false)} />}
       </>
@@ -39,6 +40,15 @@ export function BackupTab({ data }: { data: State }) {
       <Row title="Ask about new things larger than" hint="Smaller ones are added by themselves">
         <Choice title="From what size should OpenClient ask first?" value={String(data.backupLimit)} options={[[50, "50 MB"], [100, "100 MB"], [250, "250 MB"], [500, "500 MB"], [1000, "1 GB"], [5000, "5 GB"], [0, "Never ask"]].map(([id, name]) => ({ id: String(id), name: String(name) }))} onPick={(v) => attempt(api.backupLimit(Number(v)))} />
       </Row>
+      <Row title="Back up API keys" hint="Such as your CurseForge and SteamGridDB keys, so you don't have to paste them on your other computers">
+        <Toggle label="Back up API keys" on={data.backupKeys} onChange={(on) => (on ? setKeys(true) : attempt(api.backupKeys(false)))} />
+      </Row>
+      {keys && (
+        <Confirm title="Put your API keys in the backup?" yes="Back them up" onClose={() => setKeys(false)} onYes={() => attempt(api.backupKeys(true))}>
+          <p>They're saved as plain text. Anyone who can open your backup can then use them, so only do this if nobody else can.</p>
+          <p>Switch it off, and they're taken out at the next sync. Google Drive and other cloud services can keep older versions for a while. Your Google login and GitHub key are never in the backup.</p>
+        </Confirm>
+      )}
       <p className="mt-5 mb-1 font-bold">What to back up</p>
       {data.boxes.filter((b) => b.installed).map((b) => (
         <Row key={b.id} title={b.name} hint={b.no_backup ? "Off" : undefined}>

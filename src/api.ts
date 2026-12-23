@@ -13,6 +13,8 @@ type ModuleInfo = {
   changed: boolean;
   settings: Record<string, unknown>;
   explained: { id: string; title: string; details: string[] }[];
+  /** Names of your other computers where you turned on exactly this module. */
+  elsewhere: string[];
 };
 export type Box = {
   id: string; repo_id: string; kind: string; name: string; description: string; source: string | null; feed: { hosts: string[]; page: string; develop_url: string } | null; copying: string[];
@@ -32,7 +34,7 @@ export type Box = {
 export const origin = (b: Box) => b.feed ? b.feed.hosts[0] : `github.com/${b.source}`;
 export type Repo = { id: string; owner: string; name: string; git_ref: string | null; mode: string; title: string; error: string | null };
 export type State = { boxes: Box[]; repos: Repo[]; os: string; keys: { sgdb: boolean; github: boolean }; checkOnStart: boolean; lastCheck: number | null;
-  backupLimit: number; containedChoice: boolean;
+  backupLimit: number; backupKeys: boolean; containedChoice: boolean;
   libraries: { id: string; path: string }[]; libraryDefault: string;
   sound: { on: boolean; volume: number; set: string };
   /** folder is DRIVE when it goes to your Google account. */
@@ -78,6 +80,8 @@ export const api = {
   backupLimit: (mb: number) => invoke<void>("backup_limit", { mb }),
   backupInspect: (folder: string) => invoke<Backup>("backup_inspect", { folder }),
   backupSet: (folder: string | null) => invoke<void>("backup_set", { folder }),
+  backupKeys: (on: boolean) => invoke<void>("backup_keys", { on }),
+  modulesLikeElsewhere: (ids: [string, string][], on: boolean) => invoke<void>("modules_like_elsewhere", { ids, on }),
   backupNow: () => invoke<void>("backup_now"),
   googleSignIn: () => invoke<string>("google_sign_in"),
   googleCancel: () => invoke<void>("google_cancel"),

@@ -119,7 +119,7 @@ Does a site need a personal key? Declare it, and OpenClient adds it to your `net
 "secrets": { "example": { "title": "Example key", "header": "x-api-key", "hosts": ["api.example.com"] } }
 ```
 
-The user pastes the key in a `secret` block or under Settings > Modules. Your module can't read it, and it's never in a backup.
+The user pastes the key in a `secret` block or under Settings > Modules. Your module can't read it, and it's only in a backup if the user switched that on.
 
 ## Apps that aren't on GitHub
 

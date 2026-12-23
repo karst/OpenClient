@@ -54,6 +54,12 @@ What counts as a save? Everything in the app's folder that wasn't in the release
 
 Play time is kept per computer and then added up. That way, syncing twice never counts anything twice.
 
+### Modules and keys on your other computers
+
+A module only runs after you approved it. The backup remembers a fingerprint of what you approved: its code plus its permissions. A new computer with exactly the same module then asks one question for all of them. If one byte of the code or one permission differs, you get the full question again. (`module_elsewhere` in `backup.rs`)
+
+API keys stay out of the backup, unless you switch that on. Then this computer puts its own keys in its own file, and the others take over what they miss. They never pass them on, so switching it off removes them everywhere. The GitHub key and the Google login never go along. (`take_keys`)
+
 ### Google Drive without Google's app
 
 Google Drive can also work without such an app, because Google has none for Linux. Then OpenClient does the copying itself (`drive.rs`):

@@ -1,6 +1,6 @@
 //! Connects sync.rs to the rest of OpenClient: collects what this computer knows, and applies what the others changed.
 
-use crate::{drive, installer, model::*, repos::RepoRef, rpc, sync::*, Core, R};
+use crate::{drive, installer, model::*, repos::RepoRef, rpc, secrets, sync::*, Core, R};
 use serde_json::{json, Value};
 use std::{collections::{BTreeMap, HashMap, HashSet}, fs, path::{Path, PathBuf}, sync::Arc, time::Duration};
 use tauri::Emitter;
@@ -253,6 +253,8 @@ impl Core {
         // would think that a deletion or a changed setting was already passed on.
         let mut handled: Vec<(String, Vec<PathBuf>)> = vec![];
         let mut later: Vec<(String, String)> = vec![];
+        let names: HashMap<String, String> = all.iter().map(|d| (d.device.id.clone(), d.device.name.clone())).collect();
+        if only.is_none() { self.take_keys(&all)?; }
         for b in self.db.boxes()? {
             let e = m.boxes.entry(b.id.clone()).or_default();
             e.name = b.name.clone();
@@ -274,6 +276,13 @@ impl Core {
             e.installed = b.installed.is_some();
             e.app = b.source.is_some();
             for (k, f) in &b.fetched { e.fetched.entry(k.clone()).and_modify(|x| x.merge(f)).or_insert_with(|| f.clone()); }
+            if let Some(module) = &b.module {
+                let on = if module.enabled { module.fingerprint() } else { String::new() };
+                let slot = e.modules.entry(self.device.clone()).or_default();
+                if slot.value != on { *slot = Timed { time: now().max(slot.time + 1), value: on }; }
+                let elsewhere: Vec<(&String, &String)> = e.modules.iter().filter(|(d, v)| **d != self.device && !v.value.is_empty()).map(|(d, v)| (&v.value, names.get(d).unwrap_or(d))).collect();
+                later.push((format!("module_elsewhere:{}", b.id), serde_json::to_string(&elsewhere).unwrap_or_default()));
+            }
             for (k, i) in &b.backup_items { e.items.entry(k.clone()).and_modify(|x| x.merge(i)).or_insert_with(|| i.clone()); }
             let (play, last, fetched) = (e.playtime.clone(), e.last_played, e.fetched.clone());
             let meta_after = serde_json::to_string(&(&s, &os)).map_err(|e| e.to_string())?;
@@ -344,6 +353,7 @@ impl Core {
         m.version = 1;
         m.device = Device { id: self.device.clone(), name: device_name(), os: OS.into() };
         m.saved_at = now();
+        m.keys = self.keys_for_backup()?;
         store.write(&m)?;
         for (k, v) in later { self.db.set_setting(&k, &v)?; }
         for (k, done) in handled {
@@ -356,6 +366,53 @@ impl Core {
             store.clean(&all);
         }
         Ok((total, todo))
+    }
+
+    /// The keys that may go in a backup, and where they're kept. Not the one for GitHub: that one can open your account.
+    fn key_names(&self) -> R<Vec<String>> {
+        let mut names = vec![crate::SGDB_KEY.to_string()];
+        for b in self.db.boxes()? { names.extend(b.module.iter().flat_map(|m| m.def.secrets.keys()).map(|n| Core::secret_id(&b, n))); }
+        Ok(names)
+    }
+
+    fn key_time(&self, name: &str) -> i64 { self.db.setting(&format!("key_time:{name}")).and_then(|t| t.parse().ok()).unwrap_or(0) }
+
+    /// You filled in, changed or removed a key on this computer.
+    pub fn key_changed(self: &Arc<Self>, name: &str) {
+        let _ = self.db.set_setting(&format!("key_time:{name}"), &now().max(self.key_time(name) + 1).to_string());
+        if self.backs_up_keys() { self.sync_later(None); }
+    }
+
+    pub fn backs_up_keys(&self) -> bool { self.db.setting("backup_keys").as_deref() == Some("1") }
+
+    fn local_key(&self, name: &str) -> Option<String> {
+        if name == crate::SGDB_KEY { self.keys.lock().unwrap().get(name).cloned() } else { self.module_keys.lock().unwrap().get(name).cloned() }
+    }
+
+    fn keys_for_backup(&self) -> R<BTreeMap<String, Timed<String>>> {
+        if !self.backs_up_keys() { return Ok(Default::default()) }
+        Ok(self.key_names()?.into_iter().filter_map(|n| Some((n.clone(), Timed { time: self.key_time(&n), value: self.local_key(&n)? }))).collect())
+    }
+
+    /// Keys from your other computers. One that you changed or removed here later than that stays as it is.
+    fn take_keys(&self, all: &[DeviceFile]) -> R<()> {
+        for name in self.key_names()? {
+            let Some(new) = all.iter().filter(|d| d.device.id != self.device).filter_map(|d| d.keys.get(&name)).max_by_key(|k| k.time) else { continue };
+            if !wants_key(self.local_key(&name).is_some(), self.key_time(&name), new) { continue }
+            secrets::save(&self.data, &name, &new.value)?;
+            if name == crate::SGDB_KEY { self.keys.lock().unwrap().insert(crate::SGDB_KEY, new.value.clone()); } else { self.module_keys.lock().unwrap().insert(name.clone(), new.value.clone()); }
+            self.db.set_setting(&format!("key_time:{name}"), &new.time.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// On which other computers did you turn on exactly this module? Empty if it's on here, or if you already answered.
+    pub fn module_elsewhere(&self, b: &crate::model::AppBox) -> Vec<String> {
+        let Some(m) = b.module.as_ref().filter(|m| !m.enabled) else { return vec![] };
+        let print = m.fingerprint();
+        if self.db.setting(&format!("module_asked:{}", b.id)).as_ref() == Some(&print) { return vec![] }
+        let there: Vec<(String, String)> = self.db.setting(&format!("module_elsewhere:{}", b.id)).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        there.into_iter().filter(|(p, _)| *p == print).map(|(_, name)| name).collect()
     }
 
     /// Runs after an app closed or was installed. Problems show up in the settings, not as a popup.
@@ -373,6 +430,11 @@ impl Core {
         // When time is up, the job goes on. It stops by itself once the app is marked as running.
         let _ = tokio::time::timeout(Duration::from_secs(12), job).await;
     }
+}
+
+fn wants_key(have: bool, my_time: i64, new: &Timed<String>) -> bool {
+    let sane = !new.value.is_empty() && new.value.len() < 4096 && new.value.chars().all(|c| c.is_ascii() && !c.is_control());
+    sane && (new.time > my_time || (!have && my_time == 0))
 }
 
 /// Works out which value counts: the one in the backup, or the one on this computer.
@@ -441,6 +503,16 @@ fn apply_os(b: &mut AppBox, s: &PerOs) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keys_from_another_computer() {
+        let key = |t, v: &str| Timed { time: t, value: v.to_string() };
+        assert!(wants_key(false, 0, &key(0, "abc")), "a new computer takes it");
+        assert!(!wants_key(true, 0, &key(0, "abc")), "one you already have here stays");
+        assert!(wants_key(true, 5, &key(9, "abc")), "replaced elsewhere, later");
+        assert!(!wants_key(false, 9, &key(5, "abc")), "removed here after that");
+        assert!(!wants_key(false, 0, &key(0, "a\nb")) && !wants_key(false, 0, &key(3, "")));
+    }
 
     #[test]
     fn settings_from_two_computers_dont_undo_each_other() {

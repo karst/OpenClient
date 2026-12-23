@@ -297,6 +297,13 @@ pub struct Module {
     pub settings: Value,
 }
 
+impl Module {
+    /// Stands for exactly this code with exactly these permissions. The same on every computer.
+    pub fn fingerprint(&self) -> String {
+        crate::installer::sha256(format!("{}\n{}", self.code_sha256, serde_json::to_string(&self.def).unwrap_or_default()).as_bytes())
+    }
+}
+
 /// The "module" part of openclient-repo.json.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

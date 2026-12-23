@@ -40,16 +40,36 @@ const hasSettings = (b: Box) => !!b.secrets?.length || Object.keys((b.module!.de
 function Review({ box, onClose }: { box: Box; onClose: () => void }) {
   const m = box.module!;
   return (
-    <Dialog title={`Turn on the module for ${box.name}?`} onClose={onClose}>
+    <Dialog title={`Turn on the module for ${box.name}?`} onClose={onClose} foot={<>
+      <Btn data-first onClick={onClose}>Cancel</Btn>
+      <Btn kind="main" onClick={() => { onClose(); attempt(api.moduleEnable(box.id, true, m.code_sha256)); }}>Allow and turn on</Btn>
+    </>}>
       <p className="text-dim">It runs in a sealed-off frame that can only do what you allow here. {m.explained.length ? "It asks permission to:" : "It asks for no permissions."}</p>
-      <ul className="flex flex-col gap-3">
-        {m.explained.map((p) => <li key={p.id}><b>{p.title}</b>{p.details.map((d) => <div key={d} className="text-sm break-all text-dim">{d}</div>)}</li>)}
-      </ul>
+      <Allowed box={box} />
       <p className="text-xs break-all text-dim">Code SHA-256: {m.code_sha256}</p>
-      <div className="flex justify-end gap-3">
-        <Btn data-first onClick={onClose}>Cancel</Btn>
-        <Btn kind="main" onClick={() => { onClose(); attempt(api.moduleEnable(box.id, true, m.code_sha256)); }}>Allow and turn on</Btn>
-      </div>
+    </Dialog>
+  );
+}
+
+const Allowed = ({ box }: { box: Box }) => (
+  <ul className="flex flex-col gap-3">
+    {box.module!.explained.map((p) => <li key={p.id}><b>{p.title}</b>{p.details.map((d) => <div key={d} className="text-sm break-all text-dim">{d}</div>)}</li>)}
+  </ul>
+);
+
+/** Modules that you already approved on another computer: one question for all of them. */
+export function LikeElsewhere({ boxes }: { boxes: Box[] }) {
+  const [details, setDetails] = useState(false);
+  const answer = (on: boolean) => attempt(api.modulesLikeElsewhere(boxes.map((b) => [b.id, b.module!.code_sha256]), on));
+  const where = [...new Set(boxes.flatMap((b) => b.module!.elsewhere))].join(" and ");
+  return (
+    <Dialog title="Turn on your modules here too?" onClose={() => answer(false)} foot={<>
+      <Btn onClick={() => setDetails(!details)}>{details ? "Hide details" : "What may they do?"}</Btn>
+      <Btn onClick={() => answer(false)}>No</Btn>
+      <Btn kind="main" data-first onClick={() => answer(true)}>Turn on</Btn>
+    </>}>
+      <p className="text-dim">You already use {boxes.length === 1 ? "this one" : "these"} on {where}. It's exactly the same code, with the same permissions.</p>
+      {boxes.map((b) => <div key={b.id}><p className="text-lg font-bold">{b.name}</p>{details && <div className="mt-2 mb-3"><Allowed box={b} /></div>}</div>)}
     </Dialog>
   );
 }

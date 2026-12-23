@@ -9,6 +9,7 @@ import { RepoDrawer, type GearTab } from "./components/RepoDrawer";
 import { FILTERS, TopBar, type Filter } from "./components/TopBar";
 import { Btn, Confirm, Dialog, Gear, size } from "./components/ui";
 import { Layer, useInput, type Action } from "./input/input";
+import { LikeElsewhere } from "./components/Modules";
 import { ModuleHost } from "./modules/ModuleHost";
 import { InstallWhere } from "./components/Folders";
 import { attempt, connect, set, toast, useStore } from "./state/store";
@@ -55,6 +56,7 @@ export function App() {
   const playing = data.boxes.some((b) => b.running);
   const ask = playing ? undefined : data.backup.last?.ask?.find((a) => !later.includes(a.box + a.item.id) && data.boxes.some((b) => b.id === a.box));
   const answer = (on: boolean) => ask && attempt(api.backupChoose(ask.box, ask.item.id, on));
+  const same = data.boxes.filter((b) => b.module?.elsewhere.length);
   const shown = openBox && data.boxes.find((b) => b.id === openBox.id);
   return (
     <>
@@ -107,6 +109,7 @@ export function App() {
           </div>
         </Dialog>
       )}
+      {!!same.length && !gear && !restore && !shown && !ask && !data.containedChoice && !playing && <LikeElsewhere boxes={same} />}
       {installing && <InstallWhere box={installing} onClose={() => set({ install: null })} />}
       {question && (
         <Confirm title={question.title} yes={question.yes} onClose={() => question.answer(false)} onYes={() => question.answer(true)}>
@@ -115,7 +118,10 @@ export function App() {
         </Confirm>
       )}
       {offer && (
-        <Dialog wide title={`Run "${offer.title}"?`} onClose={() => set({ offer: null })}>
+        <Dialog wide title={`Run "${offer.title}"?`} onClose={() => set({ offer: null })} foot={<>
+          <Btn data-first onClick={() => set({ offer: null })}>Cancel</Btn>
+          <Btn kind="main" onClick={() => { set({ offer: null }); attempt(api.runScript(offer.sha256)); }}>Run in terminal</Btn>
+        </>}>
           <p className="text-dim">{offer.from} wants to run this script. It opens in a terminal, where it may ask for your password. Read it first, and cancel if you're not sure.</p>
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm break-all">
             <dt className="text-dim">From</dt><dd>{offer.url}</dd>
@@ -123,10 +129,6 @@ export function App() {
             <dt className="text-dim">Command</dt><dd>{offer.command}</dd>
           </dl>
           <pre data-f tabIndex={0} className="scroll max-h-64 rounded bg-[#0a0e14] p-3 text-xs whitespace-pre-wrap">{offer.content}</pre>
-          <div className="flex justify-end gap-3">
-            <Btn data-first onClick={() => set({ offer: null })}>Cancel</Btn>
-            <Btn kind="main" onClick={() => { set({ offer: null }); attempt(api.runScript(offer.sha256)); }}>Run in terminal</Btn>
-          </div>
         </Dialog>
       )}
       {note && <div role="status" className={`fixed bottom-16 left-1/2 z-50 max-w-xl -translate-x-1/2 rounded break-words px-5 py-3 font-semibold whitespace-pre-line shadow-xl ${note.bad ? "bg-[#4a1f1c] text-[#ffd9d4]" : "bg-ink text-bg"}`}>{note.text}</div>}

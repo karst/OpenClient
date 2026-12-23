@@ -7,12 +7,14 @@ export function Btn({ kind = "", disabled, onClick, className = "", ...p }: Butt
   return <button data-f type="button" className={`btn ${kind} ${className}`} aria-disabled={disabled || undefined} onClick={disabled ? undefined : onClick} {...p} />;
 }
 
-export function Dialog({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+/** `foot` holds the buttons. They stay in view while a long text above them scrolls. */
+export function Dialog({ title, onClose, children, foot, wide }: { title: string; onClose: () => void; children: ReactNode; foot?: ReactNode; wide?: boolean }) {
   return (
-    <div className="fixed inset-0 z-40 grid place-items-center bg-black/70 p-6" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="fixed inset-0 z-40 grid grid-rows-1 place-items-center bg-black/70 p-6" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <Layer on={(a) => a === "back" && onClose()} label={title} className={`flex max-h-full w-full flex-col rounded-lg bg-panel shadow-2xl ${wide ? "max-w-4xl" : "max-w-xl"}`}>
         <h2 className="px-6 pt-5 text-xl font-bold">{title}</h2>
-        <div className="scroll flex flex-col gap-4 px-6 pt-3 pb-6">{children}</div>
+        <div className="scroll flex min-h-0 flex-col gap-4 px-6 pt-3 pb-6">{children}</div>
+        {foot && <div className="flex shrink-0 flex-wrap justify-end gap-3 border-t border-line px-6 py-4">{foot}</div>}
       </Layer>
     </div>
   );
@@ -20,12 +22,11 @@ export function Dialog({ title, onClose, children, wide }: { title: string; onCl
 
 export function Confirm({ title, yes, onYes, onClose, children }: { title: string; yes: string; onYes: () => void; onClose: () => void; children: ReactNode }) {
   return (
-    <Dialog title={title} onClose={onClose}>
+    <Dialog title={title} onClose={onClose} foot={<>
+      <Btn onClick={onClose} data-first>Cancel</Btn>
+      <Btn kind="main" onClick={() => { onYes(); onClose(); }}>{yes}</Btn>
+    </>}>
       <div className="flex flex-col gap-2 text-dim">{children}</div>
-      <div className="flex justify-end gap-3">
-        <Btn onClick={onClose} data-first>Cancel</Btn>
-        <Btn kind="main" onClick={() => { onYes(); onClose(); }}>{yes}</Btn>
-      </div>
     </Dialog>
   );
 }

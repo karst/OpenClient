@@ -98,6 +98,8 @@ pub struct BoxEntry {
     pub fetched: BTreeMap<String, Timed<Fetched>>,
     /// What you chose to back up, and what not.
     pub items: Items,
+    /// computer -> which module (Module::fingerprint) you turned on there. Empty = it's off.
+    pub modules: BTreeMap<String, Timed<String>>,
     /// For a tile that a module added. Empty = it was taken away.
     pub shortcut: Timed<Option<Shortcut>>,
 }
@@ -116,6 +118,10 @@ pub struct DeviceFile {
     pub saved_at: i64,
     pub repos: BTreeMap<String, Timed<RepoEntry>>,
     pub boxes: BTreeMap<String, BoxEntry>,
+    /// API keys, only if you switched that on for this computer. `merge` leaves them out on purpose,
+    /// so other computers never pass them on, and they're gone from the backup once you switch it off.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub keys: BTreeMap<String, Timed<String>>,
 }
 
 /// Combines what all computers know. The order doesn't matter, the result is always the same.
@@ -131,6 +137,7 @@ pub fn merge(files: &[DeviceFile]) -> DeviceFile {
             merge_map(&mut o.files, &b.files);
             merge_map(&mut o.fetched, &b.fetched);
             merge_map(&mut o.items, &b.items);
+            merge_map(&mut o.modules, &b.modules);
             o.shortcut.merge(&b.shortcut);
             o.last_played = o.last_played.max(b.last_played);
             o.installed |= b.installed;
@@ -178,7 +185,11 @@ impl Store {
 
     pub fn write(&self, d: &DeviceFile) -> R<()> {
         let text = serde_json::to_string(d).map_err(|e| self.e(e))?;
-        put(&self.0.join("devices").join(format!("{}.json", d.device.id)), text.as_bytes()).map_err(|e| self.e(e))
+        let to = self.0.join("devices").join(format!("{}.json", d.device.id));
+        put(&to, text.as_bytes()).map_err(|e| self.e(e))?;
+        #[cfg(unix)]
+        if !d.keys.is_empty() { use std::os::unix::fs::PermissionsExt; let _ = fs::set_permissions(&to, fs::Permissions::from_mode(0o600)); }
+        Ok(())
     }
 
     fn path(&self, sha: &str) -> R<PathBuf> {
