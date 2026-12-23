@@ -11,15 +11,27 @@ Each entry shows up in the module browser, where people pick the ones they want.
 
 `source` says what to install, and `module` adds its own screens. Both are optional.
 
+### Shelves
+
+The main page has three shelves: `games`, `media` (players and browsers) and `apps` (everything else). Say where yours goes:
+
+```json
+{ "id": "my-emulator", "shelf": "apps", "tiles_shelf": "games", ... }
+```
+
+`shelf` is for the app itself, and `apps` if you leave it out. `tiles_shelf` is for the tiles your module adds with `library.pin`, and `games` if you leave it out. The user can always move something to another shelf.
+
 ### A list of apps and games
 
 With `apps` you suggest other repos. They get their own list in the browser, and adding one does the same as pasting its link. So it stays when somebody removes your repo later. Only list projects that publish files OpenClient can unpack. `entries` may be empty if your repo is only a list:
 
 ```json
 "apps": [
-  { "repo": "owner/some-game", "name": "Some Game", "author": "The Some Game team", "summary": "One line of at most 60 characters", "platforms": ["windows", "linux"] }
+  { "repo": "owner/some-game", "name": "Some Game", "author": "The Some Game team", "summary": "One line of at most 60 characters", "platforms": ["windows", "linux"], "shelf": "games" }
 ]
 ```
+
+This `shelf` also counts for people who pasted the link of that repo themselves. Without it, OpenClient asks them.
 
 If the project publishes snapshots in another repo, name it in `source.develop_repo`. The "Develop versions" switch then uses it.
 

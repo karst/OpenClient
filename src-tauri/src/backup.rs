@@ -221,7 +221,7 @@ impl Core {
             }
             let mut added = false;
             for (id, r) in todo.add {
-                match self.add(&r.input, None, Some(r.title)).await {
+                match self.add(&r.input, None, Some(r.title), None).await {
                     Ok(()) => added = true,
                     Err(e) => total.skipped.push(format!("{id}: {e}")),
                 }
@@ -506,7 +506,7 @@ fn repo_entry(r: &Repo, present: bool) -> RepoEntry {
 
 fn shared(b: &AppBox) -> Shared {
     Shared {
-        favorite: b.favorite, prerelease: b.prerelease, develop_repo: b.develop_repo.clone(), auto_update: b.settings.auto_update, no_backup: b.no_backup, contained: b.contained,
+        favorite: b.favorite, prerelease: b.prerelease, develop_repo: b.develop_repo.clone(), auto_update: b.settings.auto_update, no_backup: b.no_backup, contained: b.contained, own_shelf: b.own_shelf.clone(),
         appearance: b.appearance.clone(), sgdb_id: b.sgdb_id, art: b.art_src.clone(), save_dirs: b.save_dirs.clone(),
         module_settings: b.module.as_ref().map(|m| m.settings.clone()).unwrap_or_default(),
     }
@@ -519,6 +519,7 @@ fn apply_shared(b: &mut AppBox, s: &Shared) {
     b.settings.auto_update = s.auto_update;
     b.no_backup = s.no_backup;
     b.contained = s.contained;
+    b.own_shelf = s.own_shelf.clone();
     b.appearance = s.appearance.clone();
     b.sgdb_id = s.sgdb_id;
     // Images that were cleared elsewhere. Ones without a known source (from older versions) stay.
@@ -568,6 +569,13 @@ mod tests {
         // A new computer with untouched settings takes over what's there.
         settle(&mut there, &"default".into(), None, 0);
         assert_eq!(there.value, "from b");
+    }
+
+    #[test]
+    fn your_shelf_goes_to_your_other_computers() {
+        let mut there = AppBox::default();
+        apply_shared(&mut there, &shared(&AppBox { own_shelf: Some("media".into()), ..Default::default() }));
+        assert_eq!(there.own_shelf.as_deref(), Some("media"));
     }
 
     #[test]

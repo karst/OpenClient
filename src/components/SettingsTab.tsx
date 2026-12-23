@@ -3,6 +3,7 @@ import { api, type Box, type Item, type Settings } from "../api";
 import { fields } from "../modules/ui";
 import { attempt, toast, useStore } from "../state/store";
 import { pickFolder } from "./Folders";
+import { PickShelf } from "./Shelf";
 import { Btn, Choice, Confirm, Dialog, Row, size, TextField, Toggle } from "./ui";
 
 function Develop({ box }: { box: Box }) {
@@ -104,13 +105,16 @@ export function SettingsTab({ box }: { box: Box }) {
     if (lines.some((l) => l.indexOf("=") < 1)) return toast("Environment variables look like NAME=value, one per line.", true);
     save({ env: Object.fromEntries(lines.map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)])) });
   };
+  const shelf = <Row title="Shelf" hint="Where it stands on your main page"><PickShelf value={box.on_shelf} onPick={(shelf) => attempt(api.edit(box.id, { shelf }))} /></Row>;
   if (box.shortcut) return <>
+    {shelf}
     <Layout box={box} />
     <Row title="On your main page" hint="A tile that a module added. Removing it changes nothing in the app itself."><Btn onClick={() => attempt(api.removeShortcut(box.id))}>Remove from main page</Btn></Row>
   </>;
   if (!box.source) return <p className="text-dim">This box has nothing to install, so there is nothing to set up here.</p>;
   return (
     <>
+      {shelf}
       <Row title="Update automatically" hint="Installs new versions after each check"><Toggle label="Update automatically" on={s.auto_update} onChange={(auto_update) => save({ auto_update })} /></Row>
       <Develop box={box} />
       <Row title="Download file" hint="OpenClient looks for the same kind of file in every new release">

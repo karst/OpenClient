@@ -35,6 +35,9 @@ pub struct Suggested {
     pub author: String,
     pub about: String,
     pub here: bool,
+    /// Where it goes on the main page, see shelves.rs. Empty = the list doesn't say.
+    /// None = this list is from before there were shelves, and hasn't been refreshed yet.
+    pub shelf: Option<String>,
 }
 
 /// One line in the module browser.
@@ -196,6 +199,11 @@ pub struct AppBox {
     pub data: DataDef,
     /// What goes in the backup: "folder/world" -> yes or no. Missing = not decided yet.
     pub backup_items: BTreeMap<String, Timed<bool>>,
+    /// The shelf that the side repo gives this app, and the one for its tiles. Empty = it doesn't say.
+    pub shelf: String,
+    pub tiles_shelf: String,
+    /// The shelf you chose yourself. Always wins.
+    pub own_shelf: Option<String>,
     /// Set for a tile that a module added: it starts another box with extra options.
     pub shortcut: Option<Shortcut>,
     /// When the settings last changed, so that sync knows which computer has the newest ones.
@@ -377,7 +385,7 @@ pub struct Manifest {
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
-pub struct AppHint { pub repo: String, pub name: String, pub author: String, pub summary: String, pub platforms: Vec<String> }
+pub struct AppHint { pub repo: String, pub name: String, pub author: String, pub summary: String, pub platforms: Vec<String>, pub shelf: String }
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct ManifestEntry {
@@ -394,6 +402,11 @@ pub struct ManifestEntry {
     /// "linux", "windows", "macos". Empty = everywhere.
     #[serde(default)]
     pub platforms: Vec<String>,
+    /// "games", "media" or "apps": where this app goes, and where its tiles go.
+    #[serde(default)]
+    pub shelf: String,
+    #[serde(default)]
+    pub tiles_shelf: String,
     #[serde(default)]
     pub steamgriddb: SgdbHint,
     pub source: Option<Source>,

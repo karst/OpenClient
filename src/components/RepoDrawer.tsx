@@ -1,10 +1,11 @@
 // The Gear drawer: repositories, storage locations, backup, sounds, and OpenClient itself.
 import { useRef, useState } from "react";
-import { api, type Preview, type Repo, type State } from "../api";
+import { api, type Preview, type Repo, type ShelfId, type State } from "../api";
 import { Layer } from "../input/input";
 import { attempt, toast, useStore } from "../state/store";
 import { BackupTab } from "./Backup";
 import { StorageTab } from "./Folders";
+import { PickShelf } from "./Shelf";
 import { ModuleBrowser, ModulesTab } from "./Modules";
 import { Btn, Choice, Confirm, Row, size, TextField, Toggle } from "./ui";
 
@@ -16,16 +17,17 @@ const offers = (modules: number, apps: number) => [modules && `${modules} module
 
 function AddRepo({ browse }: { browse: (repo: string) => void }) {
   const [input, setInput] = useState(""), [found, setFound] = useState<Preview | null>(null), [asset, setAsset] = useState(""), [busy, setBusy] = useState(false);
+  const [shelf, setShelf] = useState<ShelfId | null>(null);
   const box = useRef<HTMLInputElement>(null);
   const run = async (job: () => Promise<void>) => { setBusy(true); await attempt(job()); setBusy(false); };
   const look = () => run(async () => {
     setFound(null);
     const p = await api.preview(input);
     setFound(p);
-    if (p.mode === "bare") setAsset(p.suggested ?? "");
+    if (p.mode === "bare") { setAsset(p.suggested ?? ""); setShelf(p.shelf); }
   });
   const add = () => run(async () => {
-    await api.add(input, found?.mode === "bare" && asset && asset !== found.suggested ? asset : undefined);
+    await api.add(input, found?.mode === "bare" && asset && asset !== found.suggested ? asset : undefined, undefined, (found?.mode === "bare" && shelf !== found.shelf && shelf) || undefined);
     toast(`Added ${found!.title}`);
     if (found?.mode === "manifest") browse(found.id);
     setFound(null); setInput("");
@@ -43,9 +45,10 @@ function AddRepo({ browse }: { browse: (repo: string) => void }) {
         <div className="mt-3 rounded bg-raised/50 p-4">
           <p className="mb-2"><b>{found.title}</b> <span className="text-dim">newest release: {found.tag}</span></p>
           {!found.suggested && !asset && <p className="mb-2 text-warn">No file seems made for this computer. Pick one if you know which works.</p>}
+          <div className="mb-3 flex flex-wrap items-center gap-3"><span>What is it?</span><PickShelf value={shelf} onPick={setShelf} /></div>
           <div className="flex flex-wrap items-center gap-2">
             <Choice title="Which file should be downloaded?" value={asset} onPick={setAsset} options={found.assets.map((a) => ({ id: a.name, name: `${a.name} (${size(a.size)})` }))} />
-            <Btn kind="main" disabled={busy || !asset} onClick={add}>{busy ? "Adding..." : "Add"}</Btn>
+            <Btn kind="main" disabled={busy || !asset || !shelf} onClick={add}>{busy ? "Adding..." : "Add"}</Btn>
           </div>
         </div>
       )}

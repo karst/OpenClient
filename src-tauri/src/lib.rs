@@ -17,6 +17,7 @@ mod runner;
 mod secrets;
 mod find;
 mod games;
+mod shelves;
 mod shortcuts;
 mod sounds;
 mod layouts;
@@ -196,6 +197,8 @@ impl Core {
                 b.feed = e.source.as_ref().and_then(|s| s.feed.clone());
                 b.backup = e.backup.clone();
                 b.data = e.data.clone();
+                b.shelf = e.shelf.clone();
+                b.tiles_shelf = e.tiles_shelf.clone();
                 b.asset_match = e.source.as_ref().and_then(|s| s.asset_match.get(&platform_key()).or(s.asset_match.get(OS)).cloned());
                 b.look_for(e.steamgriddb.game_name.as_ref().unwrap_or(&e.name));
                 if b.sgdb_id.is_none() { b.sgdb_id = e.steamgriddb.steamgriddb_id; }
@@ -404,7 +407,7 @@ impl Core {
 
     /// Adds a repo and its boxes.
     /// `name`: what to call it, if a list of apps knows better than the name of the repo.
-    async fn add(self: &Arc<Self>, input: &str, asset: Option<String>, name: Option<String>) -> R<()> {
+    async fn add(self: &Arc<Self>, input: &str, asset: Option<String>, name: Option<String>, shelf: Option<String>) -> R<()> {
         let r = self.new_repo(input)?;
         let name = name.map(|n| short(&n, 60)).filter(|n| !n.is_empty() && *n != r.name);
         let mut repo = Repo { id: r.id(), owner: r.owner.clone(), name: r.name.clone(), git_ref: r.git_ref.clone(), mode: "bare".into(), title: r.name.clone(), error: None, entries: vec![], apps: vec![] };
@@ -426,7 +429,7 @@ impl Core {
                 source: Some(r.full()), pinned_tag: r.git_ref.clone(),
                 asset_match: asset.map(|a| repos::pattern_for(&a, &rel.tag)),
                 sgdb_name: name.unwrap_or_else(|| r.name.replace(['-', '_'], " ")),
-                latest: Some(rel), checked_at: Some(now()), added_at: now(),
+                latest: Some(rel), checked_at: Some(now()), added_at: now(), own_shelf: shelf,
                 ..Default::default()
             })?;
         }
@@ -549,12 +552,14 @@ fn has_files(dir: &std::path::Path, depth: u32) -> bool {
 fn get_state(c: St) -> R<Value> {
     let (busy, running) = (c.busy.lock().unwrap().clone(), c.running.lock().unwrap().clone());
     let copying = c.copying.lock().unwrap().clone();
-    let boxes: R<Vec<Value>> = c.db.boxes()?.into_iter().map(|b| {
-        let mut v = serde_json::to_value(&b).map_err(|e| e.to_string())?;
-        let file = b.latest.as_ref().and_then(|l| repos::file_for(&b, l)).map(|a| a.name.clone());
+    let (all, repos) = (c.db.boxes()?, c.db.repos()?);
+    let boxes: R<Vec<Value>> = all.iter().map(|b| {
+        let mut v = serde_json::to_value(b).map_err(|e| e.to_string())?;
+        v["on_shelf"] = json!(shelves::shelf_of(b, &all, &repos));
+        let file = b.latest.as_ref().and_then(|l| repos::file_for(b, l)).map(|a| a.name.clone());
         if let Some(m) = &b.module {
             let have = c.module_keys.lock().unwrap();
-            v["secrets"] = json!(m.def.secrets.iter().map(|(n, s)| json!({ "name": n, "title": s.title, "saved": have.contains_key(&Core::secret_id(&b, n)) })).collect::<Vec<_>>());
+            v["secrets"] = json!(m.def.secrets.iter().map(|(n, s)| json!({ "name": n, "title": s.title, "saved": have.contains_key(&Core::secret_id(b, n)) })).collect::<Vec<_>>());
         }
         v["played"] = json!(b.played());
         let data = c.dir(&b.id).data();
@@ -564,22 +569,22 @@ fn get_state(c: St) -> R<Value> {
         v["data_used"] = json!(has_files(&data, 5));
         v["has_files"] = json!(c.dir(&b.id).0.exists());
         v["folder"] = json!(b.installed.as_ref().map(|_| c.dir(&b.id).0));
-        v["save_folders"] = json!(c.save_folders(&b).iter().map(|f| &f.root).collect::<Vec<_>>());
+        v["save_folders"] = json!(c.save_folders(b).iter().map(|f| &f.root).collect::<Vec<_>>());
         v["files"] = json!(b.latest.as_ref().map(installable).unwrap_or_default());
-        v["has_update"] = json!(repos::has_update(&b));
+        v["has_update"] = json!(repos::has_update(b));
         v["file"] = json!(file);
         v["busy"] = json!(busy.contains(&b.id));
         v["running"] = json!(running.contains(&b.id));
         v["copying"] = json!(copying.iter().filter(|(i, _)| *i == b.id).map(|(_, p)| p).collect::<Vec<_>>());
         if let Some(m) = &b.module {
             v["module"].as_object_mut().unwrap().remove("code");
-            v["module"]["elsewhere"] = json!(c.module_elsewhere(&b));
-            v["module"]["explained"] = json!(rpc::explain(&m.def, &c.place(&b)));
+            v["module"]["elsewhere"] = json!(c.module_elsewhere(b));
+            v["module"]["explained"] = json!(rpc::explain(&m.def, &c.place(b)));
         }
         Ok(v)
     }).collect();
     Ok(json!({
-        "boxes": boxes?, "repos": c.db.repos()?, "os": OS,
+        "boxes": boxes?, "repos": repos, "os": OS,
         "keys": { "sgdb": c.key(SGDB_KEY).is_some(), "github": c.key(GITHUB_KEY).is_some() },
         "checkOnStart": c.auto_check(),
         "libraries": c.libraries(), "libraryDefault": c.default_library(),
@@ -605,6 +610,7 @@ struct Patch {
     module_settings: Option<Value>,
     no_backup: Option<bool>,
     contained: Option<bool>,
+    shelf: Option<String>,
     save_dirs: Option<std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>>,
 }
 
@@ -614,7 +620,9 @@ fn edit_box(c: St, id: String, patch: Patch) -> R<()> {
         shell_words::split(&s.args).map_err(|_| "The launch arguments have an unclosed quote.")?;
         if s.env.keys().any(|k| k.is_empty() || k.contains(['=', '\0'])) { return Err("Environment variables look like NAME=value.".into()) }
     }
+    let shelf = patch.shelf.map(|s| shelves::check(&s)).transpose()?;
     c.db.edit(&id, |b| {
+        if shelf.is_some() { b.own_shelf = shelf }
         if let Some(x) = patch.settings { b.settings = x }
         if let Some(x) = patch.appearance { b.appearance = x }
         if let Some(x) = patch.favorite { b.favorite = x }
@@ -678,12 +686,12 @@ async fn preview_repo(c: St<'_>, input: String) -> R<Value> {
     let suggested = repos::suggest(&rel.assets).map(|a| a.name.clone());
     let assets = installable(&rel);
     if assets.is_empty() { return Err(format!("Release {} has no file OpenClient can unpack (zip, tar.gz, tar.xz, AppImage or portable exe).", rel.tag)) }
-    Ok(json!({ "mode": "bare", "title": r.name, "tag": rel.tag, "assets": assets, "suggested": suggested }))
+    Ok(json!({ "mode": "bare", "title": r.name, "tag": rel.tag, "assets": assets, "suggested": suggested, "shelf": shelves::listed(&r.full(), &c.db.repos()?) }))
 }
 
 #[tauri::command]
-async fn add_repo(c: St<'_>, input: String, asset: Option<String>, name: Option<String>) -> R<()> {
-    c.add(&input, asset, name).await?;
+async fn add_repo(c: St<'_>, input: String, asset: Option<String>, name: Option<String>, shelf: Option<String>) -> R<()> {
+    c.add(&input, asset, name, shelf.map(|s| shelves::check(&s)).transpose()?).await?;
     c.sync_later(None);
     Ok(())
 }
@@ -764,6 +772,7 @@ fn suggested(m: &Manifest) -> Vec<Suggested> {
             author: if a.author.trim().is_empty() { r.owner.clone() } else { short(&a.author, 40) },
             about: short(&a.summary, 60),
             here: a.platforms.is_empty() || a.platforms.iter().any(|p| p == OS),
+            shelf: Some(a.shelf.clone()),
         })
     }).collect()
 }

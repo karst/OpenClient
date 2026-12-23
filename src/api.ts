@@ -16,6 +16,7 @@ type ModuleInfo = {
   /** Names of your other computers where you turned on exactly this module. */
   elsewhere: string[];
 };
+export type ShelfId = "games" | "media" | "apps";
 export type Box = {
   id: string; repo_id: string; kind: string; name: string; description: string; source: string | null; feed: { hosts: string[]; page: string; develop_url: string } | null; copying: string[];
   sgdb_name: string; sgdb_id: number | null;
@@ -29,6 +30,8 @@ export type Box = {
   favorite: boolean; added_at: number; last_played: number | null;
   settings: Settings; appearance: Appearance; artwork: Partial<Record<ArtKind, string>>; module: ModuleInfo | null;
   has_update: boolean; busy: boolean; running: boolean;
+  /** Where it goes on the main page. null = nobody knows, so we ask. */
+  on_shelf: ShelfId | null;
 };
 /** Where an app is downloaded from, in plain words. */
 export const origin = (b: Box) => b.feed ? b.feed.hosts[0] : `github.com/${b.source}`;
@@ -52,7 +55,7 @@ export type Ask = { box: string; name: string; item: Item };
 export type Backup = { found: boolean; repos?: number; apps?: { id: string; name: string; playtime: number; installed: boolean; saves: number; size: number }[]; devices?: { name: string; os: string; time: number }[] };
 export type Preview =
   | { mode: "manifest"; id: string; title: string; entries: Offered[]; apps: number }
-  | { mode: "bare"; title: string; tag: string; assets: Asset[]; suggested: string | null };
+  | { mode: "bare"; title: string; tag: string; assets: Asset[]; suggested: string | null; shelf: ShelfId | null };
 export type Game = { id: number; name: string };
 export type Image = { id: number; url: string; thumb: string };
 export type Offer = { sha256: string; title: string; from: string; url: string; pinned: boolean; command: string; content: string };
@@ -67,12 +70,12 @@ export const DRIVE = "gdrive:";
 export const api = {
   state: () => invoke<State>("get_state"),
   battery: () => invoke<Battery | null>("battery"),
-  edit: (id: string, patch: { settings?: Settings; appearance?: Appearance; favorite?: boolean; module_settings?: unknown; no_backup?: boolean; contained?: boolean; save_dirs?: Box["save_dirs"] }) => invoke<void>("edit_box", { id, patch }),
+  edit: (id: string, patch: { settings?: Settings; appearance?: Appearance; favorite?: boolean; module_settings?: unknown; no_backup?: boolean; contained?: boolean; shelf?: ShelfId; save_dirs?: Box["save_dirs"] }) => invoke<void>("edit_box", { id, patch }),
   ownLayout: (id: string, on: boolean) => invoke<void>("own_layout", { id, on }),
   setCheckOnStart: (on: boolean) => invoke<void>("set_check_on_start", { on }),
   setKey: (which: "sgdb" | "github", value: string) => invoke<string>("set_key", { which, value }),
   preview: (input: string) => invoke<Preview>("preview_repo", { input }),
-  add: (input: string, asset?: string, name?: string) => invoke<void>("add_repo", { input, asset, name }),
+  add: (input: string, asset?: string, name?: string, shelf?: ShelfId) => invoke<void>("add_repo", { input, asset, name, shelf }),
   pickModule: (repo: string, id: string) => invoke<void>("pick_module", { repo, id }),
   unpickModule: (id: string) => invoke<void>("unpick_module", { id }),
   removeRepo: (id: string) => invoke<void>("remove_repo", { id }),

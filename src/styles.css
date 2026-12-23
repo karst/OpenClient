@@ -40,6 +40,14 @@ input, textarea, pre { user-select: text; }
 .card { position: relative; display: block; width: 100%; aspect-ratio: 2 / 3; overflow: hidden; background: var(--color-panel);
   box-shadow: 0 6px 16px rgb(0 0 0 / .45); transition: transform .14s ease-out, outline-color .12s; }
 .card:focus { transform: scale(1.05); outline-width: 3px; z-index: 2; }
+/* One row of covers. The padding leaves room for the focused one, which is a bit larger. */
+.shelf { display: flex; gap: 1.5rem; padding: 1.25rem 2rem 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.shelf .card { flex: none; width: clamp(150px, 13vw, 230px); transform-origin: bottom; outline: none; scroll-margin: 90px 2rem 40px; }
+/* The white edge goes inside the cover, otherwise the shelf would cut it off. */
+.shelf .card:focus::after { content: ""; position: absolute; inset: 0; z-index: 3; border: 3px solid #fff; border-radius: inherit; }
+/* The covers stand on this. */
+.ledge { height: 9px; margin: 0 1rem; border-radius: 1px 1px 3px 3px; background: linear-gradient(#46566a, #232c38 35%, #171d26); box-shadow: 0 10px 14px rgb(0 0 0 / .5); }
+
 .scroll { overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--color-line) transparent; }
 
 /* The sync icon. Its arrows point against the clock, so it turns that way. */

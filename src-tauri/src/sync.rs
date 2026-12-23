@@ -67,6 +67,7 @@ pub struct Shared {
     pub auto_update: bool,
     pub no_backup: bool,
     pub contained: Option<bool>,
+    pub own_shelf: Option<String>,
     pub appearance: Appearance,
     pub sgdb_id: Option<i64>,
     /// kind -> "https://..." (downloaded again) or "file:<sha>.png" (your own image, which is backed up)

@@ -26,6 +26,7 @@ fn take_over(own: &AppBox, m: &mut AppBox) {
     if m.develop_repo.is_empty() { m.develop_repo = own.develop_repo.clone(); }
     m.no_backup |= own.no_backup;
     m.contained = m.contained.or(own.contained);
+    if m.own_shelf.is_none() { m.own_shelf = own.own_shelf.clone(); }
     m.appearance = own.appearance.clone();
     m.added_at = own.added_at;
     m.last_played = m.last_played.max(own.last_played);
@@ -154,9 +155,11 @@ mod tests {
         own.playtime = [("pc".to_string(), 500), ("deck".into(), 20)].into();
         own.favorite = true;
         own.settings.args = "--big".into();
+        own.own_shelf = Some("media".into());
         own.installed = Some(Installed { version: "1".into(), asset: String::new(), sha256: String::new(), verified: true, executable: None, develop: false });
         let mut m = AppBox { name: "Module".into(), playtime: [("pc".to_string(), 60)].into(), ..b("m--p", "m", "p/p") };
         take_over(&own, &mut m);
+        assert_eq!(m.own_shelf.as_deref(), Some("media"));
         assert_eq!((m.played(), m.favorite, m.settings.args.as_str(), m.name.as_str(), m.installed.is_some()), (520, true, "--big", "Module", true));
     }
 }

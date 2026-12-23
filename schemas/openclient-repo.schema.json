@@ -64,6 +64,10 @@
               ]
             },
             "description": "Leave out for all systems"
+          },
+          "shelf": {
+            "$ref": "#/$defs/shelf",
+            "description": "Where it goes. Without it, the user is asked."
           }
         }
       }
@@ -369,6 +373,14 @@
               }
             }
           }
+        },
+        "shelf": {
+          "$ref": "#/$defs/shelf",
+          "description": "Where the app goes. Leave out for apps."
+        },
+        "tiles_shelf": {
+          "$ref": "#/$defs/shelf",
+          "description": "Where the tiles go that the module adds. Leave out for games."
         }
       }
     },
@@ -494,6 +506,14 @@
       "items": {
         "type": "string"
       }
+    },
+    "shelf": {
+      "enum": [
+        "games",
+        "media",
+        "apps"
+      ],
+      "description": "A shelf on the main page. media is for players and browsers."
     }
   }
 }

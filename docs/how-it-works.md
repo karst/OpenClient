@@ -75,6 +75,18 @@ Google Drive can also work without such an app, because Google has none for Linu
 
 Google wants every app to have its own ID, and doesn't allow that ID in open-source code. The official builds get it from two GitHub secrets, `OPENCLIENT_GOOGLE_ID` and `OPENCLIENT_GOOGLE_SECRET`. Building OpenClient yourself? Then make a *Desktop app* ID in the Google Cloud console and set those two variables before you build. Without them, the button isn't there and everything else works.
 
+## Which shelf something goes on
+
+`shelf_of` in `shelves.rs` goes down a list and stops at the first answer:
+
+1. What you chose yourself.
+2. For a tile inside an app, like one Minecraft instance: what the app's side repo says about its tiles. Otherwise Games.
+3. What the side repo says about the app.
+4. What a list of suggested apps in any of your side repos says.
+5. Came from a side repo? Then Apps.
+
+No answer means nobody knows, and then the main page asks you. (`SortShelves` in `Shelf.tsx`)
+
 ## Controller layouts through Steam
 
 Steam ties a controller layout to an entry in its library. Start everything from OpenClient, and it all shares OpenClient's layout. With *Own controller layout* on, an app gets its own entry. OpenClient asks Steam to add it (`steam://addnonsteamgame`, what SteamOS's own "Add to Steam" does), reads which number it got, and asks for that layout while you play (`steam://forceinputappid/<number>`, and `0` afterwards). For this it only reads Steam's files. The entry also works by itself: it starts OpenClient with `--play <app>`, which closes again when you're done. (`layouts.rs`)
@@ -96,6 +108,7 @@ GitHub puts a build number inside the program (`OPENCLIENT_BUILD`). `updater.rs`
 | `src-tauri/src/runner.rs` | Starting programs, Wine and Proton |
 | `src-tauri/src/library.rs` | Storage locations, and moving apps |
 | `src-tauri/src/shortcuts.rs` | Tiles that modules add |
+| `src-tauri/src/shelves.rs` | Which shelf something goes on |
 | `src-tauri/src/twins.rs` | Merges two boxes of the same app |
 | `src-tauri/src/sync.rs` | Comparing and merging backups |
 | `src-tauri/src/cloud.rs` | Getting a cloud app |

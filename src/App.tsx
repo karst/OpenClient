@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, fileUrl, standalone, type Box } from "./api";
-import { BoxCard } from "./components/BoxCard";
+import { Shelf, SortShelves } from "./components/Shelf";
 import { BoxModal } from "./components/BoxModal";
 import { PromptBar } from "./components/PromptBar";
 import { SetupBackup } from "./components/Backup";
@@ -12,6 +12,7 @@ import { Layer, useInput, type Action } from "./input/input";
 import { LikeElsewhere } from "./components/Modules";
 import { ModuleHost } from "./modules/ModuleHost";
 import { InstallWhere } from "./components/Folders";
+import { onShelves } from "./state/shelves";
 import { attempt, connect, set, toast, useStore } from "./state/store";
 
 const SORTS = ["Name", "Last played", "Recently added", "Most played"] as const;
@@ -20,7 +21,7 @@ const MATCH: Record<Filter, (b: Box) => boolean> = {
 };
 
 export function App() {
-  const { data, toast: note, offer, question, install, failed } = useStore();
+  const { data, toast: note, offer, question, install, failed, syncing } = useStore();
   const mode = useInput();
   const [query, setQuery] = useState(""), [filter, setFilter] = useState<Filter>("ALL"), [sort, setSort] = useState(0);
   const [gear, setGear] = useState<GearTab | null>(null), [restore, setRestore] = useState(false), [openBox, setOpenBox] = useState<{ id: string; tab: string } | null>(null), [focused, setFocused] = useState<string | null>(null);
@@ -41,6 +42,9 @@ export function App() {
       .sort((a, b) => (sort === 1 ? (b.last_played ?? 0) - (a.last_played ?? 0) : sort === 2 ? b.added_at - a.added_at : sort === 3 ? b.played - a.played : 0) || a.name.localeCompare(b.name));
   }, [data, query, filter, sort]);
 
+  const shelves = useMemo(() => onShelves(boxes), [boxes]);
+  const first = boxes.some((b) => b.id === focused) ? focused! : shelves[0]?.boxes[0].id;
+
   if (!data) return null;
   const current = data.boxes.find((b) => b.id === focused);
   const open = (tab: string) => current && setOpenBox({ id: current.id, tab });
@@ -57,13 +61,15 @@ export function App() {
   const ask = playing ? undefined : data.backup.last?.ask?.find((a) => !later.includes(a.box + a.item.id) && data.boxes.some((b) => b.id === a.box));
   const answer = (on: boolean) => ask && attempt(api.backupChoose(ask.box, ask.item.id, on));
   const same = data.boxes.filter((b) => b.module?.elsewhere.length);
+  // Not while syncing: a backup may be about to tell us.
+  const unsorted = syncing ? [] : data.boxes.filter((b) => !b.on_shelf && !standalone(b) && !later.includes(b.id));
   const shown = openBox && data.boxes.find((b) => b.id === openBox.id);
   return (
     <>
       {current?.artwork.hero && <img src={fileUrl(current.artwork.hero)} alt="" className="absolute inset-x-0 top-0 h-3/5 w-full object-cover opacity-25 [mask-image:linear-gradient(#000,transparent)]" />}
       <Layer on={act} className="relative flex h-full flex-col">
         <TopBar {...{ query, setQuery, filter, setFilter }} openGear={setGear} />
-        <main className="scroll flex-1 px-8 py-4">
+        <main className="scroll flex-1 py-4">
           {data.boxes.every(standalone) ? (
             <div className="grid h-full place-content-center justify-items-center gap-4 text-center">
               <h1 className="text-3xl font-extrabold">Nothing here yet</h1>
@@ -74,9 +80,7 @@ export function App() {
               </div>
             </div>
           ) : boxes.length === 0 ? <p className="pt-16 text-center text-dim">{query ? `Nothing matches "${query}".` : "No boxes in this filter."}</p> : (
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(168px,1fr))] gap-6">
-              {boxes.map((b, i) => <BoxCard key={b.id} box={b} first={focused ? b.id === focused : i === 0} onFocus={() => setFocused(b.id)} onOpen={() => setOpenBox({ id: b.id, tab: "overview" })} />)}
-            </div>
+            shelves.map((s) => <Shelf key={s.id} title={s.title} boxes={s.boxes} first={first} onFocus={setFocused} onOpen={(id) => setOpenBox({ id, tab: "overview" })} />)
           )}
         </main>
         <PromptBar mode={mode} sort={SORTS[sort]} onAction={act} onSelect={() => (document.activeElement as HTMLElement | null)?.click()} />
@@ -110,6 +114,7 @@ export function App() {
         </Dialog>
       )}
       {!!same.length && !gear && !restore && !shown && !ask && !data.containedChoice && !playing && <LikeElsewhere boxes={same} />}
+      {!!unsorted.length && !same.length && !gear && !restore && !shown && !ask && !data.containedChoice && !playing && <SortShelves boxes={unsorted} onClose={() => setLater((l) => [...l, ...unsorted.map((b) => b.id)])} />}
       {installing && <InstallWhere box={installing} onClose={() => set({ install: null })} />}
       {question && (
         <Confirm title={question.title} yes={question.yes} onClose={() => question.answer(false)} onYes={() => question.answer(true)}>

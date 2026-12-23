@@ -32,8 +32,13 @@ function move(dir: Dir) {
   if (now instanceof HTMLPreElement && (dir === "down" ? now.scrollTop + now.clientHeight < now.scrollHeight - 1 : dir === "up" && now.scrollTop > 0)) {
     return now.scrollBy({ top: dir === "down" ? 80 : -80 });
   }
-  const others = all.filter((e) => e !== now);
-  const i = pickNext(now.getBoundingClientRect(), others.map((e) => e.getBoundingClientRect()), dir);
+  let others = all.filter((e) => e !== now);
+  const pick = () => pickNext(now.getBoundingClientRect(), others.map((e) => e.getBoundingClientRect()), dir);
+  // First stay in the part that scrolls. Something that scrolled out of view there comes before the bar above it.
+  const part = now.parentElement?.closest(".scroll"), everything = others;
+  if (part && (dir === "up" || dir === "down")) others = others.filter((e) => part.contains(e));
+  let i = pick();
+  if (i < 0) { others = everything; i = pick(); }
   if (i >= 0) { show(others[i]); play("move"); }
   // Nothing to go to? Then there may still be text to read above or below.
   else if (dir === "up" || dir === "down") {
