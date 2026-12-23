@@ -28,7 +28,7 @@ pub fn current() -> Option<String> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Kind { Setup, Portable, AppImage, Deb, Dmg }
+pub enum Kind { Setup, Portable, AppImage, Tar, Deb, Dmg }
 
 /// How was this copy of OpenClient installed? That decides which file we need.
 pub fn kind() -> Kind {
@@ -40,12 +40,16 @@ pub fn kind() -> Kind {
         }
         "macos" => Kind::Dmg,
         _ if std::env::var_os("APPIMAGE").is_some() => Kind::AppImage,
+        _ if std::env::current_exe().is_ok_and(|p| !by_system(&p)) => Kind::Tar,
         _ => Kind::Deb,
     }
 }
 
+/// Folders that belong to the system's own package manager. That one does the updates there.
+fn by_system(exe: &Path) -> bool { ["/usr", "/opt", "/nix", "/gnu", "/app", "/snap"].iter().any(|d| exe.starts_with(d)) }
+
 fn file_for(assets: &[Asset], kind: Kind, arch: &str) -> Option<Asset> {
-    let end = match kind { Kind::Setup => "-setup.exe", Kind::Portable => "-portable.exe", Kind::AppImage => ".appimage", Kind::Deb => ".deb", Kind::Dmg => ".dmg" };
+    let end = match kind { Kind::Setup => "-setup.exe", Kind::Portable => "-portable.exe", Kind::AppImage => ".appimage", Kind::Tar => ".tar.gz", Kind::Deb => ".deb", Kind::Dmg => ".dmg" };
     let cpu: &[&str] = if arch == "aarch64" { &["aarch64", "arm64"] } else { &["x64", "amd64", "x86_64"] };
     assets.iter().find(|a| { let n = a.name.to_lowercase(); n.ends_with(end) && cpu.iter().any(|c| n.contains(c)) }).cloned()
 }
@@ -68,6 +72,18 @@ pub fn apply(file: &Path, kind: Kind) -> R<()> {
         Kind::Portable => {
             let exe = std::env::current_exe().map_err(e)?;
             swap(file, &exe)?;
+            Command::new(&exe).spawn().map_err(e)?;
+        }
+        // Only the program is replaced. Your apps can be in the same folder.
+        Kind::Tar => {
+            let exe = std::env::current_exe().map_err(e)?;
+            let out = file.with_extension("unpacked");
+            let _ = fs::remove_dir_all(&out);
+            fs::create_dir_all(&out).map_err(e)?;
+            crate::installer::extract(file, "openclient.tar.gz", &out)?;
+            let done = swap(&out.join("OpenClient/openclient"), &exe);
+            let _ = fs::remove_dir_all(&out);
+            done?;
             Command::new(&exe).spawn().map_err(e)?;
         }
         Kind::AppImage => {
@@ -137,11 +153,12 @@ mod tests {
 
     #[test]
     fn finds_the_next_version_for_this_computer() {
-        let all = ["OpenClient_0.2.0_x64-setup.exe", "OpenClient_x64-portable.exe", "OpenClient_0.2.0_amd64.AppImage"];
+        let all = ["OpenClient_0.2.0_x64-setup.exe", "OpenClient_x64-portable.exe", "OpenClient_0.2.0_amd64.AppImage", "OpenClient_0.2.0_amd64.tar.gz"];
         let list = || vec![rel("v0.2.0-dev.9", &all), rel("v0.2.0-dev.12", &all), rel("v0.2.0-test.40", &all), rel("v0.2.0-dev.13", &all[2..])];
         let got = |now, k| newer(list(), now, k, "x86_64", false).map(|(r, a)| (r.tag, a.name));
         assert_eq!(got("v0.2.0-dev.9", Kind::Setup), Some(("v0.2.0-dev.12".into(), all[0].into())), "13 has no Windows file yet");
         assert_eq!(got("v0.2.0-dev.9", Kind::AppImage).unwrap().0, "v0.2.0-dev.13");
+        assert_eq!(got("v0.2.0-dev.9", Kind::Tar).unwrap().1, all[3]);
         assert_eq!(got("v0.2.0-dev.12", Kind::Portable), None);
         assert_eq!(got("v0.2.0", Kind::Portable), None, "a normal release is newer than its test builds");
         assert_eq!(got("v0.1.0-dev.99", Kind::Dmg), None);
@@ -149,6 +166,12 @@ mod tests {
         assert_eq!(test("v0.2.0-dev.12").as_deref(), Some("v0.2.0-test.40"));
         assert_eq!(test("v0.2.0-test.40"), None);
         assert_eq!(newer(vec![rel("v0.2.0-dev.41", &all)], "v0.2.0-test.40", Kind::Setup, "x86_64", false).unwrap().0.tag, "v0.2.0-dev.41", "back to normal builds");
+    }
+
+    #[test]
+    fn leaves_system_folders_alone() {
+        assert!(by_system(Path::new("/usr/bin/openclient")) && by_system(Path::new("/opt/openclient/openclient")));
+        assert!(!by_system(Path::new("/home/deck/OpenClient/openclient")) && !by_system(Path::new("/home/usr/openclient")));
     }
 
     #[test]

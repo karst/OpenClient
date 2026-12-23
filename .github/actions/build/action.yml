@@ -39,6 +39,7 @@ runs:
         mkdir out
         find src-tauri/target/release/bundle -type f -name 'OpenClient_*' -exec cp {} out/ \;
         if [ "$RUNNER_OS" = Windows ]; then cp src-tauri/target/release/openclient.exe out/OpenClient_x64-portable.exe; fi
+        if [ "$RUNNER_OS" = Linux ]; then scripts/tarball.sh src-tauri/target/release/openclient out; fi
         ls -lh out
     - uses: actions/upload-artifact@v7
       with:

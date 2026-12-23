@@ -11,7 +11,7 @@ Works with mouse, keyboard and controller.
 Every change is built automatically and published as a pre-release on the [Releases page](https://github.com/karst/OpenClient/releases). Take the top one:
 
 - **Windows:** the file ending in `-setup.exe` installs it. The one ending in `-portable.exe` runs without installing.
-- **Linux and Steam Deck:** the `.AppImage` runs on most systems. Make it executable first: right-click > Properties > Permissions, or `chmod +x OpenClient*.AppImage`. There's also a `.deb` for Debian and Ubuntu.
+- **Linux and Steam Deck:** the `.AppImage` runs on most systems. Make it executable first: right-click > Properties > Permissions, or `chmod +x OpenClient*.AppImage`. There's also a `.deb` for Debian and Ubuntu, and a small `.tar.gz` that you unpack anywhere and start with `./openclient`. That one uses WebKitGTK 4.1 from your system, which a Steam Deck normally doesn't have, so take the `.AppImage` on a Steam Deck.
 - **macOS:** the `.dmg` is for Apple Silicon. It can appear a while after the other files.
 
 After that, OpenClient updates itself: a button at the top appears when there's a new build.
