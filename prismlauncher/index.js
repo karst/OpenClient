@@ -321,6 +321,9 @@ async function put(c, kind, f, old) {
   await call("fs.writeText", { root: c.root, path: place(c, kind, `.index/${slug}`), text: writeIndex({ ...f, file }) });
 }
 
+/** OpenClient asks for your OK and shows where it comes from. Older versions don't have this yet. */
+const installApp = () => call("ui.install").catch(() => { throw new Error("Press Install at the top of PrismLauncher's own page."); });
+
 /** Installs something plus what it needs. Skips what's already there. */
 async function install(c, kind, source, id, done = new Set()) {
   if (done.has(`${source}${id}`)) return;
@@ -680,7 +683,7 @@ function homeTabs() {
   return [
     tab("instances", "Instances", [
       B("new", "New instance", { main: true }), B("reload", "Refresh"), ...status(),
-      ...(s.info.installed ? [] : [T("Install PrismLauncher first, with the button above.")]),
+      ...(s.info.installed ? [] : [s.info.installing ? T("Installing PrismLauncher...") : B("install", "Install PrismLauncher", { main: true })]),
       ...(s.instances.length ? [] : [T("No instances yet. Make one here, or find something under Modpacks. The first time, press Launch above and sign in to PrismLauncher with your Microsoft account.")]),
       { type: "list", id: "instance", items: s.instances.map((x) => ({ id: x.key, title: x.name, subtitle: `${loaderName(x)} · ${hours(x.played)}${x.root === "other" ? " · from your other PrismLauncher" : ""}`, action: "Play", more: [{ id: "edit", label: "Edit" }, { id: "pin", label: s.pinned.includes(x.key) ? "Remove from main page" : "Add to main page" }] })) },
     ]),
@@ -715,6 +718,7 @@ openclient.on("action", ({ id, item, value, action, tile }) => {
   switch (what) {
     // Start screen
     case "home": s.view = "home"; s.shop = null; s.error = s.note = ""; return work("Reading instances...", loadHome);
+    case "install": return work("", installApp);
     case "reload": return work("Reading instances...", loadHome);
     case "new": s.view = "new"; s.fresh = { name: "", version: "", loader: "", loaderVersion: "" }; return work("Getting the list of versions...", () => settle(s.fresh));
     case "create": return work("Making your instance...", create);

@@ -254,7 +254,7 @@ const removeCheat = (c, x) => change(c, (ini) => {
 // -b closes Dolphin when you stop the game, so you're back here right away.
 const startArgs = (path, state) => ["-b", "-e", `{roms}/${path}`, ...(state ? ["-s", `{user}/${state}`] : [])];
 async function start(path, state) {
-  if (!s.info.installed) throw new Error("Install Dolphin first, with the button at the top of its page.");
+  if (!s.info.installed) return installApp();
   if (s.info.running) throw new Error("Dolphin is already open. Close it first.");
   await tellDolphin().catch(() => {});
   await call("process.launch", { args: startArgs(path, state) });
@@ -272,6 +272,9 @@ async function backup(g, on) {
 
 // ------------------------------------------------------------------ screen
 
+/** OpenClient asks for your OK and shows where it comes from. Older versions don't have this yet. */
+const installApp = () => call("ui.install").catch(() => { throw new Error("Press Install at the top of Dolphin's own page."); });
+const setup = () => (s.info.installed ? [] : s.info.installing ? [T("Installing Dolphin...")] : [B("install", "Install Dolphin", { main: true })]);
 const LAST = (g) => `${g.name} isn't on this computer. If you don't have it anywhere else, this deletes your last copy. That can't be undone.`;
 const status = () => [...(s.busy ? [T(s.busy)] : []), ...(s.error ? [T(`⚠ ${s.error}`)] : []), ...(s.note ? [T(s.note)] : [])];
 const about = (g) => [g.kind, g.region, size(g.size), g.busy ? "copying..." : g.saved ? "in your backup" : "", g.here ? "" : "not on this computer"].filter(Boolean).join(" · ");
@@ -281,16 +284,16 @@ function homeTabs() {
   if (s.view === "game" && s.cur) return gameTabs(s.cur, true);
   if (!s.folder) return [{ id: "games", title: "Games", blocks: [
     T("Choose the folder with your GameCube and Wii games. OpenClient only reads it: nothing is moved or changed."),
-    B("folder", "Choose folder", { main: true }), ...status(),
+    B("folder", "Choose folder", { main: true }), ...setup(), ...status(),
     T("OpenClient doesn't come with games and can't download them. Use copies of discs that you own. Dolphin's website explains how to make them."),
   ] }];
   const q = s.query.toLowerCase(), shown = s.games.filter((g) => g.name.toLowerCase().includes(q) || g.path.toLowerCase().includes(q)), saved = s.games.filter((g) => g.saved);
   return [{ id: "games", title: "Games", blocks: [
-    B("reload", "Refresh"), B("folder", "Choose another folder"), B("open", "Open folder"), ...status(),
+    ...setup(), B("reload", "Refresh"), B("folder", "Choose another folder"), B("open", "Open folder"), ...status(),
     ...(s.games.length > 8 ? [{ type: "input", id: "search", label: "Search your games", value: s.query }] : []),
     ...(s.games.length ? [] : [T(`No GameCube or Wii games found in ${s.folder}.`)]),
     { type: "list", id: "game", items: shown.slice(0, 500).map((g) => ({
-      id: g.path, title: g.name, subtitle: about(g), action: g.here ? "Play" : g.busy ? "" : "Download",
+      id: g.path, title: g.name, subtitle: about(g), action: g.here ? (s.info.installed ? "Play" : "") : g.busy ? "" : "Download",
       more: g.here ? [{ id: "edit", label: "Details" }, { id: "pin", label: canPin(g) }] : g.busy ? [] : [{ id: "forget", label: "Remove from backup", confirm: LAST(g) }],
       ...(s.info.backup && g.here && !g.busy ? { on: g.saved, onLabel: "Back up" } : {}),
     })) },
@@ -306,7 +309,7 @@ function gameTabs(g, back) {
   const locked = s.info.running ? [T("Dolphin is open. Close it to change something here.")] : [];
   const texturesOn = get(c.ini, "Video_Settings", "HiresTextures") === "True";
   return [
-    tab("info", "Game", [...top, B("play", "Play", { main: true }), B("pin", canPin(c)), ...status(),
+    tab("info", "Game", [...top, ...(s.info.installed ? [B("play", "Play", { main: true })] : setup()), B("pin", canPin(c)), ...status(),
       T([`${c.kind} · ${c.region} · ${c.id}`, `${c.path} · ${size(c.size)}`].join("\n")),
       ...(s.info.backup ? [c.busy ? T("This game is being copied. You can keep using OpenClient.") : { type: "toggle", id: "backup", label: `Keep a copy in your backup (${size(c.size)})`, value: c.saved }] : [])]),
     tab("saves", "Saves", [
@@ -350,6 +353,7 @@ openclient.on("action", ({ id, item, value, action }) => {
   const [what, name, key] = id.split(":"), c = s.cur, g = s.games.find((x) => x.path === item);
   switch (what) {
     case "folder": return work("Choose a folder...", async () => { if (await call("ui.pickFolder", { name: "roms", title: "The folder with your GameCube and Wii games" })) { await loadHome(); await tellDolphin().catch(() => {}); } });
+    case "install": return work("", installApp);
     case "reload": return work("Reading your games...", loadHome);
     case "home": s.view = "home"; return work("Reading your games...", loadHome);
     case "open": return work("", () => call("ui.openFolder", { root: "roms", path: "" }));
