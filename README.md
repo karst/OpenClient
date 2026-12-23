@@ -1,7 +1,7 @@
-# OpenClient test modules
+# OpenClient modules
 
-Four modules to test [OpenClient](https://github.com/karst/OpenClient) with. In OpenClient, open the gear menu and add `karst/OpenClient@modules`.
-Then turn on what you want under **Modules** in the gear menu. It first shows what each module wants to do.
+Four modules for [OpenClient](https://github.com/karst/OpenClient). In OpenClient, open the gear menu and add `karst/OpenClient@modules`.
+Then pick the ones you want. OpenClient first shows what each module wants to do.
 
 | Module | What it does |
 |---|---|

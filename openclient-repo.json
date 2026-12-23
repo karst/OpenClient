@@ -2,12 +2,14 @@
   "$schema": "https://raw.githubusercontent.com/karst/OpenClient/main/schemas/openclient-repo.schema.json",
   "schema_version": 1,
   "id": "org.openclient.test-modules",
-  "name": "OpenClient test modules",
+  "name": "OpenClient modules",
   "entries": [
     {
       "id": "prismlauncher",
       "kind": "integration",
       "name": "PrismLauncher",
+      "author": "karst",
+      "summary": "Minecraft instances, mods, worlds, servers and more",
       "description": "Minecraft with mods. Make instances, choose versions and loaders, and manage mods, worlds, servers, screenshots and more without leaving OpenClient.",
       "steamgriddb": {
         "game_name": "PrismLauncher"
@@ -179,6 +181,8 @@
       "id": "openrct2",
       "kind": "integration",
       "name": "OpenRCT2",
+      "author": "karst",
+      "summary": "Plugins and parks for RollerCoaster Tycoon 2",
       "description": "RollerCoaster Tycoon 2, open source. Find plugins, and parks from New Element and RCTgo. You need the original game's files.",
       "steamgriddb": {
         "game_name": "OpenRCT2"
@@ -347,6 +351,8 @@
       "id": "dolphin",
       "kind": "integration",
       "name": "Dolphin",
+      "author": "karst",
+      "summary": "Your GameCube and Wii games, with saves and cheats",
       "platforms": [
         "windows",
         "linux"
@@ -506,6 +512,8 @@
       "id": "retro-sounds",
       "kind": "module",
       "name": "Retro sounds",
+      "author": "karst",
+      "summary": "8-bit menu sounds for OpenClient",
       "description": "Replaces OpenClient's menu sounds with 8-bit ones. An example of a module without code.",
       "module": {
         "permissions": [],
