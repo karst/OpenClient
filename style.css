@@ -1,0 +1,12 @@
+:root { color-scheme: dark; }
+body { margin: 0; background: #0e141b; color: #dfe3e6; font: 18px/1.6 "Motiva Sans", "Segoe UI", system-ui, sans-serif; }
+main { max-width: 760px; margin: auto; padding: 56px 24px 80px; }
+h1 { font-size: 44px; line-height: 1.1; margin: 0 0 16px; color: #fff; }
+h2 { font-size: 24px; margin: 40px 0 8px; color: #fff; }
+a { color: #59b8ff; }
+img { width: 100%; height: auto; border-radius: 8px; margin: 28px 0 8px; }
+.button { display: inline-block; background: #1a9fff; color: #00111f; font-weight: 700; padding: 12px 24px; border-radius: 4px; text-decoration: none; }
+.button:hover, .button:focus-visible { background: #59b8ff; }
+.dim, footer { color: #9aa5b1; }
+footer { margin-top: 56px; font-size: 16px; }
+li { margin: 8px 0; }
