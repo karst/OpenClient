@@ -1,5 +1,5 @@
 //! Talks to GitHub: understands repo links, reads manifests and releases,
-//! and works out which release file belongs to this computer.
+//! and works out which release file belongs to this computer. Repos on other sites are passed on to sites.rs.
 
 use crate::model::*;
 use regex::{Regex, RegexBuilder};
@@ -20,56 +20,83 @@ fn base(var: &str, real: &str) -> String {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct RepoRef {
+    /// Like "codeberg.org". None = GitHub.
+    pub host: Option<String>,
+    /// On GitLab this can be more than one folder, like "group/part".
     pub owner: String,
     pub name: String,
     pub git_ref: Option<String>,
 }
 
 impl RepoRef {
-    /// Accepts "owner/repo", "owner/repo@tag" and the GitHub links people copy from a browser.
+    /// Accepts "owner/repo", "owner/repo@tag" and the links people copy from a browser. Without a site it's GitHub.
     pub fn parse(input: &str) -> R<Self> {
-        let bad = || "That doesn't look like a GitHub repo. Use owner/repo or a github.com link.".to_string();
+        let bad = || "That doesn't look like a repo. Use a link to the project, or owner/repo for GitHub.".to_string();
         let s = input.trim();
         let low = s.to_lowercase();
-        let mut path = s;
-        for p in ["https://github.com/", "http://github.com/", "https://www.github.com/", "github.com/", "git@github.com:"] {
-            if low.starts_with(p) {
-                path = &s[p.len()..];
-                break;
+        let mut path = low.starts_with("git@github.com:").then(|| &s["git@github.com:".len()..]);
+        let mut host = None;
+        if path.is_none() {
+            let rest = ["https://", "http://"].iter().find_map(|p| low.starts_with(p).then(|| &s[p.len()..]));
+            let first = rest.unwrap_or(s).split('/').next().unwrap_or("");
+            // Names of people on GitHub have no dots, so "codeberg.org/someone/game" is a link without https.
+            if rest.is_some() || (first.contains('.') && rest.unwrap_or(s).split('/').filter(|p| !p.is_empty()).count() > 2) {
+                let h = first.to_lowercase();
+                path = Some(rest.unwrap_or(s)[first.len()..].trim_start_matches('/'));
+                if !["github.com", "www.github.com"].contains(&h.as_str()) { host = Some(h); }
             }
         }
-        if path.contains("://") {
-            return Err(bad());
-        }
+        let path = path.unwrap_or(s);
+        if path.contains("://") || host.as_deref().is_some_and(|h| !good_host(h)) { return Err(bad()) }
         let path = path.split(['?', '#']).next().unwrap_or("").trim_matches('/');
         // A branch may contain slashes, so take everything after the "@".
         let (path, at) = path.split_once('@').map_or((path, None), |(p, r)| (p, Some(r)));
-        let mut parts = path.splitn(4, '/');
-        let owner = parts.next().unwrap_or("");
-        let name = parts.next().ok_or_else(bad)?;
-        let name = name.strip_suffix(".git").unwrap_or(name);
-        let in_link = match (parts.next(), parts.next()) {
-            (Some("tree"), r) => r,
-            (Some("releases"), Some(r)) => r.strip_prefix("tag/"),
-            _ => None,
+        let parts: Vec<&str> = path.split('/').collect();
+        // Where the name of the project ends and the page inside it starts. GitLab puts "-" there.
+        const PAGES: [&str; 14] = ["releases", "src", "tree", "blob", "raw", "issues", "pulls", "wiki", "commits", "tags", "branches", "actions", "packages", "activity"];
+        let end = match (&host, parts.iter().position(|p| *p == "-")) {
+            (Some(_), Some(n)) => n,
+            (Some(_), None) => parts.iter().skip(2).position(|p| PAGES.contains(p)).map_or(parts.len(), |n| n + 2),
+            (None, _) => 2,
         };
+        if end < 2 || parts.len() < 2 { return Err(bad()) }
+        let (owner, name) = (parts[..end - 1].join("/"), parts[end - 1]);
+        let name = name.strip_suffix(".git").unwrap_or(name);
+        let page = parts[end..].join("/");
+        let page = page.strip_prefix("-/").unwrap_or(&page);
+        let in_link = ["tree/", "releases/tag/", "src/branch/", "src/tag/"].iter().find_map(|p| page.strip_prefix(p))
+            .or_else(|| page.strip_prefix("releases/").filter(|r| host.is_some() && !r.contains('/') && *r != "latest"));
         let git_ref = at.or(in_link);
         let ok = |s: &str| !s.is_empty() && s != "." && s != ".." && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
         let ok_ref = git_ref.is_none_or(|r| {
             !r.is_empty() && !r.contains("..") && r.chars().all(|c| c.is_ascii_alphanumeric() || "-_./+".contains(c))
         });
-        if !ok(owner) || !ok(name) || !ok_ref {
+        if !owner.split('/').all(ok) || !ok(name) || !ok_ref {
             return Err(bad());
         }
-        Ok(Self { owner: owner.into(), name: name.into(), git_ref: git_ref.map(Into::into) })
+        Ok(Self { host, owner, name: name.into(), git_ref: git_ref.map(Into::into) })
     }
 
+    /// The names of people on GitHub have no "_", so "git_" can never be one of those.
     pub fn id(&self) -> String {
-        format!("{}--{}", slug(&self.owner), slug(&self.name))
+        let id = format!("{}--{}", slug(&self.owner), slug(&self.name));
+        match &self.host { None => id, Some(h) => format!("git_{}_{id}", slug(h)) }
     }
+    /// "owner/repo" for GitHub, and the whole link for other sites. `parse` understands both.
     pub fn full(&self) -> String {
-        format!("{}/{}", self.owner, self.name)
+        let path = format!("{}/{}", self.owner, self.name);
+        match &self.host { None => path, Some(h) => format!("{}/{path}", crate::sites::web(h)) }
     }
+    pub fn site(&self) -> &str { self.host.as_deref().unwrap_or("GitHub") }
+    /// The same, with the version it should stay on: "owner/repo@v1".
+    pub fn input(&self) -> String { format!("{}{}", self.full(), self.git_ref.as_ref().map(|g| format!("@{g}")).unwrap_or_default()) }
+}
+
+/// "codeberg.org" or "git.example.org:3000"
+fn good_host(h: &str) -> bool {
+    let (name, port) = h.split_once(':').map_or((h, None), |(n, p)| (n, Some(p)));
+    name.contains('.') && name.split('.').all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+        && port.is_none_or(|p| p.parse::<u16>().is_ok_and(|p| p > 0))
 }
 
 /// Ids become folder names, so only keep characters that are safe on every system.
@@ -82,16 +109,19 @@ pub struct GitHub<'a> {
     pub token: Option<String>,
 }
 
+/// Forgejo and Gitea use the same shape.
 #[derive(Deserialize)]
-struct ApiRelease {
+pub struct ApiRelease {
     tag_name: String,
+    #[serde(default)]
     html_url: String,
     #[serde(default)]
-    draft: bool,
+    pub draft: bool,
     #[serde(default)]
     prerelease: bool,
     #[serde(default)]
     published_at: Option<String>,
+    #[serde(default)]
     assets: Vec<ApiAsset>,
 }
 #[derive(Deserialize)]
@@ -139,6 +169,8 @@ impl GitHub<'_> {
 
     /// The newest release (or the pinned one). None = the repo has no releases.
     pub async fn release(&self, repo: &str, tag: Option<&str>) -> R<Option<Release>> {
+        let r = RepoRef::parse(repo)?;
+        if r.host.is_some() { return match tag { Some(t) => crate::sites::tagged(self.http, &r, t).await, None => crate::sites::latest(self.http, &r).await } }
         if let Some(t) = tag {
             return Ok(self.api::<ApiRelease>(&format!("/repos/{repo}/releases/tags/{t}")).await?.map(Into::into));
         }
@@ -155,6 +187,8 @@ impl GitHub<'_> {
 
     /// All recent releases, also the test versions, newest first. None = the repo doesn't exist.
     pub async fn list(&self, repo: &str) -> R<Option<Vec<Release>>> {
+        let r = RepoRef::parse(repo)?;
+        if r.host.is_some() { return crate::sites::releases(self.http, &r).await }
         let all = self.api::<Vec<ApiRelease>>(&format!("/repos/{repo}/releases?per_page=30")).await?;
         Ok(all.map(|v| {
             let mut v: Vec<Release> = v.into_iter().filter(|r| !r.draft).map(Into::into).collect();
@@ -168,9 +202,9 @@ impl GitHub<'_> {
         if let Some(f) = &b.feed { return self.from_feed(f, b.prerelease).await.map(Some) }
         let Some(src) = &b.source else { return Ok(None) };
         if !b.prerelease || b.pinned_tag.is_some() { return self.release(src, b.pinned_tag.as_deref()).await }
-        let mut all = self.list(src).await?.ok_or_else(|| format!("GitHub can't find {src}."))?;
+        let mut all = self.list(src).await?.ok_or_else(|| format!("Can't find {src}."))?;
         if !b.develop_repo.is_empty() {
-            let more = self.list(&b.develop_repo).await?.ok_or_else(|| format!("GitHub can't find {}, the repo for develop versions.", b.develop_repo))?;
+            let more = self.list(&b.develop_repo).await?.ok_or_else(|| format!("Can't find {}, the repo for develop versions.", b.develop_repo))?;
             all.extend(more.into_iter().map(|r| Release { prerelease: true, ..r }));
             all.sort_by(|a, b| b.date.cmp(&a.date));
         }
@@ -198,7 +232,7 @@ impl GitHub<'_> {
             let name = format!("{src}{end}");
             if self.list(&name).await?.is_some_and(|v| !v.is_empty()) { return Ok(name) }
         }
-        Err(format!("{src} has no develop versions among its GitHub releases. If the project keeps them in another repo, fill that in below the switch."))
+        Err(format!("{src} has no develop versions among its releases. If the project keeps them in another repo, fill that in below the switch."))
     }
 
     /// Reads one file from the repo. None = the file isn't there.
@@ -207,6 +241,7 @@ impl GitHub<'_> {
     }
 
     pub async fn bytes(&self, r: &RepoRef, path: &str) -> R<Option<Vec<u8>>> {
+        if r.host.is_some() { return crate::sites::bytes(self.http, r, path).await }
         let url = format!("{}/{}/{}/{path}",
             base("OPENCLIENT_GITHUB_RAW", "https://raw.githubusercontent.com"), r.full(), r.git_ref.as_deref().unwrap_or("HEAD"));
         let res = self.http.get(url).timeout(std::time::Duration::from_secs(20)).send().await.map_err(net)?;
@@ -453,9 +488,38 @@ mod tests {
         assert_eq!(RepoRef::parse("a/b@feature/x").unwrap().git_ref.as_deref(), Some("feature/x"));
         assert_eq!(RepoRef::parse("https://github.com/a/b/tree/dev/one").unwrap().git_ref.as_deref(), Some("dev/one"));
         assert_eq!(RepoRef::parse("https://github.com/a/b/releases/tag/v1").unwrap().git_ref.as_deref(), Some("v1"));
-        for s in ["", "abc", "https://gitlab.com/a/b", "../..", "a/..", "a/b@../../x", "a b/c"] {
+        for s in ["", "abc", "../..", "a/..", "a/b@../../x", "a b/c"] {
             assert!(RepoRef::parse(s).is_err(), "{s}");
         }
+    }
+
+    #[test]
+    fn reads_links_of_other_sites() {
+        let read = |s: &str| { let r = RepoRef::parse(s).unwrap_or_else(|e| panic!("{s}: {e}")); (r.full(), r.git_ref) };
+        for (s, full, at) in [
+            ("https://git.ryujinx.app/projects/Ryubing", "https://git.ryujinx.app/projects/Ryubing", None),
+            ("https://Codeberg.org/dnkl/foot/releases", "https://codeberg.org/dnkl/foot", None),
+            ("codeberg.org/dnkl/foot.git", "https://codeberg.org/dnkl/foot", None),
+            ("http://codeberg.org/dnkl/foot", "https://codeberg.org/dnkl/foot", None),
+            ("https://codeberg.org/a/b/releases/tag/v1.2", "https://codeberg.org/a/b", Some("v1.2")),
+            ("https://codeberg.org/a/b/src/branch/dev/one", "https://codeberg.org/a/b", Some("dev/one")),
+            ("https://codeberg.org/a/b@v3", "https://codeberg.org/a/b", Some("v3")),
+            ("https://gitlab.com/group/part/game", "https://gitlab.com/group/part/game", None),
+            ("https://gitlab.com/group/part/game/-/releases", "https://gitlab.com/group/part/game", None),
+            ("https://gitlab.com/group/part/game/-/releases/v2?x=1", "https://gitlab.com/group/part/game", Some("v2")),
+            ("https://gitlab.com/a/b/-/tree/main", "https://gitlab.com/a/b", Some("main")),
+            ("https://git.example.org:3000/a/b", "https://git.example.org:3000/a/b", None),
+        ] {
+            assert_eq!(read(s), (full.to_string(), at.map(str::to_string)), "{s}");
+            assert_eq!(read(full).0, full, "what we store can be read back");
+        }
+        for s in ["https://codeberg.org/a", "https://localhost/a/b", "https://me:pw@codeberg.org/a/b", "https://codeberg.org/a/../b", "https://co deberg.org/a/b", "ftp://codeberg.org/a/b", "https://x.org:99999/a/b", "local:My Game"] {
+            assert!(RepoRef::parse(s).is_err(), "{s}");
+        }
+        let id = |s: &str| RepoRef::parse(s).unwrap().id();
+        assert_eq!(id("Big/Kart"), "big--kart", "what's stored now stays the same");
+        assert_eq!(id("https://codeberg.org/Big/Kart"), "git_codeberg-org_big--kart");
+        assert!(!crate::sync::belongs(&id("https://codeberg.org/Big/Kart"), &id("git-codeberg-org/Big")));
     }
 
     #[test]

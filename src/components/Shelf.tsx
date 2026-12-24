@@ -1,6 +1,6 @@
 // The shelves on the main page, and the ways to choose one.
 import { useEffect, useRef, useState } from "react";
-import { api, type Box, type ShelfId } from "../api";
+import { api, origin, type Box, type ShelfId } from "../api";
 import { SHELVES } from "../state/shelves";
 import { attempt } from "../state/store";
 import { BoxCard } from "./BoxCard";
@@ -66,7 +66,7 @@ export function SortShelves({ boxes, onClose }: { boxes: Box[]; onClose: () => v
       <Btn kind="main" disabled={busy} onClick={save}>Done</Btn>
     </>}>
       <p className="text-dim">Your main page has shelves now. You added {boxes.length === 1 ? "this one" : "these"} yourself, so OpenClient doesn't know what {boxes.length === 1 ? "it is" : "they are"}. You can always change it in the settings of a tile.</p>
-      <div>{boxes.map((b) => <Row key={b.id} title={b.name} hint={b.source}><PickShelf label={`Shelf for ${b.name}`} value={picked[b.id] ?? "games"} onPick={(s) => setPicked((p) => ({ ...p, [b.id]: s }))} /></Row>)}</div>
+      <div>{boxes.map((b) => <Row key={b.id} title={b.name} hint={origin(b)}><PickShelf label={`Shelf for ${b.name}`} value={picked[b.id] ?? "games"} onPick={(s) => setPicked((p) => ({ ...p, [b.id]: s }))} /></Row>)}</div>
     </Dialog>
   );
 }

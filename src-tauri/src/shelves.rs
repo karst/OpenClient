@@ -39,7 +39,7 @@ mod tests {
     fn app(id: &str, repo: &str, source: &str) -> AppBox { AppBox { id: id.into(), repo_id: repo.into(), source: Some(source.into()), ..Default::default() } }
     fn list(apps: &[(&str, &str)]) -> Vec<Repo> {
         let apps = apps.iter().map(|(r, s)| Suggested { repo: r.to_string(), shelf: Some(s.to_string()), ..Default::default() }).collect();
-        vec![Repo { id: "m".into(), owner: "me".into(), name: "mods".into(), git_ref: None, mode: "manifest".into(), title: String::new(), error: None, entries: vec![], apps }]
+        vec![Repo { id: "m".into(), host: None, owner: "me".into(), name: "mods".into(), git_ref: None, mode: "manifest".into(), title: String::new(), error: None, entries: vec![], apps }]
     }
 
     #[test]

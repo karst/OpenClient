@@ -1,6 +1,6 @@
 // The Modules tab in the settings: everything about turning modules on and off, in one place.
 import { useState, type ReactNode } from "react";
-import { api, standalone, type Box, type State, type Suggested } from "../api";
+import { api, fullName, standalone, type Box, type State, type Suggested } from "../api";
 import { Blocks, Secret } from "../modules/Blocks";
 import { attempt, set, toast, useStore } from "../state/store";
 import { ModuleSettings } from "./SettingsTab";
@@ -48,8 +48,8 @@ const hasSettings = (b: Box) => !!b.secrets?.length || Object.keys((b.module!.de
 const offersAny = (r: State["repos"][number]) => r.entries.length + r.apps.length > 0;
 /** Do you have this repo already, by itself or through a module? */
 const hasApp = (data: State, a: Suggested) => {
-  const name = a.repo.toLowerCase(), full = (r: State["repos"][number]) => `${r.owner}/${r.name}${r.git_ref ? `@${r.git_ref}` : ""}`.toLowerCase();
-  return data.repos.some((r) => full(r) === name) || data.boxes.some((b) => !b.pinned_tag && b.source?.toLowerCase() === name);
+  const name = a.repo.toLowerCase();
+  return data.repos.some((r) => fullName(r).toLowerCase() === name) || data.boxes.some((b) => !b.pinned_tag && b.source?.toLowerCase() === name);
 };
 
 /** Everything your side repos offer. You pick what you want, the rest stays out of the way. */

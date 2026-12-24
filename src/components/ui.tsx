@@ -98,3 +98,6 @@ export const Gear = () => (
 );
 
 export const size = (n: number) => (n > 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n > 1e6 ? `${(n / 1e6).toFixed(0)} MB` : `${Math.ceil(n / 1e3)} kB`);
+
+/** GitLab doesn't tell how large a download is. */
+export const fileName = (a: { name: string; size: number }) => (a.size ? `${a.name} (${size(a.size)})` : a.name);

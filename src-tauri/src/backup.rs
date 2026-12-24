@@ -565,7 +565,7 @@ pub fn inspect(folder: &Path) -> R<Value> {
 }
 
 fn repo_entry(r: &Repo, present: bool) -> RepoEntry {
-    RepoEntry { input: format!("{}/{}{}", r.owner, r.name, r.git_ref.as_ref().map(|g| format!("@{g}")).unwrap_or_default()), title: r.title.clone(), present }
+    RepoEntry { input: r.reference().input(), title: r.title.clone(), present }
 }
 
 fn shared(b: &AppBox) -> Shared {

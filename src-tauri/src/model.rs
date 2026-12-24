@@ -6,10 +6,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-/// A GitHub repository the user added with the Gear drawer.
+/// A repository the user added with the Gear drawer.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Repo {
     pub id: String,
+    /// Which site it's on. None = GitHub.
+    #[serde(default)]
+    pub host: Option<String>,
     pub owner: String,
     pub name: String,
     pub git_ref: Option<String>,
@@ -25,11 +28,21 @@ pub struct Repo {
     pub apps: Vec<Suggested>,
 }
 
+impl Repo {
+    /// A new one, for the UI to fill in further.
+    pub fn new(r: &crate::repos::RepoRef, title: &str) -> Self {
+        Self { id: r.id(), host: r.host.clone(), owner: r.owner.clone(), name: r.name.clone(), git_ref: r.git_ref.clone(), mode: "bare".into(), title: title.into(), error: None, entries: vec![], apps: vec![] }
+    }
+    pub fn reference(&self) -> crate::repos::RepoRef {
+        crate::repos::RepoRef { host: self.host.clone(), owner: self.owner.clone(), name: self.name.clone(), git_ref: self.git_ref.clone() }
+    }
+}
+
 /// An app or game in the browser. OpenClient has no list of its own, these come from side repos.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Suggested {
-    /// "owner/repo", or "owner/repo@version"
+    /// "owner/repo" or a whole link, maybe with "@version" behind it
     pub repo: String,
     pub name: String,
     pub author: String,
@@ -144,7 +157,7 @@ pub struct AppBox {
     pub kind: String,
     pub name: String,
     pub description: String,
-    /// "owner/name" of the repo whose releases we install. None = nothing to install.
+    /// The repo whose releases we install: "owner/name", or a whole link if it isn't on GitHub. None = nothing to install.
     pub source: Option<String>,
     /// Where the project publishes its versions, if that isn't GitHub.
     pub feed: Option<Feed>,

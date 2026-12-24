@@ -1,0 +1,272 @@
+//! Git sites other than GitHub, like Codeberg, GitLab, or a server that a project runs itself.
+//! There are two kinds: Forgejo and Gitea speak one language, and GitLab another. Both are translated here
+//! to the same `Release` that GitHub gives, so the rest of OpenClient doesn't notice the difference.
+//!
+//! Some sites have a filter against bots. OpenClient always says who it is and never works around such a filter.
+
+use crate::{model::*, repos::{net, ApiRelease, RepoRef}, R};
+use reqwest::{Client, StatusCode};
+use serde::{de::DeserializeOwned, Deserialize};
+use std::{collections::HashMap, sync::{LazyLock, Mutex}, time::Duration};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kind { Forgejo, GitLab }
+
+/// What we found out about each site. Only until OpenClient closes: a project can move its server to other software.
+static KINDS: LazyLock<Mutex<HashMap<String, Kind>>> = LazyLock::new(|| Mutex::new([("codeberg.org", Kind::Forgejo), ("gitea.com", Kind::Forgejo), ("gitlab.com", Kind::GitLab)].map(|(h, k)| (h.to_string(), k)).into()));
+
+/// Always https. Only debug builds may talk to a test server on this computer.
+fn local(host: &str) -> bool { cfg!(debug_assertions) && host.starts_with("127.0.0.1:") }
+pub fn web(host: &str) -> String { format!("{}://{host}", if local(host) { "http" } else { "https" }) }
+
+fn enc(s: &str) -> String {
+    s.bytes().map(|c| if c.is_ascii_alphanumeric() || b"-_.~".contains(&c) { (c as char).to_string() } else { format!("%{c:02X}") }).collect()
+}
+
+fn blocked(host: &str) -> String {
+    format!("{host} doesn't let OpenClient in. It probably has a filter against bots, and OpenClient doesn't work around those. You can still download the project from its own page.")
+}
+
+struct Answer { status: StatusCode, html: bool, body: reqwest::Response }
+
+async fn get(http: &Client, url: &str) -> R<Answer> {
+    let body = http.get(url).header("Accept", "application/json, */*;q=0.5").timeout(Duration::from_secs(20)).send().await.map_err(net)?;
+    let html = body.headers().get("content-type").and_then(|v| v.to_str().ok()).is_some_and(|t| t.starts_with("text/html"));
+    Ok(Answer { status: body.status(), html, body })
+}
+
+/// None = it isn't there.
+async fn json<T: DeserializeOwned>(http: &Client, host: &str, url: &str) -> R<Option<T>> {
+    let a = get(http, url).await?;
+    match a.status {
+        StatusCode::NOT_FOUND => Ok(None),
+        StatusCode::TOO_MANY_REQUESTS if !a.html => Err(format!("{host} asks to slow down. Try again later.")),
+        // A web page where data should be: that's a filter, or a page to sign in.
+        s if a.html || (s == StatusCode::SERVICE_UNAVAILABLE) => Err(blocked(host)),
+        StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED => Err(format!("{host} doesn't show this to visitors. OpenClient only works with public projects there.")),
+        s if !s.is_success() => Err(format!("{host} answered with error {s}.")),
+        _ => a.body.json().await.map(Some).map_err(|_| format!("{host} sent something that OpenClient doesn't understand.")),
+    }
+}
+
+async fn kind(http: &Client, host: &str) -> R<Kind> {
+    if let Some(k) = KINDS.lock().unwrap().get(host) { return Ok(*k) }
+    let shut = |a: &Answer| [403, 429, 503].contains(&a.status.as_u16());
+    let forgejo = get(http, &format!("{}/api/v1/version", web(host))).await?;
+    let mut refused = shut(&forgejo);
+    let mut found = None;
+    if forgejo.status.is_success() && !forgejo.html && forgejo.body.json::<serde_json::Value>().await.is_ok_and(|v| v["version"].is_string()) { found = Some(Kind::Forgejo); }
+    if found.is_none() {
+        let gitlab = get(http, &format!("{}/api/v4/projects?per_page=1&simple=true", web(host))).await?;
+        refused |= shut(&gitlab);
+        if gitlab.status.is_success() && !gitlab.html && gitlab.body.json::<serde_json::Value>().await.is_ok_and(|v| v.is_array()) { found = Some(Kind::GitLab); }
+    }
+    let k = found.ok_or_else(|| if refused { blocked(host) } else { format!("OpenClient doesn't know what kind of site {host} is. It works with GitHub, GitLab, Forgejo (like Codeberg) and Gitea.") })?;
+    KINDS.lock().unwrap().insert(host.into(), k);
+    Ok(k)
+}
+
+#[derive(Deserialize)]
+struct LabRelease {
+    tag_name: String,
+    #[serde(default)]
+    released_at: Option<String>,
+    #[serde(default)]
+    upcoming_release: bool,
+    #[serde(default)]
+    assets: LabAssets,
+    #[serde(default, rename = "_links")]
+    links: LabSelf,
+}
+#[derive(Default, Deserialize)]
+struct LabAssets { #[serde(default)] links: Vec<LabLink> }
+#[derive(Default, Deserialize)]
+struct LabSelf { #[serde(default, rename = "self")] page: String }
+#[derive(Deserialize)]
+struct LabLink { name: String, url: String, #[serde(default)] direct_asset_url: Option<String> }
+
+/// On GitLab a download can be called "Windows version". Then the link itself tells what the file is called.
+fn lab_asset(l: LabLink) -> Asset {
+    let last = |u: &str| u.split(['?', '#']).next().and_then(|u| u.rsplit('/').next()).unwrap_or("").to_string();
+    let url = l.direct_asset_url.filter(|u| !u.is_empty()).unwrap_or_else(|| l.url.clone());
+    let name = [l.name.clone(), last(&url), last(&l.url)].into_iter().find(|n| crate::repos::supported(n)).unwrap_or(l.name);
+    // Names become file names, so nothing that looks like a path.
+    Asset { name: name.replace(['/', '\\'], "-"), url, size: 0, digest: None }
+}
+
+impl From<LabRelease> for Release {
+    fn from(r: LabRelease) -> Self {
+        Release { tag: r.tag_name, page: r.links.page, prerelease: false, date: r.released_at.unwrap_or_default(), assets: r.assets.links.into_iter().map(lab_asset).collect() }
+    }
+}
+
+/// Downloads have to be https too.
+fn secure(mut r: Release) -> Release {
+    r.assets.retain(|a| a.url.starts_with("https://") || a.url.strip_prefix("http://").and_then(|u| u.split('/').next()).is_some_and(local));
+    r
+}
+
+fn project(r: &RepoRef, k: Kind) -> (String, String) {
+    let host = r.host.clone().unwrap_or_default();
+    let at = match k {
+        Kind::Forgejo => format!("{}/api/v1/repos/{}/{}", web(&host), r.owner, r.name),
+        Kind::GitLab => format!("{}/api/v4/projects/{}", web(&host), enc(&format!("{}/{}", r.owner, r.name))),
+    };
+    (host, at)
+}
+
+/// Recent releases, newest first. None = the project doesn't exist.
+pub async fn releases(http: &Client, r: &RepoRef) -> R<Option<Vec<Release>>> {
+    let k = kind(http, r.site()).await?;
+    let (host, at) = project(r, k);
+    let mut all: Vec<Release> = match k {
+        Kind::Forgejo => {
+            let Some(v) = json::<Vec<ApiRelease>>(http, &host, &format!("{at}/releases?limit=30")).await? else { return Ok(None) };
+            v.into_iter().filter(|r| !r.draft).map(Into::into).collect()
+        }
+        Kind::GitLab => {
+            let Some(v) = json::<Vec<LabRelease>>(http, &host, &format!("{at}/releases?per_page=30")).await? else { return Ok(None) };
+            v.into_iter().filter(|r| !r.upcoming_release).map(Into::into).collect()
+        }
+    };
+    all.sort_by(|a, b| b.date.cmp(&a.date));
+    Ok(Some(all.into_iter().map(secure).collect()))
+}
+
+/// One release by its tag. None = there is no such release.
+pub async fn tagged(http: &Client, r: &RepoRef, tag: &str) -> R<Option<Release>> {
+    let k = kind(http, r.site()).await?;
+    let (host, at) = project(r, k);
+    Ok(match k {
+        Kind::Forgejo => json::<ApiRelease>(http, &host, &format!("{at}/releases/tags/{}", enc(tag))).await?.map(Into::into),
+        Kind::GitLab => json::<LabRelease>(http, &host, &format!("{at}/releases/{}", enc(tag))).await?.map(Into::into),
+    }.map(secure))
+}
+
+/// The newest normal release, or the newest test version if there is nothing else. None = no releases at all.
+pub async fn latest(http: &Client, r: &RepoRef) -> R<Option<Release>> {
+    let all = releases(http, r).await?.ok_or_else(|| format!("{} can't find {}/{}. Is the link right, and the project public?", r.site(), r.owner, r.name))?;
+    let normal = all.iter().position(|r| !r.prerelease).unwrap_or(0);
+    Ok(all.into_iter().nth(normal))
+}
+
+/// One file from the project. None = it isn't there.
+pub async fn bytes(http: &Client, r: &RepoRef, path: &str) -> R<Option<Vec<u8>>> {
+    let k = kind(http, r.site()).await?;
+    let (host, at) = project(r, k);
+    let url = match (k, &r.git_ref) {
+        (Kind::Forgejo, None) => format!("{at}/raw/{path}"),
+        (Kind::Forgejo, Some(g)) => format!("{at}/raw/{path}?ref={}", enc(g)),
+        (Kind::GitLab, g) => format!("{at}/repository/files/{}/raw?ref={}", enc(path), enc(g.as_deref().unwrap_or("HEAD"))),
+    };
+    let a = get(http, &url).await?;
+    if a.status == StatusCode::NOT_FOUND { return Ok(None) }
+    if a.html || [403, 429, 503].contains(&a.status.as_u16()) { return Err(blocked(&host)) }
+    if !a.status.is_success() { return Err(format!("{host} answered with error {}.", a.status)) }
+    let data = a.body.bytes().await.map_err(net)?;
+    if data.len() > 2_000_000 { return Err(format!("{path} is too large.")) }
+    Ok(Some(data.to_vec()))
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use std::{io::{Read, Write}, sync::Arc};
+
+    /// A tiny web server. Every answer is a status, a kind of content, and a text. It remembers what was asked.
+    pub fn serve(answer: impl Fn(&str, &str) -> (u16, &'static str, String) + Send + Sync + 'static) -> (String, Arc<Mutex<Vec<String>>>) {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let host = l.local_addr().unwrap().to_string();
+        let (asked, me, answer) = (Arc::new(Mutex::new(vec![])), host.clone(), Arc::new(answer));
+        let log = asked.clone();
+        std::thread::spawn(move || for s in l.incoming().flatten() {
+            let (log, me, answer) = (log.clone(), me.clone(), answer.clone());
+            std::thread::spawn(move || {
+                let (mut s, mut buf, mut got) = (s, [0; 4096], String::new());
+                while !got.contains("\r\n\r\n") { match s.read(&mut buf) { Ok(n) if n > 0 => got += &String::from_utf8_lossy(&buf[..n]), _ => return } }
+                let path = got.split(' ').nth(1).unwrap_or("").to_string();
+                log.lock().unwrap().push(got);
+                let (code, kind, text) = answer(&path, &me);
+                let _ = write!(s, "HTTP/1.1 {code} X\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}", text.len());
+            });
+        });
+        (host, asked)
+    }
+
+    pub const J: &str = "application/json";
+    pub fn no() -> (u16, &'static str, String) { (404, J, "{}".into()) }
+    fn at(host: &str, path: &str) -> RepoRef { RepoRef::parse(&format!("http://{host}/{path}")).unwrap() }
+
+    #[tokio::test]
+    async fn reads_a_forgejo_site() {
+        let (host, asked) = serve(|p, me| {
+            let rel = |tag: &str, pre: bool, day: u8| format!(r#"{{"tag_name":"{tag}","html_url":"https://x/{tag}","prerelease":{pre},"draft":false,"published_at":"2026-12-0{day}T10:00:00Z","assets":[{{"name":"app-{tag}-linux-x64.tar.gz","size":5,"browser_download_url":"http://{me}/dl/{tag}"}},{{"name":"odd.zip","size":5,"browser_download_url":"http://evil.org/odd.zip"}}]}}"#);
+            match p {
+                "/api/v1/version" => (200, J, r#"{"version":"15.0.1+gitea-1.22.0"}"#.into()),
+                "/api/v1/repos/projects/Game/releases?limit=30" => (200, J, format!("[{},{}]", rel("2.0-beta", true, 9), rel("1.4", false, 5))),
+                "/api/v1/repos/projects/Game/releases/tags/1.3" => (200, J, rel("1.3", false, 1)),
+                "/api/v1/repos/projects/Empty/releases?limit=30" => (200, J, "[]".into()),
+                "/api/v1/repos/projects/Game/raw/openclient-repo.json?ref=dev%2Fone" => (200, "text/plain", "hello".into()),
+                _ => no(),
+            }
+        });
+        let http = Client::builder().user_agent("OpenClient/test").build().unwrap();
+        let game = at(&host, "projects/Game");
+        let new = latest(&http, &game).await.unwrap().unwrap();
+        assert_eq!((new.tag.as_str(), new.assets.len()), ("1.4", 1), "not the beta, and no download without https");
+        assert_eq!(releases(&http, &game).await.unwrap().unwrap()[0].tag, "2.0-beta");
+        assert_eq!(tagged(&http, &game, "1.3").await.unwrap().unwrap().tag, "1.3");
+        assert!(tagged(&http, &game, "9").await.unwrap().is_none());
+        assert!(latest(&http, &at(&host, "projects/Empty")).await.unwrap().is_none());
+        assert!(latest(&http, &at(&host, "projects/Gone")).await.unwrap_err().contains("can't find projects/Gone"));
+        assert_eq!(bytes(&http, &at(&host, "projects/Game@dev/one"), "openclient-repo.json").await.unwrap().unwrap(), b"hello");
+        assert!(bytes(&http, &game, "openclient-repo.json").await.unwrap().is_none());
+
+        // The same through the door that the rest of OpenClient uses. Your GitHub token stays home.
+        let git = crate::repos::GitHub { http: &http, token: Some("ghp_secret".into()) };
+        assert_eq!(git.release(&game.full(), None).await.unwrap().unwrap().tag, "1.4");
+        assert_eq!(git.list(&game.full()).await.unwrap().unwrap().len(), 2);
+        assert!(git.manifest(&game).await.unwrap().is_none());
+        let asked = asked.lock().unwrap();
+        assert!(asked.iter().all(|a| !a.contains("ghp_secret") && !a.to_lowercase().contains("authorization")));
+        assert!(asked.iter().all(|a| a.contains("OpenClient/test")), "we always say who we are");
+        assert_eq!(asked.iter().filter(|a| a.contains("/api/v1/version")).count(), 1, "asks what kind of site it is only once");
+    }
+
+    #[tokio::test]
+    async fn reads_a_gitlab_site() {
+        let (host, _) = serve(|p, me| match p {
+            // GitLab sends you to a page to sign in for addresses that it doesn't know.
+            "/api/v1/version" => (200, "text/html; charset=utf-8", "<html>Sign in</html>".into()),
+            "/api/v4/projects?per_page=1&simple=true" => (200, J, r#"[{"id":1}]"#.into()),
+            "/api/v4/projects/group%2Fsub%2Fgame/releases?per_page=30" => (200, J, format!(r#"[
+                {{"tag_name":"v3","released_at":"2027-01-01T00:00:00Z","upcoming_release":true,"assets":{{"links":[]}}}},
+                {{"tag_name":"v2","released_at":"2026-12-01T00:00:00Z","_links":{{"self":"https://x/v2"}},"assets":{{"count":2,"sources":[],"links":[
+                    {{"name":"Windows build","url":"http://{me}/files/game-win-x64.zip","direct_asset_url":"http://{me}/-/releases/v2/downloads/win"}},
+                    {{"name":"game-linux.AppImage","url":"http://{me}/files/1"}}]}}}}]"#)),
+            "/api/v4/projects/group%2Fsub%2Fgame/repository/files/openclient-repo.json/raw?ref=HEAD" => (200, "text/plain", "x".into()),
+            _ => no(),
+        });
+        let http = Client::new();
+        let r = at(&host, "group/sub/game");
+        let new = latest(&http, &r).await.unwrap().unwrap();
+        assert_eq!((new.tag.as_str(), new.page.as_str()), ("v2", "https://x/v2"), "v3 isn't out yet");
+        assert_eq!(new.assets.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["game-win-x64.zip", "game-linux.AppImage"]);
+        assert!(new.assets[0].url.ends_with("/downloads/win"));
+        assert_eq!(bytes(&http, &r, "openclient-repo.json").await.unwrap().unwrap(), b"x");
+    }
+
+    #[tokio::test]
+    async fn says_it_when_a_site_blocks_us() {
+        let http = Client::new();
+        let (host, _) = serve(|_, _| (403, "text/html", "<title>Access Denied</title>".into()));
+        let e = latest(&http, &at(&host, "a/b")).await.unwrap_err();
+        assert!(e.contains(&host) && e.contains("filter against bots"), "{e}");
+        let (host, _) = serve(|_, _| (200, "text/html", "<h1>My cat</h1>".into()));
+        assert!(latest(&http, &at(&host, "a/b")).await.unwrap_err().contains("doesn't know what kind of site"));
+        // The filter can also start later, on a site we already know.
+        let (host, _) = serve(|p, _| if p == "/api/v1/version" { (200, J, r#"{"version":"1"}"#.into()) } else { (200, "text/html", "<p>Making sure you're not a bot</p>".into()) });
+        assert!(latest(&http, &at(&host, "a/b")).await.unwrap_err().contains("filter against bots"));
+        assert!(bytes(&http, &at(&host, "a/b"), "x").await.is_err());
+    }
+}

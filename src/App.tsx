@@ -86,7 +86,7 @@ export function App() {
           {data.boxes.every(standalone) ? (
             <div className="grid h-full place-content-center justify-items-center gap-4 text-center">
               <h1 className="text-3xl font-extrabold">Nothing here yet</h1>
-              <p className="max-w-md text-dim">Press the gear at the top right and paste a link to a GitHub project. OpenClient downloads it and keeps it up to date.</p>
+              <p className="max-w-md text-dim">Press the gear at the top right and paste a link to a project on GitHub, GitLab or Codeberg. OpenClient downloads it and keeps it up to date.</p>
               <div className="flex flex-wrap justify-center gap-3">
                 <Btn kind="main" data-first onClick={() => setGear("repos")}><Gear /> Add a repository</Btn>
                 <Btn onClick={() => setRestore(true)}>{data.backup.folder ? "Browse your cloud" : "Restore a backup"}</Btn>

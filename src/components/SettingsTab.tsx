@@ -4,7 +4,7 @@ import { fields } from "../modules/ui";
 import { attempt, toast, useStore } from "../state/store";
 import { pickFolder } from "./Folders";
 import { PickShelf } from "./Shelf";
-import { Btn, Choice, Confirm, Dialog, Row, size, TextField, Toggle } from "./ui";
+import { Btn, Choice, Confirm, Dialog, fileName, Row, size, TextField, Toggle } from "./ui";
 
 function Develop({ box }: { box: Box }) {
   const [busy, setBusy] = useState(false);
@@ -118,7 +118,7 @@ export function SettingsTab({ box }: { box: Box }) {
       <Row title="Update automatically" hint="Installs new versions after each check"><Toggle label="Update automatically" on={s.auto_update} onChange={(auto_update) => save({ auto_update })} /></Row>
       <Develop box={box} />
       <Row title="Download file" hint="OpenClient looks for the same kind of file in every new release">
-        <Choice title="Which file should be downloaded?" value={box.file ?? ""} options={box.files.map((a) => ({ id: a.name, name: `${a.name} (${size(a.size)})` }))} onPick={(f) => attempt(api.chooseFile(box.id, f))} />
+        <Choice title="Which file should be downloaded?" value={box.file ?? ""} options={box.files.map((a) => ({ id: a.name, name: fileName(a) }))} onPick={(f) => attempt(api.chooseFile(box.id, f))} />
       </Row>
       {box.installed && <Row title="Stored in" hint={box.folder}>
         {libs.length > 1 ? <Choice title={`Move ${box.name} to`} value={box.library ?? "main"} options={libs.map((l) => ({ id: l.id, name: l.path }))} onPick={(l) => l !== (box.library ?? "main") && attempt(api.move(box.id, l))} /> : <span className="text-sm text-dim">Add locations in the Gear menu to move it</span>}

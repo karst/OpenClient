@@ -34,8 +34,13 @@ export type Box = {
   on_shelf: ShelfId | null;
 };
 /** Where an app is downloaded from, in plain words. */
-export const origin = (b: Box) => b.feed ? b.feed.hosts[0] : `github.com/${b.source}`;
-export type Repo = { id: string; owner: string; name: string; git_ref: string | null; mode: string; title: string; error: string | null; entries: Offered[]; apps: Suggested[] };
+export const origin = (b: Box) => b.feed ? b.feed.hosts[0] : b.source ? place(b.source) : "this computer";
+/** "owner/repo" is on GitHub, other sites have a whole link: "https://codeberg.org/owner/repo". */
+export const place = (repo: string) => (repo.includes("://") ? repo.split("://")[1] : `github.com/${repo}`);
+export const site = (repo: string) => place(repo).split("/")[0];
+/** How a repo is written everywhere: as above, with the version it stays on. */
+export const fullName = (r: Pick<Repo, "host" | "owner" | "name" | "git_ref">) => `${r.host ? `https://${r.host}/` : ""}${r.owner}/${r.name}${r.git_ref ? `@${r.git_ref}` : ""}`;
+export type Repo = { id: string; /** null = GitHub */ host: string | null; owner: string; name: string; git_ref: string | null; mode: string; title: string; error: string | null; entries: Offered[]; apps: Suggested[] };
 /** Another repo that a side repo suggests. */
 export type Suggested = { repo: string; name: string; author: string; about: string; here: boolean };
 /** One line in the module browser. `id` is the box that it becomes. */
@@ -61,7 +66,7 @@ export type Backup = { found: boolean; repos?: number; apps?: { id: string; name
   games?: { box: string; path: string; size: number }[]; needs?: Record<string, { need: "" | "app" | "module" | "folder"; here: string[] }> };
 export type Preview =
   | { mode: "manifest"; id: string; title: string; entries: Offered[]; apps: number }
-  | { mode: "bare"; title: string; tag: string; assets: Asset[]; suggested: string | null; shelf: ShelfId | null };
+  | { mode: "bare"; title: string; /** null = GitHub */ site: string | null; tag: string; assets: Asset[]; suggested: string | null; shelf: ShelfId | null };
 export type Game = { id: number; name: string };
 export type Image = { id: number; url: string; thumb: string };
 export type Offer = { sha256: string; title: string; from: string; url: string; pinned: boolean; command: string; content: string };
@@ -82,6 +87,7 @@ export const api = {
   setCheckOnStart: (on: boolean) => invoke<void>("set_check_on_start", { on }),
   setKey: (which: "sgdb" | "github", value: string) => invoke<string>("set_key", { which, value }),
   preview: (input: string) => invoke<Preview>("preview_repo", { input }),
+  openPage: (input: string) => invoke<void>("open_page", { input }),
   add: (input: string, asset?: string, name?: string, shelf?: ShelfId) => invoke<void>("add_repo", { input, asset, name, shelf }),
   pickModule: (repo: string, id: string) => invoke<void>("pick_module", { repo, id }),
   unpickModule: (id: string) => invoke<void>("unpick_module", { id }),

@@ -19,6 +19,7 @@ mod secrets;
 mod find;
 mod games;
 mod shelves;
+mod sites;
 mod shortcuts;
 mod sounds;
 mod layouts;
@@ -147,7 +148,7 @@ impl Core {
     /// Updates the list of what a side repo offers, and the boxes you picked from it. Keeps everything the user set.
     /// `pick`: also make boxes for these.
     async fn sync_manifest(&self, repo: &mut Repo, m: &Manifest, pick: &[String]) -> R<()> {
-        let r = &RepoRef { owner: repo.owner.clone(), name: repo.name.clone(), git_ref: repo.git_ref.clone() };
+        let r = &repo.reference();
         let rid = r.id();
         let first = repo.entries.is_empty() && repo.apps.is_empty();
         let offers = offered(r, m);
@@ -239,7 +240,7 @@ impl Core {
     pub async fn pick(self: &Arc<Self>, repo: &str, ids: &[String]) -> R<()> {
         let mut repo = self.db.repos()?.into_iter().find(|r| r.id == repo).ok_or("That repository is gone.")?;
         if let Some(id) = ids.iter().find(|i| !repo.entries.iter().any(|o| o.here && o.id == **i)) { return Err(format!("{id} isn't available here.")) }
-        let r = RepoRef { owner: repo.owner.clone(), name: repo.name.clone(), git_ref: repo.git_ref.clone() };
+        let r = repo.reference();
         let m = self.github().manifest(&r).await?.ok_or("openclient-repo.json is gone from this repo.")?;
         self.sync_manifest(&mut repo, &m, ids).await?;
         for id in ids {
@@ -264,7 +265,7 @@ impl Core {
 
     async fn refresh_repo(&self, repo: &mut Repo) -> R<()> {
         if repo.mode != "manifest" { return Ok(()) }
-        let r = RepoRef { owner: repo.owner.clone(), name: repo.name.clone(), git_ref: repo.git_ref.clone() };
+        let r = repo.reference();
         let m = self.github().manifest(&r).await?.ok_or("openclient-repo.json is gone from this repo.")?;
         self.sync_manifest(repo, &m, &[]).await
     }
@@ -430,7 +431,7 @@ impl Core {
     async fn add(self: &Arc<Self>, input: &str, asset: Option<String>, name: Option<String>, shelf: Option<String>) -> R<()> {
         let r = self.new_repo(input)?;
         let name = name.map(|n| short(&n, 60)).filter(|n| !n.is_empty() && *n != r.name);
-        let mut repo = Repo { id: r.id(), owner: r.owner.clone(), name: r.name.clone(), git_ref: r.git_ref.clone(), mode: "bare".into(), title: r.name.clone(), error: None, entries: vec![], apps: vec![] };
+        let mut repo = Repo::new(&r, &r.name);
         if let Some(m) = self.github().manifest(&r).await? {
             repo.mode = "manifest".into();
             repo.title = m.name.clone();
@@ -718,8 +719,12 @@ async fn preview_repo(c: St<'_>, input: String) -> R<Value> {
     let suggested = repos::suggest(&rel.assets).map(|a| a.name.clone());
     let assets = installable(&rel);
     if assets.is_empty() { return Err(format!("Release {} has no file OpenClient can unpack (zip, tar.gz, tar.xz, AppImage or portable exe).", rel.tag)) }
-    Ok(json!({ "mode": "bare", "title": r.name, "tag": rel.tag, "assets": assets, "suggested": suggested, "shelf": shelves::listed(&r.full(), &c.db.repos()?) }))
+    Ok(json!({ "mode": "bare", "title": r.name, "site": r.host, "tag": rel.tag, "assets": assets, "suggested": suggested, "shelf": shelves::listed(&r.full(), &c.db.repos()?) }))
 }
+
+/// The project's own page, for when its site doesn't let OpenClient in.
+#[tauri::command]
+fn open_page(input: String) -> R<()> { let r = RepoRef::parse(&input)?; open_url(&if r.host.is_some() { r.full() } else { format!("https://github.com/{}", r.full()) }) }
 
 #[tauri::command]
 async fn add_repo(c: St<'_>, input: String, asset: Option<String>, name: Option<String>, shelf: Option<String>) -> R<()> {
@@ -794,12 +799,12 @@ fn offered(r: &RepoRef, m: &Manifest) -> Vec<Offered> {
     }).collect()
 }
 
-/// The other repos that a side repo suggests. Lines that aren't a GitHub repo are skipped.
+/// The other repos that a side repo suggests. Lines that aren't a link to a repo are skipped.
 fn suggested(m: &Manifest) -> Vec<Suggested> {
     m.apps.iter().take(2000).filter_map(|a| {
         let r = RepoRef::parse(&a.repo).ok()?;
         Some(Suggested {
-            repo: match &r.git_ref { Some(g) => format!("{}@{g}", r.full()), None => r.full() },
+            repo: r.input(),
             name: if a.name.trim().is_empty() { r.name.clone() } else { short(&a.name, 60) },
             author: if a.author.trim().is_empty() { r.owner.clone() } else { short(&a.author, 40) },
             about: short(&a.summary, 60),
@@ -843,7 +848,12 @@ async fn set_develop(c: St<'_>, id: String, on: bool, repo: Option<String>) -> R
     b.prerelease = on;
     if on && b.feed.is_none() {
         match repo.as_deref().map(str::trim) {
-            Some(r) if !r.is_empty() => b.develop_repo = RepoRef::parse(r)?.full(),
+            Some(r) if !r.is_empty() => {
+                let mut to = RepoRef::parse(r)?;
+                // Just "owner/repo" means: on the same site as the app itself.
+                if to.host.is_none() && !r.to_lowercase().contains("github.com") { to.host = RepoRef::parse(&src)?.host; }
+                b.develop_repo = to.full();
+            }
             Some(_) => b.develop_repo = c.github().develop_repo(&src).await?,
             None if b.develop_repo.is_empty() => b.develop_repo = c.github().develop_repo(&src).await?,
             None => {}
@@ -1586,7 +1596,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            get_state, battery, edit_box, own_layout, open_layout, set_check_on_start, set_key, preview_repo, add_repo, remove_repo, pick_module, unpick_module, check_updates,
+            get_state, battery, edit_box, own_layout, open_layout, set_check_on_start, set_key, preview_repo, open_page, add_repo, remove_repo, pick_module, unpick_module, check_updates,
             install_box, update_all, rollback_box, uninstall_box, launch_box, choose_file, launch_options,
             art_auto, art_search, art_images, art_set, module_enable, module_rpc, run_script,
             set_develop, missing_home, missing_home_solve, move_home, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, cloud_want, cloud_game, cloud_games_folder, backup_set, backup_now, backup_forget_lost, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,
@@ -1610,9 +1620,9 @@ mod tests {
 
     #[test]
     fn a_list_of_apps_from_a_side_repo() {
-        let m = serde_json::from_str(r#"{ "schema_version": 1, "name": "x", "entries": [], "apps": [{ "repo": "https://github.com/me/My-Game" }, { "repo": "not a repo" }, { "repo": "a/b@v1", "name": "B", "author": "Bee", "summary": "Buzz", "platforms": ["beos"] }] }"#).unwrap();
+        let m = serde_json::from_str(r#"{ "schema_version": 1, "name": "x", "entries": [], "apps": [{ "repo": "https://github.com/me/My-Game" }, { "repo": "not a repo" }, { "repo": "https://codeberg.org/c/d@v2" }, { "repo": "a/b@v1", "name": "B", "author": "Bee", "summary": "Buzz", "platforms": ["beos"] }] }"#).unwrap();
         let l = suggested(&m);
-        assert_eq!(l.iter().map(|a| (a.repo.as_str(), a.name.as_str(), a.author.as_str(), a.here)).collect::<Vec<_>>(), [("me/My-Game", "My-Game", "me", true), ("a/b@v1", "B", "Bee", false)]);
+        assert_eq!(l.iter().map(|a| (a.repo.as_str(), a.name.as_str(), a.author.as_str(), a.here)).collect::<Vec<_>>(), [("me/My-Game", "My-Game", "me", true), ("https://codeberg.org/c/d@v2", "d", "c", true), ("a/b@v1", "B", "Bee", false)]);
     }
 
     #[test]

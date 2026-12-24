@@ -1,13 +1,13 @@
 // The Gear drawer: repositories, storage locations, backup, sounds, and OpenClient itself.
 import { useRef, useState } from "react";
-import { api, type Preview, type Repo, type ShelfId, type State } from "../api";
+import { api, fullName, place, type Preview, type Repo, type ShelfId, type State } from "../api";
 import { Layer } from "../input/input";
 import { attempt, toast, useStore } from "../state/store";
 import { BackupTab } from "./Backup";
 import { StorageTab } from "./Folders";
 import { PickShelf } from "./Shelf";
 import { ModuleBrowser, ModulesTab } from "./Modules";
-import { Btn, Choice, Confirm, Row, size, TextField, Toggle } from "./ui";
+import { Btn, Choice, Confirm, fileName, Row, size, TextField, Toggle } from "./ui";
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return <section className="mt-7"><h3 className="mb-2 text-lg font-bold">{title}</h3>{children}</section>;
@@ -17,12 +17,13 @@ const offers = (modules: number, apps: number) => [modules && `${modules} module
 
 function AddRepo({ browse }: { browse: (repo: string) => void }) {
   const [input, setInput] = useState(""), [found, setFound] = useState<Preview | null>(null), [asset, setAsset] = useState(""), [busy, setBusy] = useState(false);
-  const [shelf, setShelf] = useState<ShelfId | null>(null);
+  const [shelf, setShelf] = useState<ShelfId | null>(null), [failed, setFailed] = useState(false);
   const box = useRef<HTMLInputElement>(null);
   const run = async (job: () => Promise<void>) => { setBusy(true); await attempt(job()); setBusy(false); };
   const look = () => run(async () => {
     setFound(null);
-    const p = await api.preview(input);
+    // Another site may block OpenClient. Then you can still go there yourself.
+    const p = await api.preview(input).catch((e) => { setFailed(/^(https?:\/\/)?[^/]+\.[^/]+\/./i.test(input.trim())); throw e; });
     setFound(p);
     if (p.mode === "bare") { setAsset(p.suggested ?? ""); setShelf(p.shelf); }
   });
@@ -36,18 +37,19 @@ function AddRepo({ browse }: { browse: (repo: string) => void }) {
   return (
     <>
       <div className="flex gap-2">
-        <input ref={box} data-f data-first className="field" placeholder="owner/repo or a github.com link" aria-label="GitHub repository" value={input} spellCheck={false}
-          onChange={(e) => { setInput(e.target.value); setFound(null); }} onKeyDown={(e) => e.key === "Enter" && input.trim() && !busy && look()} />
+        <input ref={box} data-f data-first className="field" placeholder="Paste a link to a project" aria-label="Link to a repository" value={input} spellCheck={false}
+          onChange={(e) => { setInput(e.target.value); setFound(null); setFailed(false); }} onKeyDown={(e) => e.key === "Enter" && input.trim() && !busy && look()} />
         <Btn kind={found ? "" : "main"} disabled={busy || !input.trim()} onClick={look}>{busy && !found ? "Looking..." : "Look up"}</Btn>
       </div>
-      {!found && <p className="mt-2 text-sm text-dim">To stay on one version or branch, add it after an @, like owner/repo@v1.2.</p>}
+      {!found && failed && <Btn className="mt-3" onClick={() => attempt(api.openPage(input))}>Open the project's page</Btn>}
+      {!found && <p className="mt-2 text-sm text-dim">Works with GitHub, GitLab, Codeberg, and sites that projects run themselves with Forgejo, Gitea or GitLab. For GitHub, owner/repo is enough. To stay on one version or branch, add it after an @, like owner/repo@v1.2.</p>}
       {found?.mode === "bare" && (
         <div className="mt-3 rounded bg-raised/50 p-4">
-          <p className="mb-2"><b>{found.title}</b> <span className="text-dim">newest release: {found.tag}</span></p>
+          <p className="mb-2"><b>{found.title}</b> <span className="text-dim">from {found.site ?? "GitHub"}, newest release: {found.tag}</span></p>
           {!found.suggested && !asset && <p className="mb-2 text-warn">No file seems made for this computer. Pick one if you know which works.</p>}
           <div className="mb-3 flex flex-wrap items-center gap-3"><span>What is it?</span><PickShelf value={shelf} onPick={setShelf} /></div>
           <div className="flex flex-wrap items-center gap-2">
-            <Choice title="Which file should be downloaded?" value={asset} onPick={setAsset} options={found.assets.map((a) => ({ id: a.name, name: `${a.name} (${size(a.size)})` }))} />
+            <Choice title="Which file should be downloaded?" value={asset} onPick={setAsset} options={found.assets.map((a) => ({ id: a.name, name: fileName(a) }))} />
             <Btn kind="main" disabled={busy || !asset || !shelf} onClick={add}>{busy ? "Adding..." : "Add"}</Btn>
           </div>
         </div>
@@ -140,7 +142,7 @@ export function RepoDrawer({ onClose, start }: { onClose: () => void; start: Gea
         </div>
         {tab !== "repos" && <div className="pt-5">{tab === "modules" ? <ModulesTab data={data} /> : tab === "storage" ? <StorageTab data={data} /> : tab === "backup" ? <BackupTab data={data} /> : tab === "sound" ? <SoundTab data={data} /> : <AppTab data={data} />}</div>}
         {tab === "repos" && <>
-        <Section title="Add from GitHub"><AddRepo browse={setBrowse} /></Section>
+        <Section title="Add from a Git site"><AddRepo browse={setBrowse} /></Section>
 
         <Section title="Updates">
           <Row title={updates.length ? `${updates.length} update${updates.length > 1 ? "s" : ""} ready` : "Everything is up to date"}
@@ -155,12 +157,12 @@ export function RepoDrawer({ onClose, start }: { onClose: () => void; start: Gea
           {data.repos.length === 0 && <p className="text-dim">None yet. Add your first one above.</p>}
           {data.boxes.filter((b) => b.source && b.id !== b.repo_id).map((b) => (
             // Apps that came with a side repo. They're ordinary repos too, so they belong in this list.
-            <Row key={b.id} title={b.name} hint={<>{b.source}<span className="block">{b.module ? "With a module from" : "From"} {data.repos.find((r) => r.id === b.repo_id)?.title}</span></>}>
+            <Row key={b.id} title={b.name} hint={<>{place(b.source!)}<span className="block">{b.module ? "With a module from" : "From"} {data.repos.find((r) => r.id === b.repo_id)?.title}</span></>}>
               <Btn disabled={!!job} onClick={() => run(b.id, () => api.check(b.repo_id), `Refreshed ${b.name}`)}>{job === b.id ? "Refreshing..." : "Refresh"}</Btn>
             </Row>
           ))}
           {data.repos.map((r) => (
-            <Row key={r.id} title={r.title} hint={<>{r.owner}/{r.name}{r.git_ref && `@${r.git_ref}`}{r.error && <span className="block text-bad">{r.error}</span>}</>}>
+            <Row key={r.id} title={r.title} hint={<>{place(fullName(r))}{r.error && <span className="block text-bad">{r.error}</span>}</>}>
               <Btn disabled={!!job} onClick={() => run(r.id, () => api.check(r.id), `Refreshed ${r.title}`)}>{job === r.id ? "Refreshing..." : "Refresh"}</Btn>
               {r.entries.length + r.apps.length > 0 && <Btn onClick={() => setBrowse(r.id)}>Browse</Btn>}
               <Btn onClick={() => setRemove(r)}>Remove</Btn>
