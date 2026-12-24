@@ -52,6 +52,30 @@
           "cache/**",
           "logs/**"
         ],
+        "settings": {
+          "files": [
+            "prismlauncher.cfg"
+          ],
+          "ignore": [
+            "*/*Geometry*",
+            "*/*State*",
+            "*/*Visibility*",
+            "*/ConfigVersion",
+            "*/LastHostname",
+            "*/SelectedInstance",
+            "*/*Shown*"
+          ],
+          "names": {
+            "General/InstanceDir": "Folder with your instances",
+            "General/JavaPath": "Java",
+            "General/MaxMemAlloc": "Most memory for Minecraft (MB)",
+            "General/MinMemAlloc": "Least memory for Minecraft (MB)",
+            "General/JvmArgs": "Extra options for Java",
+            "General/ApplicationTheme": "Look of the app",
+            "General/IconTheme": "Icons",
+            "General/Language": "Language"
+          }
+        },
         "programs": {
           "windows": [
             "Prism ?Launcher( [0-9.]+)?"
@@ -260,6 +284,30 @@
               "from": "~/Library/Application Support/OpenRCT2"
             }
           ]
+        },
+        "settings": {
+          "files": [
+            "config.ini"
+          ],
+          "ignore": [
+            "general/window_*",
+            "general/last_*",
+            "general/default_display",
+            "*/last_*"
+          ],
+          "names": {
+            "general/language": "Language",
+            "general/game_path": "Folder of RollerCoaster Tycoon 2",
+            "general/rct1_path": "Folder of RollerCoaster Tycoon 1",
+            "general/drawing_engine": "How it draws",
+            "general/window_scale": "Size of the interface",
+            "general/fullscreen_mode": "Full screen",
+            "general/autosave_frequency": "How often it saves by itself",
+            "interface/current_theme": "Look of the interface",
+            "general/measurement_format": "Units",
+            "general/currency_format": "Currency",
+            "sound/master_volume": "Volume"
+          }
         },
         "programs": {
           "windows": [
@@ -498,8 +546,86 @@
         },
         "skip": [
           "Cache/**",
-          "Logs/**"
+          "Logs/**",
+          "Config/Qt.ini",
+          "Config/Logger.ini"
         ],
+        "settings": {
+          "files": [
+            "Config/*.ini"
+          ],
+          "ignore": [
+            "Analytics/*",
+            "AutoUpdate/*",
+            "General/ISOPath*",
+            "General/RecursiveISOPaths",
+            "Display/RenderWindow*",
+            "GameList/*",
+            "Core/DefaultISO",
+            "General/LastFilename"
+          ],
+          "together": [
+            "Config/Hotkeys.ini",
+            "Config/GCPadNew.ini",
+            "Config/GCKeyNew.ini",
+            "Config/WiimoteNew.ini",
+            "Config/GBA.ini",
+            "Config/FreeLookController.ini"
+          ],
+          "names": {
+            "GCPad1": "GameCube controller 1",
+            "Wiimote1": "Wii Remote 1",
+            "GCPad2": "GameCube controller 2",
+            "Wiimote2": "Wii Remote 2",
+            "GCPad3": "GameCube controller 3",
+            "Wiimote3": "Wii Remote 3",
+            "GCPad4": "GameCube controller 4",
+            "Wiimote4": "Wii Remote 4",
+            "Core/GFXBackend": "Graphics engine",
+            "Core/CPUCore": "How it runs games",
+            "Core/CPUThread": "Two processor cores",
+            "Core/EmulationSpeed": "Game speed",
+            "Core/EnableCheats": "Cheats",
+            "Core/SkipIPL": "Skip the GameCube start screen",
+            "Core/SlotA": "Memory card slot A",
+            "Core/SlotB": "Memory card slot B",
+            "Core/MemcardAPath": "Place of memory card A",
+            "Core/MemcardBPath": "Place of memory card B",
+            "Core/GCIFolderAPath": "Folder of memory card A",
+            "Core/GCIFolderBPath": "Folder of memory card B",
+            "Core/SelectedLanguage": "GameCube language",
+            "Core/WiimoteContinuousScanning": "Keep looking for real Wii Remotes",
+            "Core/WiiSDCard": "Wii SD card",
+            "Core/OverclockEnable": "Faster emulated processor",
+            "Core/Overclock": "Speed of the emulated processor",
+            "DSP/Backend": "Sound output",
+            "DSP/Volume": "Volume",
+            "DSP/EnableJIT": "Fast sound",
+            "Display/Fullscreen": "Full screen",
+            "Display/FullscreenDisplayRes": "Full screen resolution",
+            "Display/RenderToMain": "Play in the main window",
+            "Input/BackgroundInput": "Controllers also work in the background",
+            "Interface/ConfirmStop": "Ask before stopping a game",
+            "Interface/LanguageCode": "Language",
+            "Interface/ThemeName": "Look of Dolphin",
+            "Interface/UsePanicHandlers": "Show error windows",
+            "General/NANDRootPath": "Folder of the Wii memory",
+            "General/LoadPath": "Folder with textures and mods",
+            "General/DumpPath": "Folder for dumps",
+            "General/ResourcePackPath": "Folder with resource packs",
+            "General/WiiSDCardPath": "Place of the Wii SD card",
+            "General/WFSPath": "Folder of the Wii file system",
+            "Settings/InternalResolution": "Resolution",
+            "Settings/AspectRatio": "Picture shape",
+            "Settings/MSAA": "Smooth edges",
+            "Settings/ShaderCompilationMode": "How it prevents stutter",
+            "Settings/HiresTextures": "Use texture packs",
+            "Settings/ShowFPS": "Show frames per second",
+            "Hardware/VSync": "VSync, against torn pictures",
+            "Hardware/Adapter": "Graphics card",
+            "Enhancements/MaxAnisotropy": "Sharper far surfaces"
+          }
+        },
         "programs": {
           "windows": [
             "Dolphin( Emulator)?( \\(?(x64|x86|64-bit)\\)?)?( [0-9][0-9a-z.-]*)?"
@@ -543,6 +669,14 @@
           "Config/Qt.ini",
           "Config/RetroAchievements.ini",
           "Config/Logger.ini",
+          "Config/GFX.ini",
+          "Config/GCPadNew.ini",
+          "Config/GCKeyNew.ini",
+          "Config/WiimoteNew.ini",
+          "Config/Hotkeys.ini",
+          "Config/GBA.ini",
+          "Config/FreeLookController.ini",
+          "Config/DualShockUDPClient.ini",
           "GC/*/IPL.bin",
           "GC/*.bin"
         ],
