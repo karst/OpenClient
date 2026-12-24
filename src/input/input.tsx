@@ -1,6 +1,7 @@
 // One input system for keyboard, mouse and controller. All of them end up as the same few actions.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { api } from "../api";
 import { play, soundOf } from "../sound";
 import { pickNext, type Dir } from "./nav";
 
@@ -46,6 +47,12 @@ function move(dir: Dir) {
     text?.scrollBy({ top: dir === "down" ? 120 : -120 });
   }
 }
+/** Opens the keyboard on the screen of a Steam Deck. On other computers the backend does nothing. */
+function type(e: Element | null) {
+  if (!isField(e)) return;
+  const r = e.getBoundingClientRect(), px = (n: number) => Math.round(n * devicePixelRatio);
+  void api.screenKeyboard([px(r.left), px(r.top), px(r.width), px(r.height)], e instanceof HTMLTextAreaElement, document.body.classList.contains("pad")).catch(() => {});
+}
 const ACTION_SOUND = { back: "back", menu: "select", filter: "tab", filterBack: "tab", sort: "tab", art: "select", options: "select", search: "select" } as const;
 const send = (a: Action) => { play(ACTION_SOUND[a]); top()?.on(a); };
 
@@ -89,6 +96,8 @@ export function useInput(): Mode {
     const click = (e: MouseEvent) => {
       const el = (e.target as Element).closest?.("[data-f]"), sound = el && soundOf(el);
       if (sound) play(sound);
+      // Only when you choose a text box. Moving past one with the arrows or stick doesn't open it.
+      type(e.target as Element);
     };
     const menu = (e: MouseEvent) => {
       if (isField(e.target as Element)) return;
@@ -120,7 +129,7 @@ export function useInput(): Mode {
       if (button === "a") {
         const el = document.activeElement as HTMLElement | null;
         if (el && targets().includes(el)) el.click(); else focusFirst();
-      } else if (PAD[button]) send(PAD[button]);
+      } else if (PAD[button]) { send(PAD[button]); if (button === "y") type(document.activeElement); }
       else move(button as Dir);
     });
     return () => {

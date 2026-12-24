@@ -1563,6 +1563,14 @@ fn gaming_mode() -> bool {
     std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|v| v.eq_ignore_ascii_case("gamescope")) || std::env::var_os("GAMESCOPE_WAYLAND_DISPLAY").is_some()
 }
 
+/// You want to type in a text box. In Gaming Mode there's normally no keyboard, and on the desktop of a
+/// Steam Deck there may be one. So there it only opens if you came with a controller (`pad`).
+#[tauri::command]
+async fn screen_keyboard(place: [i32; 4], lines: bool, pad: bool) {
+    let deck = secrets::has_gaming_mode() || (cfg!(debug_assertions) && std::env::var_os("OPENCLIENT_TEST_CONTROLLER").is_some());
+    if gaming_mode() || (pad && deck) { let _ = tokio::task::spawn_blocking(move || layouts::keyboard(place, lines)).await; }
+}
+
 #[tauri::command]
 async fn backup_now(c: St<'_>) -> R<()> { c.sync(None).await.map(|_| ()) }
 
@@ -1748,7 +1756,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            get_state, battery, edit_box, own_layout, open_layout, set_check_on_start, set_key, preview_repo, search_sites, open_page, add_repo, remove_repo, pick_module, unpick_module, check_updates,
+            get_state, battery, screen_keyboard, edit_box, own_layout, open_layout, set_check_on_start, set_key, preview_repo, search_sites, open_page, add_repo, remove_repo, pick_module, unpick_module, check_updates,
             install_box, update_all, rollback_box, uninstall_box, launch_box, own_add, own_locate, program_info, program_folder, program_keep, program_save, program_get, choose_file, launch_options,
             art_auto, art_search, art_images, art_set, module_enable, module_rpc, run_script,
             set_develop, before_look, before_later, before_rules, before_move, missing_home, missing_home_solve, move_home, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, cloud_want, cloud_game, cloud_games_folder, backup_set, backup_now, backup_forget_lost, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,

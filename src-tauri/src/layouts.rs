@@ -61,6 +61,14 @@ fn ask(url: &str) -> R<()> {
     }
 }
 
+/// The link that opens Steam's keyboard. It wants to know where the text box is, so that it doesn't cover it.
+fn keyboard_link([x, y, w, h]: [i32; 4], lines: bool) -> String {
+    format!("steam://open/keyboard?XPosition={x}&YPosition={y}&Width={w}&Height={h}&Mode={}", lines as u8)
+}
+
+/// Opens Steam's own keyboard on the screen. If that doesn't work, STEAM + X still does, so it's not worth a message.
+pub fn keyboard(place: [i32; 4], lines: bool) { if running() { let _ = ask(&keyboard_link(place, lines)); } }
+
 /// Makes a file that starts this app through OpenClient, and hands it to Steam.
 fn add(b: &AppBox, dir: &Path) -> R<()> {
     let me = std::env::var_os("APPIMAGE").map(Into::into).or_else(|| std::env::current_exe().ok()).ok_or("Can't find OpenClient itself.")?;
@@ -156,6 +164,12 @@ mod tests {
         }
         d.extend(b"\x08\x08");
         d
+    }
+
+    #[test]
+    fn tells_steam_where_the_text_box_is() {
+        assert_eq!(keyboard_link([32, 20, 288, 44], false), "steam://open/keyboard?XPosition=32&YPosition=20&Width=288&Height=44&Mode=0");
+        assert!(keyboard_link([0; 4], true).ends_with("&Mode=1"));
     }
 
     #[test]

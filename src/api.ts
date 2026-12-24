@@ -91,6 +91,7 @@ export const DRIVE = "gdrive:";
 
 export const api = {
   state: () => invoke<State>("get_state"),
+  screenKeyboard: (place: [number, number, number, number], lines: boolean, pad: boolean) => invoke<void>("screen_keyboard", { place, lines, pad }),
   battery: () => invoke<Battery | null>("battery"),
   edit: (id: string, patch: { settings?: Settings; appearance?: Appearance; favorite?: boolean; module_settings?: unknown; no_backup?: boolean; contained?: boolean; shelf?: ShelfId; save_dirs?: Box["save_dirs"] }) => invoke<void>("edit_box", { id, patch }),
   openLayout: (id: string) => invoke<void>("open_layout", { id }),
