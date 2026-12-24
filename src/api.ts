@@ -54,6 +54,8 @@ export const fullName = (r: Pick<Repo, "host" | "owner" | "name" | "git_ref">) =
 /** Did you add this program yourself, from this computer? */
 export const isOwn = (b: Box) => b.kind === "own";
 export type ProgramInfo = { keeps: boolean; backup: boolean; size?: number; files?: number; folder?: string; problem?: string; copy?: { by: string; mine: boolean; size: number; time: number; there: boolean } };
+/** A site that didn't let OpenClient search. */
+export type SiteProblem = { site: string; text: string };
 /** A project found on a Git site. `repo` is the whole link. */
 export type Hit = { repo: string; name: string; author: string; about: string; stars: number };
 export type Repo = { id: string; /** null = GitHub */ host: string | null; owner: string; name: string; git_ref: string | null; mode: string; title: string; error: string | null; entries: Offered[]; apps: Suggested[] };
@@ -107,7 +109,8 @@ export const api = {
   setCheckOnStart: (on: boolean) => invoke<void>("set_check_on_start", { on }),
   setKey: (which: "sgdb" | "github", value: string) => invoke<string>("set_key", { which, value }),
   preview: (input: string) => invoke<Preview>("preview_repo", { input }),
-  searchSites: (query: string) => invoke<{ hits: Hit[]; problems: string[] }>("search_sites", { query }),
+  searchSites: (query: string) => invoke<{ hits: Hit[]; problems: SiteProblem[] }>("search_sites", { query }),
+  openSearch: (site: string, query: string) => invoke<void>("open_search", { site, query }),
   ownAdd: (path: string, name: string, shelf: ShelfId, saves: string | null) => invoke<string>("own_add", { path, name, shelf, saves }),
   ownLocate: (id: string, path: string) => invoke<void>("own_locate", { id, path }),
   programInfo: (id: string) => invoke<ProgramInfo>("program_info", { id }),

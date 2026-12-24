@@ -1,6 +1,6 @@
 // The Modules tab in the settings: everything about turning modules on and off, in one place.
 import { useState, type ReactNode } from "react";
-import { api, fullName, place, site, standalone, type Box, type Hit, type State, type Suggested } from "../api";
+import { api, fullName, place, site, standalone, type Box, type Hit, type SiteProblem, type State, type Suggested } from "../api";
 import { Blocks, Secret } from "../modules/Blocks";
 import { attempt, set, toast, useStore } from "../state/store";
 import { ModuleSettings } from "./SettingsTab";
@@ -68,7 +68,7 @@ export function ModuleBrowser({ data, repo, apps, onClose }: { data: State; repo
     if (await attempt(api.add(a.repo, undefined, a.name).then(() => true))) toast(`Added ${a.name}. You can install it from your main page.`);
     setBusy("");
   };
-  const [found, setFound] = useState<{ for: string; hits: Hit[]; problems: string[] } | null>(null), [looking, setLooking] = useState(false);
+  const [found, setFound] = useState<{ for: string; hits: Hit[]; problems: SiteProblem[] } | null>(null), [looking, setLooking] = useState(false);
   const search = async () => {
     if (looking || q.length < 2) return;
     setLooking(true);
@@ -121,8 +121,14 @@ export function ModuleBrowser({ data, repo, apps, onClose }: { data: State; repo
       {sites && (
         <div>
           <h3 className="mt-2 mb-1 font-bold text-accent">From Git sites</h3>
-          <p className="text-sm text-dim">{!found ? "Searches GitLab, Codeberg, and other sites that you already have an app from." : found.hits.length ? `Projects with downloads for "${found.for}". Nobody picked these for you, so look at a project's page before you add it.` : `No projects with downloads found for "${found.for}".`}</p>
-          {found?.problems.map((p) => <p key={p} className="mt-1 text-sm text-warn">{p}</p>)}
+          <p className="text-sm text-dim">{!found ? "Searches GitLab, Codeberg, and other sites that you already have an app from." : found.hits.length ? `Projects with downloads for "${found.for}". Nobody picked these for you, so look at a project's page before you add it.` : found.problems.length ? `Nothing found for "${found.for}", but not every site answered.` : `No projects with downloads found for "${found.for}".`}</p>
+          {found?.problems.map((p) => (
+            <div key={p.site} className="mt-2 flex flex-wrap items-center gap-3">
+              <p className="min-w-60 flex-1 text-sm text-warn">{p.text}</p>
+              <Btn onClick={() => attempt(api.openSearch(p.site, found.for))}>Search on {p.site}</Btn>
+            </div>
+          ))}
+          {found && !found.hits.length && <p className="mt-2 text-sm text-dim">Some projects have a Git site of their own, and those aren't searched. If you have the link, paste it under Repositories.</p>}
           {found?.hits.map((h) => (
             <Line key={h.repo} {...h} here from={`${site(h.repo)}${h.stars ? `, ★ ${h.stars}` : ""}`}>
               <Btn aria-label={`Open the page of ${h.name}`} title={place(h.repo)} onClick={() => attempt(api.openPage(h.repo))}>Page</Btn>

@@ -7,7 +7,7 @@
 use crate::{model::*, repos::{net, ApiRelease, RepoRef}, R};
 use reqwest::{Client, StatusCode};
 use serde::{de::DeserializeOwned, Deserialize};
-use std::{collections::HashMap, sync::{LazyLock, Mutex}, time::Duration};
+use std::{collections::HashMap, sync::{LazyLock, Mutex}, time::{Duration, Instant}};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind { Forgejo, GitLab }
@@ -36,11 +36,12 @@ async fn get(http: &Client, url: &str) -> R<Answer> {
 }
 
 /// None = it isn't there.
-async fn json<T: DeserializeOwned>(http: &Client, host: &str, url: &str) -> R<Option<T>> {
-    let a = get(http, url).await?;
+async fn json<T: DeserializeOwned>(http: &Client, host: &str, url: &str) -> R<Option<T>> { read(host, get(http, url).await?).await }
+
+async fn read<T: DeserializeOwned>(host: &str, a: Answer) -> R<Option<T>> {
     match a.status {
         StatusCode::NOT_FOUND => Ok(None),
-        StatusCode::TOO_MANY_REQUESTS if !a.html => Err(format!("{host} asks to slow down. Try again later.")),
+        StatusCode::TOO_MANY_REQUESTS => Err(format!("{host} asks to slow down. Try again later.")),
         // A web page where data should be: that's a filter, or a page to sign in.
         s if a.html || (s == StatusCode::SERVICE_UNAVAILABLE) => Err(blocked(host)),
         StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED => Err(format!("{host} doesn't show this to visitors. OpenClient only works with public projects there.")),
@@ -191,6 +192,49 @@ struct TeaRepo {
 #[derive(Deserialize)]
 struct LabRepo { path_with_namespace: String, #[serde(default)] description: Option<String>, #[serde(default)] star_count: u64 }
 
+/// Sites that asked us to stop searching for a while, and until when.
+static RESTING: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+type Remembered = HashMap<(String, String), (Instant, Vec<Hit>)>;
+/// What was just found, by site and words. Searching for the same thing again then doesn't ask the site again.
+static REMEMBERED: LazyLock<Mutex<Remembered>> = LazyLock::new(Default::default);
+const REMEMBER: Duration = Duration::from_secs(600);
+
+/// A site that didn't answer.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct Problem { pub site: String, pub text: String }
+
+fn resting(host: &str) -> Option<String> {
+    let left = RESTING.lock().unwrap().get(host)?.checked_duration_since(Instant::now())?;
+    let n = left.as_secs().div_ceil(60).max(1);
+    Some(format!("{host} doesn't allow more searches from visitors without an account right now. OpenClient can ask again in about {n} minute{}.", if n == 1 { "" } else { "s" }))
+}
+
+/// The site said "too many". It often tells how many seconds to wait. If not, five minutes is polite.
+fn rest(host: &str, a: &Answer) -> String {
+    let secs = a.body.headers().get("retry-after").and_then(|v| v.to_str().ok()?.trim().parse().ok()).unwrap_or(300u64).clamp(30, 3600);
+    RESTING.lock().unwrap().insert(host.into(), Instant::now() + Duration::from_secs(secs));
+    resting(host).unwrap_or_default()
+}
+
+/// The page where you can search on the site itself.
+pub fn search_page(host: &str, query: &str) -> R<String> {
+    if !crate::repos::good_host(host) { return Err("That isn't a site.".into()) }
+    let gitlab = KINDS.lock().unwrap().get(host) == Some(&Kind::GitLab);
+    Ok(format!("{}/{}{}", web(host), if gitlab { "explore/projects?name=" } else { "explore/repos?q=" }, enc(query)))
+}
+
+/// One site, unless it needs rest or we still know the answer.
+async fn search_calmly(http: &Client, host: &str, query: &str) -> R<Vec<Hit>> {
+    let key = (host.to_string(), query.to_lowercase());
+    if let Some((at, hits)) = REMEMBERED.lock().unwrap().get(&key) { if at.elapsed() < REMEMBER { return Ok(hits.clone()) } }
+    if let Some(e) = resting(host) { return Err(e) }
+    let hits = search_one(http, host, query).await?;
+    let mut all = REMEMBERED.lock().unwrap();
+    all.retain(|_, (at, _)| at.elapsed() < REMEMBER);
+    all.insert(key, (Instant::now(), hits.clone()));
+    Ok(hits)
+}
+
 /// Projects on one site that published something. Whether it runs on this computer only shows once you add it.
 async fn search_one(http: &Client, host: &str, query: &str) -> R<Vec<Hit>> {
     let hit = |path: &str, about: Option<String>, stars| {
@@ -201,12 +245,17 @@ async fn search_one(http: &Client, host: &str, query: &str) -> R<Vec<Hit>> {
     match kind(http, host).await? {
         Kind::Forgejo => {
             let url = format!("{at}/api/v1/repos/search?q={q}&includeDesc=true&archived=false&limit=30");
-            // Older versions can't sort by stars.
-            let found = match json::<Found>(http, host, &format!("{url}&sort=stars&order=desc")).await { Ok(f) => f, Err(_) => json::<Found>(http, host, &url).await? };
+            let mut a = get(http, &format!("{url}&sort=stars&order=desc")).await?;
+            // Older versions can't sort by stars. Only then ask again: any other "no" is really a no.
+            if a.status == StatusCode::UNPROCESSABLE_ENTITY { a = get(http, &url).await?; }
+            if a.status == StatusCode::TOO_MANY_REQUESTS { return Err(rest(host, &a)) }
+            let found = read::<Found>(host, a).await?;
             Ok(found.map(|f| f.data).unwrap_or_default().into_iter().filter(|r| r.release_counter != Some(0) && !r.archived && !r.private).filter_map(|r| hit(&r.full_name, r.description, r.stars_count)).collect())
         }
         Kind::GitLab => {
-            let list = json::<Vec<LabRepo>>(http, host, &format!("{at}/api/v4/projects?search={q}&simple=true&archived=false&visibility=public&order_by=star_count&sort=desc&per_page=20")).await?.unwrap_or_default();
+            let a = get(http, &format!("{at}/api/v4/projects?search={q}&simple=true&archived=false&visibility=public&order_by=star_count&sort=desc&per_page=20")).await?;
+            if a.status == StatusCode::TOO_MANY_REQUESTS { return Err(rest(host, &a)) }
+            let list = read::<Vec<LabRepo>>(host, a).await?.unwrap_or_default();
             // GitLab doesn't say in this list which projects have downloads, so ask that per project, all at the same time.
             let mut jobs = tokio::task::JoinSet::new();
             for h in list.into_iter().filter_map(|r| hit(&r.path_with_namespace, r.description, r.star_count)) {
@@ -220,16 +269,16 @@ async fn search_one(http: &Client, host: &str, query: &str) -> R<Vec<Hit>> {
     }
 }
 
-/// Searches all sites at the same time. Returns what was found, and one message per site that didn't answer.
-pub async fn search(http: &Client, hosts: Vec<String>, query: &str) -> (Vec<Hit>, Vec<String>) {
+/// Searches all sites at the same time. Returns what was found, and the sites that didn't answer.
+pub async fn search(http: &Client, hosts: Vec<String>, query: &str) -> (Vec<Hit>, Vec<Problem>) {
     let mut jobs = tokio::task::JoinSet::new();
-    for h in hosts { let (http, q) = (http.clone(), query.to_string()); jobs.spawn(async move { search_one(&http, &h, &q).await.map_err(|e| if e.contains(&h) { e } else { format!("{h}: {e}") }) }); }
+    for h in hosts { let (http, q) = (http.clone(), query.to_string()); jobs.spawn(async move { search_calmly(&http, &h, &q).await.map_err(|e| Problem { text: if e.contains(&h) { e } else { format!("{h}: {e}") }, site: h }) }); }
     let (mut hits, mut problems) = (vec![], vec![]);
-    while let Some(j) = jobs.join_next().await { match j { Ok(Ok(h)) => hits.extend(h), Ok(Err(e)) => problems.push(e), Err(e) => problems.push(e.to_string()) } }
+    while let Some(j) = jobs.join_next().await { match j { Ok(Ok(h)) => hits.extend(h), Ok(Err(e)) => problems.push(e), Err(_) => {} } }
     let q = query.to_lowercase();
     // Names that match go first, and then the ones that most people like.
     hits.sort_by_key(|h| (!h.name.to_lowercase().contains(&q), std::cmp::Reverse(h.stars), h.repo.clone()));
-    problems.sort();
+    problems.sort_by(|a, b| a.site.cmp(&b.site));
     (hits, problems)
 }
 
@@ -343,7 +392,31 @@ pub mod tests {
         let (hits, problems) = search(&Client::new(), vec![tea.clone(), lab.clone(), shut.clone()], "space game").await;
         assert_eq!(hits.iter().map(|h| (h.name.as_str(), h.author.as_str(), h.stars)).collect::<Vec<_>>(), [("other", "me", 90), ("has", "g/p", 7)]);
         assert_eq!(hits[0].repo, format!("http://{tea}/me/other"));
-        assert!(problems.len() == 1 && problems[0].contains(&shut), "one closed door doesn't hide the rest: {problems:?}");
+        assert!(problems.len() == 1 && problems[0].site == shut, "one closed door doesn't hide the rest: {problems:?}");
+    }
+
+    #[tokio::test]
+    async fn gives_a_site_rest_when_it_asks() {
+        let (host, asked) = serve(|p, _| match p {
+            "/api/v1/version" => (200, J, r#"{"version":"15"}"#.into()),
+            p if p.contains("q=good") => (200, J, r#"{"data":[{"full_name":"a/good","release_counter":1}]}"#.into()),
+            _ => (429, "text/html", "Too many requests".into()),
+        });
+        let http = Client::new();
+        let searches = || asked.lock().unwrap().iter().filter(|a| a.contains("/repos/search")).count();
+        let look = async |q: &str| search(&http, vec![host.clone()], q).await;
+        assert_eq!(look("good").await.0.len(), 1);
+        assert_eq!(look("Good").await.0.len(), 1);
+        assert_eq!(searches(), 1, "the same words don't ask the site again");
+        let (hits, problems) = look("other").await;
+        assert!(hits.is_empty() && problems[0].text.contains("about 5 minutes"), "{problems:?}");
+        assert_eq!(searches(), 2, "a no is not a reason to ask again right away");
+        assert_eq!(look("third").await.1.len(), 1);
+        assert_eq!(searches(), 2, "and not for other words either");
+        assert_eq!(look("good").await.0.len(), 1, "what we already know still shows");
+        assert_eq!(search_page("codeberg.org", "my game").unwrap(), "https://codeberg.org/explore/repos?q=my%20game");
+        assert_eq!(search_page("gitlab.com", "a&b").unwrap(), "https://gitlab.com/explore/projects?name=a%26b");
+        assert!(search_page("evil/..", "x").is_err());
     }
 
     #[tokio::test]

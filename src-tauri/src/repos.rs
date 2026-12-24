@@ -93,7 +93,7 @@ impl RepoRef {
 }
 
 /// "codeberg.org" or "git.example.org:3000"
-fn good_host(h: &str) -> bool {
+pub fn good_host(h: &str) -> bool {
     let (name, port) = h.split_once(':').map_or((h, None), |(n, p)| (n, Some(p)));
     name.contains('.') && name.split('.').all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
         && port.is_none_or(|p| p.parse::<u16>().is_ok_and(|p| p > 0))
