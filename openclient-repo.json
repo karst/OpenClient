@@ -515,6 +515,12 @@
           "{data}",
           "-C",
           "Dolphin.AutoUpdate.UpdateTrack="
+        ],
+        "fullscreen": [
+          "-C",
+          "Dolphin.Display.Fullscreen=True",
+          "-C",
+          "Graphics.Settings.BorderlessFullscreen=True"
         ]
       },
       "before": {
