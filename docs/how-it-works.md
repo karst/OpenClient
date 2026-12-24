@@ -158,3 +158,9 @@ GitHub puts a build number inside the program (`OPENCLIENT_BUILD`). `updater.rs`
 - **Buttons:** change a key in `KEYS` or `PAD` in `src/input/input.tsx`, and its label in `PromptBar.tsx`.
 
 Run `npm run tauri dev` first. You'll see each change as soon as you save.
+
+## Started from Steam
+
+`src-tauri/src/overlay.rs`. Steam gives everything it starts a number (`SteamGameId`). If that's there, OpenClient fills the screen and moves in front of Big Picture.
+
+On Windows, Steam draws its menu into the picture of a game. OpenClient's picture is made by other programs (the web view), where Steam doesn't look. So there's an empty, see-through window on top for Steam to draw on. It lets the mouse through, until something large is drawn on it: then Steam's menu is open, and gets the mouse and keyboard.

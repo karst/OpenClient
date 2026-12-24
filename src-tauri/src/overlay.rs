@@ -24,7 +24,7 @@ pub use windows_only::*;
 mod windows_only {
     use std::{ffi::c_void, mem::zeroed, time::{Duration, Instant}};
     use windows::{
-        core::{w, Interface, Result, PCWSTR, PWSTR},
+        core::{w, Result, PCWSTR, PWSTR},
         Win32::{
             Foundation::{CloseHandle, COLORREF, HMODULE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
             Graphics::{Direct3D::{D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE}, Direct3D11::*, Dwm::DwmExtendFrameIntoClientArea, Dxgi::{Common::*, *}, Gdi::ClientToScreen},
