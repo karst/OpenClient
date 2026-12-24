@@ -69,6 +69,7 @@ impl<P: Copy + Eq + std::hash::Hash> Steps<P> {
         Some(n)
     }
 
+    #[cfg(any(not(windows), test))]
     fn wait(&self, now: Instant) -> Duration { self.held.map_or(Duration::from_millis(500), |h| h.3.saturating_duration_since(now).max(Duration::from_millis(1))) }
 }
 
