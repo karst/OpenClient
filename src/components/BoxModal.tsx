@@ -10,7 +10,7 @@ import { AppearanceTab } from "./Appearance";
 import { InstallWhere } from "./Folders";
 import { copyOf, locate } from "./OwnApp";
 import { SettingsTab } from "./SettingsTab";
-import { Btn, Confirm, Pad } from "./ui";
+import { Bar, Btn, Confirm, Pad } from "./ui";
 
 function Overview({ box }: { box: Box }) {
   const { logs } = useStore();
@@ -116,8 +116,9 @@ export function BoxModal({ box, start, onClose }: { box: Box; start: string; onC
             )}
             <Btn className={plays && !inside ? "" : "ml-auto"} onClick={onClose}>Close</Btn>
           </div>
-          {box.copying.length > 0 && p?.stage && <p className="relative mb-2 text-sm text-dim">{p.stage} {pct}%{box.copying.length > 1 ? `, and ${box.copying.length - 1} more after this` : ""}</p>}
-          <div className="relative h-1 rounded bg-line/60">{(box.busy || box.copying.length > 0) && <div className="h-full rounded bg-accent" style={{ width: `${pct}%` }} />}</div>
+          {(box.busy || box.copying.length > 0) && p?.stage
+            ? <div className="relative"><Bar p={p} more={box.copying.length > 1 ? `, and ${box.copying.length - 1} more after this` : ""} /></div>
+            : <div className="relative h-1 rounded bg-line/60" />}
         </div>
         <div className="flex shrink-0 flex-wrap gap-x-1 border-b border-line px-6" role="tablist">
           {tabs.map(([id, title]) => (

@@ -52,6 +52,8 @@ input, textarea, pre { user-select: text; }
 
 /* The sync icon. Its arrows point against the clock, so it turns that way. */
 .turning { animation: turn 1.4s linear infinite; }
+.waiting { animation: wait 1.6s ease-in-out infinite; }
+@keyframes wait { 0% { transform: translateX(-100%); } 100% { transform: translateX(400%); } }
 @keyframes turn { to { transform: rotate(-360deg); } }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } .card:focus { transform: none; } }

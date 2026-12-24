@@ -9,7 +9,7 @@ import { AddOwn } from "./OwnApp";
 import { RemoveRepo } from "./RemoveRepo";
 import { PickShelf } from "./Shelf";
 import { ModuleBrowser, ModulesTab } from "./Modules";
-import { Btn, Choice, fileName, Row, size, TextField, Toggle } from "./ui";
+import { Bar, Btn, Choice, fileName, Row, size, TextField, Toggle } from "./ui";
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return <section className="mt-7"><h3 className="mb-2 text-lg font-bold">{title}</h3>{children}</section>;
@@ -112,6 +112,7 @@ function AppTab({ data }: { data: State }) {
         {canUpdate && !update && <Btn disabled={!!job} onClick={check}>{job ? "Checking..." : "Check now"}</Btn>}
         {update && <Btn kind="main" disabled={!!job} onClick={go}>{job === "update" && !byHand ? `Downloading ${pct}%` : byHand ? "Open the download page" : `Update and restart (${size(update.size)})`}</Btn>}
       </Row>
+      {job === "update" && !byHand && p?.stage && <Bar p={p} />}
       {canUpdate && <Row title="Test versions" hint="Also offer builds of unfinished work. You get new things first, but they can break. Turn it off to go back to normal builds from the next one on."><Toggle label="Test versions" on={data.app.tests} onChange={(on) => attempt(api.setTestBuilds(on))} /></Row>}
       <Row title="Show in Steam" hint={data.steam.found || data.steam.on ? "Adds OpenClient to your Steam library as a non-Steam game, with its own artwork. Turn this off to remove it, because OpenClient puts it back if you delete it in Steam." : "Steam wasn't found on this computer. Log in to Steam once, then come back."}>
         {(data.steam.found || data.steam.on) && <Toggle label="Show in Steam" on={data.steam.on} onChange={steam} />}

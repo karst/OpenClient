@@ -27,7 +27,7 @@ export function TopBar({ query, setQuery, filter, setFilter, openGear }: { query
         {boxes.flatMap((b) => (moduleUi[b.id]?.actions ?? []).map((a) => <Btn key={b.id + a.id} onClick={() => tell(b.id, "action", { id: a.id })}>{a.label}</Btn>))}
         {boxes.some((b) => b.module?.changed) && <Btn onClick={() => openGear("modules")}>Review modules</Btn>}
         {data?.app.update && <Btn kind="main" onClick={() => openGear("app")}>Update OpenClient</Btn>}
-        {(working > 0 || updates > 0) && <Btn onClick={() => openGear("repos")}>{working > 0 ? `Downloading ${working}` : `${updates} update${updates > 1 ? "s" : ""}`}</Btn>}
+        {(working > 0 || updates > 0) && <Btn onClick={() => openGear("repos")}>{working > 0 ? `Busy with ${working} app${working > 1 ? "s" : ""}` : `${updates} update${updates > 1 ? "s" : ""}`}</Btn>}
         <SyncButton onClick={() => openGear("backup")} />
         <button data-f type="button" onClick={() => openGear("repos")} aria-label="Repositories and settings" className="rounded-full p-2 focus:bg-raised"><Gear /></button>
         <Battery />

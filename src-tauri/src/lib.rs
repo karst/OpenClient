@@ -679,11 +679,12 @@ async fn before_move(c: St<'_>, id: String, files: bool, same: String, folder: S
     let notes = tokio::task::spawn_blocking(move || -> R<Vec<String>> {
         let (at, data, ours) = (me.place(&b), me.dir(&b.id).data(), me.own_places());
         let saved = me.data.join("save-backups").join(&b.id).join(format!("moved-{}", now()));
-        let say = |stage: &str, done: u64, total: u64| { let _ = me.app.emit("progress", json!({ "id": b.id, "stage": stage, "done": done, "total": total })); };
+        let say = |stage: &str, done: u64, total: u64, note: &str| { let _ = me.app.emit("progress", json!({ "id": b.id, "stage": stage, "done": done, "total": total, "note": note })); };
         let mut notes = vec![];
         if files {
+            say("Looking through your old files", 0, 0, "");
             let last = std::cell::Cell::new(std::time::Instant::now());
-            let m = before::bring(&b.before, &at, &data, &ours, rule, &take, &saved, &|done, total| if last.get().elapsed().as_millis() > 150 { last.set(std::time::Instant::now()); say("Moving your files", done, total) })?;
+            let m = before::bring(&b.before, &at, &data, &ours, rule, &take, &saved, &|done, total, note| if done == total || last.get().elapsed().as_millis() > 150 { last.set(std::time::Instant::now()); say("Copying and checking your files", done, total, note) })?;
             // From now on it uses its own folder, or it wouldn't see any of this.
             if !b.is_contained() { me.db.edit(&b.id, |b| { b.contained = None; b.changed_at = now(); })?; }
             me.log(&b.id, format!("Brought {} files from {}", m.files, m.folders.iter().map(|f| f.display().to_string()).collect::<Vec<_>>().join(", ")));
@@ -692,15 +693,18 @@ async fn before_move(c: St<'_>, id: String, files: bool, same: String, folder: S
             if m.kept > 0 { notes.push(format!("{} file{} in both places. The other version is in {}.", m.kept, if m.kept == 1 { " was" } else { "s were" }, saved.display())); }
         }
         me.db.set_setting(&format!("old_asked:{}", b.id), "1")?;
+        let old = me.old.lock().unwrap().get(&b.id).map(|f| f.programs.clone()).unwrap_or_default();
         for p in &programs {
-            say("Uninstalling the old app", 0, 0);
+            let name = old.iter().find(|o| o.id == *p).map(|o| o.name.as_str()).unwrap_or("app");
+            say(&format!("Uninstalling the old {name}"), 0, 0, "Your files are already safe in OpenClient. This can take a minute");
             match before::uninstall(&b.before, &ours, p) { Ok(name) => { me.log(&b.id, format!("Uninstalled {name}")); notes.push(format!("{name} is uninstalled.")); } Err(e) => notes.push(e) }
         }
         if files {
+            if folder != "leave" { say("Cleaning up the old folder", 0, 0, "Checking first that everything came along"); }
             let left = before::clean(&b.before, &at, &data, &ours, &folder, &saved);
             if !left.is_empty() { notes.push(format!("This folder is still there: {}.", left.join(", "))); }
         }
-        say("", 0, 0);
+        say("", 0, 0, "");
         me.look_before(&b.id)?;
         Ok(notes)
     }).await.map_err(|e| e.to_string())??;
@@ -1445,7 +1449,7 @@ async fn move_box(c: St<'_>, id: String, library: String) -> R<()> {
     library::writable(&to.path)?;
     let (from, to) = (c.dir(&id).0, to.path.join(&id));
     if from == to { return Ok(()) }
-    let _ = c.app.emit("progress", json!({ "id": id, "stage": "Moving", "done": 0, "total": 0 }));
+    let _ = c.app.emit("progress", json!({ "id": id, "stage": "Moving", "done": 0, "total": 0, "note": "To another drive this can take a while" }));
     let done = tokio::task::spawn_blocking(move || library::move_dir(&from, &to)).await.map_err(|e| e.to_string())?;
     let _ = c.app.emit("progress", json!({ "id": id, "stage": "", "done": 0, "total": 0 }));
     // Look where it is now: it can be moved and still give an error about the old copy.

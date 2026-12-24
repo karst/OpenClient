@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { api, type Box, type Diff, type SettingPick, type State } from "../api";
 import { attempt, toast, useStore } from "../state/store";
-import { Btn, Choice, Confirm, Dialog, Row, Toggle, size } from "./ui";
+import { Bar, Btn, Choice, Confirm, Dialog, Row, Toggle, size } from "./ui";
 
 type Same = "newest" | "mine" | "old";
 type After = "bin" | "delete" | "leave";
@@ -115,7 +115,7 @@ export function OldApp({ box, onClose }: { box: Box; onClose: () => void }) {
   if (state === "busy") return (
     <Dialog title={p?.stage || "One moment..."} onClose={() => {}}>
       <p className="text-dim">{gone.some((x) => x.how === "ask") ? "The old app's own uninstaller can open in another window. Finish that first." : "Keep OpenClient open until this is done."}</p>
-      <div className="h-1.5 overflow-hidden rounded bg-raised"><div className="h-full bg-accent transition-[width]" style={{ width: `${p?.total ? (p.done / p.total) * 100 : 0}%` }} /></div>
+      <Bar p={p} stage="" />
       <button data-f data-first type="button" className="sr-only">Working</button>
     </Dialog>
   );

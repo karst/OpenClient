@@ -261,13 +261,15 @@ fn with_new_paths(text: &str, list: &[(PathBuf, String)], data: &Path) -> String
 }
 
 /// Copies everything to the app's own folder. The old files are still there after this.
-pub fn bring(d: &BeforeDef, at: &Place, data: &Path, ours: &[PathBuf], rule: Rule, picks: &[Pick], saved: &Path, step: &dyn Fn(u64, u64)) -> R<Moved> {
+pub fn bring(d: &BeforeDef, at: &Place, data: &Path, ours: &[PathBuf], rule: Rule, picks: &[Pick], saved: &Path, step: &dyn Fn(u64, u64, &str)) -> R<Moved> {
     let list = folders(d, at, ours);
     let all = items(d, &list)?;
     let total = all.iter().map(|i| i.size).sum::<u64>().max(1);
     let (mut new, mut replaced, mut done, mut out) = (vec![], vec![], 0, Moved { folders: list.iter().map(|x| x.0.clone()).collect(), ..Default::default() });
     let mut go = || -> R<()> {
-        for i in &all {
+        for (n, i) in all.iter().enumerate() {
+            step(done.min(total), total, &format!("File {} of {}: {}", n + 1, all.len(), i.rel));
+            done += i.size;
             let to = data.join(&i.rel);
             let there = fs::symlink_metadata(&to).is_ok();
             if let Some(old) = old_settings(d, i, at, data) {
@@ -294,9 +296,8 @@ pub fn bring(d: &BeforeDef, at: &Place, data: &Path, ours: &[PathBuf], rule: Rul
                 out.kept += 1;
                 if old_wins { replaced.push((keep, to.clone())); copy(&i.from, &to)?; out.files += 1; }
             }
-            done += i.size;
-            step(done.min(total), total);
         }
+        step(total, total, "");
         Ok(())
     };
     if let Err(e) = go() {
@@ -493,7 +494,7 @@ mod tests {
             put(h.0.join("old-config/app.ini"), &format!("load = {}/tex\nother = {} 2/tex\n", path("Old App"), path("Old App")), 1000);
             let f = look(&d, &at, &data, &[]);
             assert_eq!((f.folders.len(), f.files, f.both, f.new), (2, 5, 2, 2));
-            let m = bring(&d, &at, &data, &[], rule, &[], &saved, &|_, _| {}).unwrap();
+            let m = bring(&d, &at, &data, &[], rule, &[], &saved, &|_, _, _| {}).unwrap();
             assert_eq!(m.kept, 2);
             assert_eq!((get(data.join("saves/a")), get(data.join("saves/b"))), (a.into(), b.into()), "{rule:?}");
             assert_eq!((get(saved.join("saves/a")), get(saved.join("saves/b"))), (kept_a.into(), kept_b.into()), "{rule:?}");
@@ -527,7 +528,7 @@ mod tests {
         assert_eq!(list.iter().map(|x| x.pick.key.as_str()).collect::<std::collections::BTreeSet<_>>(), ["Nand", "Video", "x"].into(), "the path to the old folder is the same setting");
         // Nothing picked: OpenClient's settings win, also if the old file is newer.
         let nand = list.iter().find(|x| x.pick.key == "Nand").unwrap().pick.clone();
-        let m = bring(&d, &at, &data, &[], Rule::Newest, &[nand], &saved, &|_, _| {}).unwrap();
+        let m = bring(&d, &at, &data, &[], Rule::Newest, &[nand], &saved, &|_, _, _| {}).unwrap();
         assert_eq!((m.settings, m.kept), (1, 0));
         assert_eq!(get(data.join("Config/app.ini")), format!("[Core]\nVideo = Vulkan\nLoad = {}/tex\nNand = /elsewhere\n", data.display()));
         assert!(!data.join("Config/new.ini").exists());
@@ -549,7 +550,7 @@ mod tests {
         put(old.join("a"), "old a", 2000); put(data.join("a"), "mine a", 1000);
         put(old.join("b"), "b", 1000);
         put(old.join("c"), "c", 1000); put(data.join("c/inside"), "a folder with that name", 1000);
-        assert!(bring(&d, &Place::default(), &data, &[], Rule::Newest, &[], &h.0.join("saved"), &|_, _| {}).unwrap_err().contains("still there"));
+        assert!(bring(&d, &Place::default(), &data, &[], Rule::Newest, &[], &h.0.join("saved"), &|_, _, _| {}).unwrap_err().contains("still there"));
         assert_eq!((get(data.join("a")), get(data.join("b")), get(old.join("a"))), ("mine a".into(), "-".into(), "old a".into()));
     }
 

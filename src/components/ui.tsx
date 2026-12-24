@@ -1,4 +1,5 @@
 // Small building blocks that the bigger components share.
+import { describe, size, type Progress } from "../state/progress";
 import { useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { Layer } from "../input/input";
 
@@ -97,7 +98,21 @@ export const Gear = () => (
   </svg>
 );
 
-export const size = (n: number) => (n > 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n > 1e6 ? `${(n / 1e6).toFixed(0)} MB` : `${Math.ceil(n / 1e3)} kB`);
+/** A progress bar with words: what's happening, how much is done and how long it still takes. */
+export function Bar({ p, stage, more }: { p?: Progress; stage?: string; more?: string }) {
+  const words = [stage ?? p?.stage, ...(p ? describe(p, Date.now()) : [])].filter(Boolean), pct = p?.total ? (p.done / p.total) * 100 : null;
+  return (
+    <div>
+      <p className="text-sm tabular-nums">{words.join(" · ") || (stage === "" ? "" : "One moment...")}{more}</p>
+      <p className="h-5 truncate text-xs text-dim">{p?.note}</p>
+      <div role="progressbar" aria-label={p?.stage || "Working"} aria-valuenow={pct === null ? undefined : Math.round(pct)} aria-valuemin={0} aria-valuemax={100} className="relative h-1.5 overflow-hidden rounded bg-line/60">
+        <div className={`h-full rounded bg-accent transition-[width] ${pct === null ? "waiting w-1/4" : ""}`} style={pct === null ? undefined : { width: `${pct}%` }} />
+      </div>
+    </div>
+  );
+}
+
+export { size };
 
 /** GitLab doesn't tell how large a download is. */
 export const fileName = (a: { name: string; size: number }) => (a.size ? `${a.name} (${size(a.size)})` : a.name);

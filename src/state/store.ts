@@ -1,11 +1,11 @@
 // A tiny store: one object with everything the UI shows, and a hook that redraws when it changes.
+import { follow, type Progress } from "./progress";
 import { useSyncExternalStore } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api, type Offer, type State, type SyncStep } from "../api";
 import { play } from "../sound";
 import type { ModuleUi } from "../modules/ui";
 
-export type Progress = { stage: string; done: number; total: number };
 type Store = {
   data: State | null;
   progress: Record<string, Progress>;
@@ -58,7 +58,7 @@ async function reload() {
 export function connect() {
   const off = [
     listen("changed", reload),
-    listen<Progress & { id: string }>("progress", ({ payload: { id, ...p } }) => set((s) => ({ progress: { ...s.progress, [id]: p } }))),
+    listen<Progress & { id: string }>("progress", ({ payload: { id, ...p } }) => set((s) => ({ progress: { ...s.progress, [id]: follow(s.progress[id], p, Date.now()) } }))),
     listen<{ id: string; line: string }>("log", ({ payload: { id, line } }) =>
       set((s) => ({ logs: { ...s.logs, [id]: [...(s.logs[id] ?? []).slice(-299), line] } }))),
     listen<SyncStep>("syncing", ({ payload }) => set({ syncing: payload })),
