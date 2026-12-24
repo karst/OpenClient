@@ -573,20 +573,31 @@ impl Core {
     /// Folders that belong to OpenClient itself.
     fn own_places(&self) -> Vec<PathBuf> { [self.data.clone(), self.usual.clone()].into_iter().chain(self.libraries().into_iter().map(|l| l.path)).collect() }
 
+    /// Stands for the places where a side repo says to look.
+    fn places(b: &AppBox) -> String { installer::sha256(serde_json::to_string(&b.before).unwrap_or_default().as_bytes()) }
+
     /// Looks if this app was already on the computer. Can take a while, so not on the main thread.
     fn look_before(&self, id: &str) -> R<()> {
         let b = self.db.get(id)?;
         if b.before == Default::default() { return Ok(()) }
         let found = before::look(&b.before, &self.place(&b), &self.dir(id).data(), &self.own_places());
+        // Nothing there? Then remember where we looked, so it doesn't have to happen again.
+        self.db.set_setting(&format!("old_looked:{id}"), &if found.is_empty() { Self::places(&b) } else { String::new() })?;
         if self.old.lock().unwrap().insert(id.into(), found.clone()) != Some(found) { self.changed(); }
         Ok(())
     }
 
-    /// Only the ones that we didn't ask about yet. The others are checked when you open their settings.
-    fn look_before_all(&self) {
-        for b in self.db.boxes().unwrap_or_default() {
-            if b.installed.is_some() && self.db.setting(&format!("old_asked:{}", b.id)).is_none() { let _ = self.look_before(&b.id); }
+    /// Going through all those files takes a while, so not at every start. By itself this looks once per app, and again
+    /// only if its side repo names other places, or if there's something that you haven't answered yet.
+    /// `all`: you pressed the button, so look for everything. Returns the names of the apps it looked for.
+    fn look_before_all(&self, all: bool) -> Vec<String> {
+        let mut names = vec![];
+        for b in self.db.boxes().unwrap_or_default().into_iter().filter(|b| b.before != Default::default()) {
+            let done = self.db.setting(&format!("old_asked:{}", b.id)).is_some() || self.db.setting(&format!("old_looked:{}", b.id)) == Some(Self::places(&b));
+            if !all && (b.installed.is_none() || done) { continue }
+            if self.look_before(&b.id).is_ok() { names.push(b.name); }
         }
+        names
     }
 }
 
@@ -594,6 +605,13 @@ impl Core {
 async fn before_look(c: St<'_>, id: String) -> R<()> {
     let me = c.inner().clone();
     tokio::task::spawn_blocking(move || me.look_before(&id)).await.map_err(|e| e.to_string())?
+}
+
+/// Looks again for everything. Returns the apps it looked for.
+#[tauri::command]
+async fn before_scan(c: St<'_>) -> R<Vec<String>> {
+    let me = c.inner().clone();
+    tokio::task::spawn_blocking(move || me.look_before_all(true)).await.map_err(|e| e.to_string())
 }
 
 /// Not now. The button in the app's settings stays.
@@ -948,7 +966,12 @@ fn delete_dirs(dirs: &[PathBuf]) -> R<()> {
 }
 
 #[tauri::command]
-async fn check_updates(c: St<'_>, repo: Option<String>) -> R<Vec<String>> { c.check(repo.as_deref()).await }
+async fn check_updates(c: St<'_>, repo: Option<String>) -> R<Vec<String>> {
+    let r = c.check(repo.as_deref()).await;
+    let me = c.inner().clone();
+    std::thread::spawn(move || me.look_before_all(false));
+    r
+}
 
 // ---------------------------------------------------------------- commands: apps
 
@@ -1736,7 +1759,7 @@ pub fn run() {
                     if let Err(e) = core.play_now(id).await { let _ = core.app.emit("problem", e); }
                 }
                 let me = core.clone();
-                std::thread::spawn(move || me.look_before_all());
+                std::thread::spawn(move || me.look_before_all(false));
                 // Saves from your other computers can arrive at any moment, so look every 15 minutes.
                 let me = core.clone();
                 tauri::async_runtime::spawn(async move { loop {
@@ -1747,6 +1770,9 @@ pub fn run() {
                     if core.auto_check() {
                         let last = core.db.setting("last_check").and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
                         if check_due(now() - last, core.db.setting("last_check_by").as_deref(), &version()) { let _ = core.check(None).await; }
+                        // The side repos may have just told us where to look.
+                        let me = core.clone();
+                        std::thread::spawn(move || me.look_before_all(false));
                         let _ = core.check_app().await;
                         let _ = core.update_many(|b| b.settings.auto_update).await;
                     }
@@ -1759,7 +1785,7 @@ pub fn run() {
             get_state, battery, screen_keyboard, edit_box, own_layout, open_layout, set_check_on_start, set_key, preview_repo, search_sites, open_page, add_repo, remove_repo, pick_module, unpick_module, check_updates,
             install_box, update_all, rollback_box, uninstall_box, launch_box, own_add, own_locate, program_info, program_folder, program_keep, program_save, program_get, choose_file, launch_options,
             art_auto, art_search, art_images, art_set, module_enable, module_rpc, run_script,
-            set_develop, before_look, before_later, before_rules, before_move, missing_home, missing_home_solve, move_home, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, cloud_want, cloud_game, cloud_games_folder, backup_set, backup_now, backup_forget_lost, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,
+            set_develop, before_look, before_scan, before_later, before_rules, before_move, missing_home, missing_home_solve, move_home, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, cloud_want, cloud_game, cloud_games_folder, backup_set, backup_now, backup_forget_lost, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,
             play_sound, set_sound, remove_shortcut, set_test_builds, set_in_steam, trust_box, module_delete, set_module_key, agree_own_games, app_check, app_update
         ])
         .run(tauri::generate_context!())

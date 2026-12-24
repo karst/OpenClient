@@ -85,16 +85,28 @@ export function OldApp({ box, onClose }: { box: Box; onClose: () => void }) {
 /** In Settings > Storage: what you want every time. */
 export function OldRules({ data }: { data: State }) {
   const { same, folder } = data.oldRules, ask = { id: "ask", name: "Ask me" };
+  const [looked, setLooked] = useState<string[] | "busy" | null>(null), [open, setOpen] = useState<string | null>(null);
+  const scan = async () => { setLooked("busy"); setLooked((await attempt(api.beforeScan())) ?? null); };
+  const found = data.boxes.filter((b) => b.old), box = data.boxes.find((b) => b.id === open);
   return (
     <>
       <h3 className="mt-8 mb-1 text-lg font-bold">Apps you already had</h3>
-      <p className="mb-2 text-dim">If you had an app before OpenClient, its saves and settings can move in. These are your standard answers.</p>
+      <p className="mb-2 text-dim">If you had an app before OpenClient, its saves and settings can move in.</p>
+      <Row title="Look for them" hint={looked === "busy" ? "Looking through your folders..." : !looked ? "OpenClient does this once per app. Press this to look again" : !looked.length ? "None of your apps say where to look yet. Check for updates first" : `Looked for ${looked.join(", ")}. ${found.length ? "" : "Nothing found"}`}>
+        <Btn disabled={looked === "busy"} onClick={scan}><span aria-hidden>↻</span> {looked === "busy" ? "Scanning..." : "Scan again"}</Btn>
+      </Row>
+      {found.map((b) => (
+        <Row key={b.id} title={b.name} hint={<>{[...b.old!.folders, ...b.old!.programs.map((p) => `Installed: ${p.name} ${p.name.includes(p.version) ? "" : p.version}`)].map((f) => <span key={f} className="block break-all">{f}</span>)}{b.old!.files > 0 && `${files(b.old!.files)}, ${size(b.old!.size)}`}{!b.installed && !b.busy && <span className="block">You haven't installed it in OpenClient yet</span>}</>}>
+          <Btn disabled={b.busy || b.running} onClick={() => setOpen(b.id)}>Move to OpenClient</Btn>
+        </Row>
+      ))}
       <Row title="A file is in both places" hint="The other version is always kept as a backup">
         <Choice title="Which one wins?" value={same} options={[ask, ...SAME]} onPick={(v) => attempt(api.beforeRules(v, folder))} />
       </Row>
       <Row title="The old folder, after moving">
         <Choice title="What should happen to the old folder?" value={folder} options={[ask, ...after(data.os)]} onPick={(v) => attempt(api.beforeRules(same, v))} />
       </Row>
+      {box && <OldApp key={box.id} box={box} onClose={() => setOpen(null)} />}
     </>
   );
 }

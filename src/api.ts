@@ -128,6 +128,7 @@ export const api = {
   cloudPage: (id: string) => invoke<void>("cloud_page", { id }),
   cloudInstall: (id: string) => invoke<void>("cloud_install", { id }),
   beforeLook: (id: string) => invoke<void>("before_look", { id }),
+  beforeScan: () => invoke<string[]>("before_scan"),
   beforeLater: (id: string) => invoke<void>("before_later", { id }),
   beforeRules: (same: string, folder: string) => invoke<void>("before_rules", { same, folder }),
   beforeMove: (id: string, files: boolean, same: string, folder: string, programs: string[]) => invoke<string[]>("before_move", { id, files, same, folder, programs }),
