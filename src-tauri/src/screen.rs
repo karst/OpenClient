@@ -211,7 +211,16 @@ mod windows_only {
         #[test]
         #[ignore = "opens windows, so only by hand"]
         fn screen_comes_to_the_front() {
-            let open = |code: &str| { let c = game(code); std::thread::sleep(Duration::from_secs(7)); let mut f = Family(HashMap::from([(c.id(), Instant::now())])); f.look(); (f.window().expect("a window"), f, c) };
+            let open = |code: &str| { 
+                let (c, start) = (game(code), Instant::now());
+                let mut f = Family(HashMap::from([(c.id(), start)]));
+                loop {
+                    f.look();
+                    if let Some(h) = f.window() { std::thread::sleep(Duration::from_secs(1)); return (h, f, c) }
+                    assert!(start.elapsed() < Duration::from_secs(60), "a window");
+                    std::thread::sleep(Duration::from_millis(300));
+                }
+            };
             let a = open("$f.Text='The game'");
             let b = open("$f.FormBorderStyle='None'; $f.WindowState='Maximized'; $f.Text='Like Big Picture'");
             for h in [a.0, b.0, a.0, b.0, a.0] {
