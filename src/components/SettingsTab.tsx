@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, type Box, type Item, type Settings } from "../api";
 import { fields } from "../modules/ui";
 import { attempt, toast, useStore } from "../state/store";
+import { OldApp } from "./OldApp";
 import { pickFolder } from "./Folders";
 import { PickShelf } from "./Shelf";
 import { Btn, Choice, Confirm, Dialog, Row, size, TextField, Toggle } from "./ui";
@@ -94,6 +95,18 @@ function Layout({ box }: { box: Box }) {
   );
 }
 
+/** Only shows up if this app was on the computer before. */
+function Before({ box }: { box: Box }) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => { attempt(api.beforeLook(box.id)); }, [box.id]);
+  return (
+    <>
+      {box.old && <Row title="Already on this computer" hint={[...box.old.folders, ...box.old.programs.map((p) => p.name)].map((f) => <span key={f} className="block break-all">{f}</span>)}><Btn disabled={box.busy || box.running} onClick={() => setOpen(true)}>Move to OpenClient</Btn></Row>}
+      {open && <OldApp box={box} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
 export function SettingsTab({ box }: { box: Box }) {
   const s = box.settings, libs = useStore().data!.libraries;
   const [wipe, setWipe] = useState(false);
@@ -135,6 +148,7 @@ export function SettingsTab({ box }: { box: Box }) {
       <Row title="Environment variables" hint="One per line"><TextField multiline label="Environment variables" value={Object.entries(s.env).map(([k, v]) => `${k}=${v}`).join("\n")} placeholder="NAME=value" onSave={saveEnv} /></Row>
       <Row title="Working folder" hint="Empty means the program's own folder"><TextField label="Working folder" value={s.cwd} onSave={(cwd) => save({ cwd })} /></Row>
       <Layout box={box} />
+      <Before box={box} />
       <OwnFolder box={box} />
       <Saves box={box} />
       {box.previous && <Row title="Other version" hint={`${box.previous.version} is kept on this computer`}><Btn disabled={box.busy || box.running} onClick={() => setAsk("rollback")}>Switch to {box.previous.version}</Btn></Row>}

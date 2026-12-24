@@ -304,6 +304,36 @@
             }
           }
         },
+        "before": {
+          "type": "object",
+          "description": "Where to find this app if it was already on the computer, so OpenClient can offer to move it",
+          "properties": {
+            "folders": {
+              "type": "object",
+              "description": "windows, linux or macos -> its usual folders with saves and settings, best one first",
+              "additionalProperties": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["from"],
+                  "properties": {
+                    "from": { "type": "string", "description": "Like {documents}/My Game, %APPDATA%/My Game or ~/.config/my-game" },
+                    "to": { "type": "string", "description": "A folder inside {data}. Leave it out for {data} itself" }
+                  }
+                }
+              }
+            },
+            "skip": {
+              "$ref": "#/$defs/list",
+              "description": "Files that aren't worth moving, like Cache/**"
+            },
+            "programs": {
+              "type": "object",
+              "description": "windows: a pattern for its whole name in the list of installed apps. linux: flatpak:<id> or system:<program>. macos: the name of the app, like My Game.app",
+              "additionalProperties": { "$ref": "#/$defs/list" }
+            }
+          }
+        },
         "data": {
           "type": "object",
           "description": "How to tell the app to keep its files in its own folder. {data} becomes the full path of that folder.",

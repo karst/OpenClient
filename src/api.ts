@@ -23,6 +23,8 @@ export type Box = {
   latest: { tag: string } | null; file: string | null; files: Asset[];
   installed: Installed | null; previous: Installed | null; skipped: string | null;
   library: string | null; folder: string | null; played: number; prerelease: boolean; develop_repo: string; pinned_tag: string | null;
+  /** This app was on the computer before, outside of OpenClient. */
+  old: { folders: string[]; files: number; size: number; both: number; new: number; programs: { id: string; name: string; version: string; how: "silent" | "ask" | "hand" }[] } | null; old_asked: boolean;
   own_layout: boolean; contained: boolean; data_folder: string; data_used: boolean; has_files: boolean;
   secrets?: { name: string; title: string; saved: boolean }[];
   shortcut: { parent: string; key: string; title: string; subtitle: string } | null;
@@ -41,7 +43,7 @@ export type Suggested = { repo: string; name: string; author: string; about: str
 /** One line in the module browser. `id` is the box that it becomes. */
 export type Offered = { id: string; name: string; author: string; about: string; module: boolean; here: boolean };
 export type State = { boxes: Box[]; repos: Repo[]; os: string; keys: { sgdb: boolean; github: boolean }; checkOnStart: boolean; lastCheck: number | null;
-  syncing: SyncStep; backupLimit: number; backupKeys: boolean; containedChoice: boolean;
+  syncing: SyncStep; backupLimit: number; backupKeys: boolean; containedChoice: boolean; oldRules: { same: "ask" | "newest" | "mine"; folder: "ask" | "bin" | "delete" | "leave" };
   /** OpenClient's own files: settings and covers. */
   home: { path: string; usual: boolean };
   libraries: { id: string; path: string }[]; libraryDefault: string;
@@ -101,6 +103,10 @@ export const api = {
   cloudApps: () => invoke<{ id: string; name: string; direct: boolean }[]>("cloud_apps"),
   cloudPage: (id: string) => invoke<void>("cloud_page", { id }),
   cloudInstall: (id: string) => invoke<void>("cloud_install", { id }),
+  beforeLook: (id: string) => invoke<void>("before_look", { id }),
+  beforeLater: (id: string) => invoke<void>("before_later", { id }),
+  beforeRules: (same: string, folder: string) => invoke<void>("before_rules", { same, folder }),
+  beforeMove: (id: string, files: boolean, same: string, folder: string, programs: string[]) => invoke<string[]>("before_move", { id, files, same, folder, programs }),
   containedChoice: (change: boolean) => invoke<void>("contained_choice", { switch: change }),
   backupItems: (id: string) => invoke<Item[]>("backup_items", { id }),
   backupChoose: (id: string, item: string, on: boolean) => invoke<void>("backup_choose", { id, item, on }),

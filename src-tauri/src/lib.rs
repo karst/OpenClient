@@ -2,6 +2,7 @@
 //! the React side with `invoke("name", { ... })`. They return `Result`: Ok = data, Err = message for the user.
 
 mod battery;
+mod before;
 mod backup;
 mod cloud;
 mod db;
@@ -69,6 +70,8 @@ struct Core {
     /// Games being copied: box and path, see games.rs
     copying: Mutex<HashSet<(String, String)>>,
     copy_turn: Mutex<()>,
+    /// Apps that were already on this computer, see before.rs
+    old: Mutex<HashMap<String, before::Found>>,
     /// Counts your changes, see `sync_soon`.
     changes: std::sync::atomic::AtomicU64,
     /// Boxes that are being installed, updated or removed right now.
@@ -202,6 +205,7 @@ impl Core {
                 b.feed = e.source.as_ref().and_then(|s| s.feed.clone());
                 b.backup = e.backup.clone();
                 b.data = e.data.clone();
+                b.before = e.before.clone();
                 b.shelf = e.shelf.clone();
                 b.tiles_shelf = e.tiles_shelf.clone();
                 b.asset_match = e.source.as_ref().and_then(|s| s.asset_match.get(&platform_key()).or(s.asset_match.get(OS)).cloned());
@@ -557,6 +561,95 @@ impl Core {
     }
 }
 
+// ---------------------------------------------------------------- apps you already had, see before.rs
+
+impl Core {
+    /// "ask" until you chose something.
+    fn old_rule(&self, name: &str) -> String { self.db.setting(name).unwrap_or_else(|| "ask".into()) }
+
+    /// Folders that belong to OpenClient itself.
+    fn own_places(&self) -> Vec<PathBuf> { [self.data.clone(), self.usual.clone()].into_iter().chain(self.libraries().into_iter().map(|l| l.path)).collect() }
+
+    /// Looks if this app was already on the computer. Can take a while, so not on the main thread.
+    fn look_before(&self, id: &str) -> R<()> {
+        let b = self.db.get(id)?;
+        if b.before == Default::default() { return Ok(()) }
+        let found = before::look(&b.before, &self.place(&b), &self.dir(id).data(), &self.own_places());
+        if self.old.lock().unwrap().insert(id.into(), found.clone()) != Some(found) { self.changed(); }
+        Ok(())
+    }
+
+    /// Only the ones that we didn't ask about yet. The others are checked when you open their settings.
+    fn look_before_all(&self) {
+        for b in self.db.boxes().unwrap_or_default() {
+            if b.installed.is_some() && self.db.setting(&format!("old_asked:{}", b.id)).is_none() { let _ = self.look_before(&b.id); }
+        }
+    }
+}
+
+#[tauri::command]
+async fn before_look(c: St<'_>, id: String) -> R<()> {
+    let me = c.inner().clone();
+    tokio::task::spawn_blocking(move || me.look_before(&id)).await.map_err(|e| e.to_string())?
+}
+
+/// Not now. The button in the app's settings stays.
+#[tauri::command]
+fn before_later(c: St, id: String) -> R<()> { c.db.set_setting(&format!("old_asked:{id}"), "1")?; c.changed(); Ok(()) }
+
+fn check_rules(same: &str, folder: &str) -> R<()> {
+    if ["ask", "newest", "mine"].contains(&same) && ["ask", "bin", "delete", "leave"].contains(&folder) { Ok(()) } else { Err("Unknown choice.".into()) }
+}
+
+#[tauri::command]
+fn before_rules(c: St, same: String, folder: String) -> R<()> {
+    check_rules(&same, &folder)?;
+    c.db.set_setting("old_same", &same)?;
+    c.db.set_setting("old_folder", &folder)?;
+    c.changed();
+    Ok(())
+}
+
+/// `files`: move the saves and settings. `same`: which one wins if both have a file. `folder`: what happens to the old folder.
+/// `programs`: what to uninstall. Returns what you should know about it, in a few lines.
+#[tauri::command]
+async fn before_move(c: St<'_>, id: String, files: bool, same: String, folder: String, programs: Vec<String>) -> R<Vec<String>> {
+    check_rules("ask", &folder)?;
+    let rule = before::Rule::parse(&same).ok_or("Unknown choice.")?;
+    let _busy = c.claim(&id)?;
+    let _one_at_a_time = c.syncing.lock().await;
+    let (me, b) = (c.inner().clone(), c.db.get(&id)?);
+    let notes = tokio::task::spawn_blocking(move || -> R<Vec<String>> {
+        let (at, data, ours) = (me.place(&b), me.dir(&b.id).data(), me.own_places());
+        let saved = me.data.join("save-backups").join(&b.id).join(format!("moved-{}", now()));
+        let say = |stage: &str, done: u64, total: u64| { let _ = me.app.emit("progress", json!({ "id": b.id, "stage": stage, "done": done, "total": total })); };
+        let mut notes = vec![];
+        if files {
+            let last = std::cell::Cell::new(std::time::Instant::now());
+            let m = before::bring(&b.before, &at, &data, &ours, rule, &saved, &|done, total| if last.get().elapsed().as_millis() > 150 { last.set(std::time::Instant::now()); say("Moving your files", done, total) })?;
+            // From now on it uses its own folder, or it wouldn't see any of this.
+            if !b.is_contained() { me.db.edit(&b.id, |b| { b.contained = None; b.changed_at = now(); })?; }
+            me.log(&b.id, format!("Brought {} files from {}", m.files, m.folders.iter().map(|f| f.display().to_string()).collect::<Vec<_>>().join(", ")));
+            notes.push(format!("{} file{} moved to OpenClient.", m.files, if m.files == 1 { "" } else { "s" }));
+            if m.kept > 0 { notes.push(format!("{} file{} in both places. The other version is in {}.", m.kept, if m.kept == 1 { " was" } else { "s were" }, saved.display())); }
+        }
+        me.db.set_setting(&format!("old_asked:{}", b.id), "1")?;
+        for p in &programs {
+            say("Uninstalling the old app", 0, 0);
+            match before::uninstall(&b.before, &ours, p) { Ok(name) => { me.log(&b.id, format!("Uninstalled {name}")); notes.push(format!("{name} is uninstalled.")); } Err(e) => notes.push(e) }
+        }
+        if files {
+            let left = before::clean(&b.before, &at, &data, &ours, &folder, &saved);
+            if !left.is_empty() { notes.push(format!("This folder is still there: {}.", left.join(", "))); }
+        }
+        say("", 0, 0);
+        me.look_before(&b.id)?;
+        Ok(notes)
+    }).await.map_err(|e| e.to_string())??;
+    c.sync_later(Some(id));
+    Ok(notes)
+}
+
 // ---------------------------------------------------------------- commands: state
 
 /// The files of a release that OpenClient can unpack, for the UI to choose from.
@@ -596,6 +689,8 @@ fn get_state(c: St) -> R<Value> {
         v["data_used"] = json!(has_files(&data, 5));
         v["has_files"] = json!(c.dir(&b.id).0.exists());
         v["folder"] = json!(b.installed.as_ref().map(|_| c.dir(&b.id).0));
+        v["old"] = json!(c.old.lock().unwrap().get(&b.id).filter(|o| !o.is_empty()));
+        v["old_asked"] = json!(c.db.setting(&format!("old_asked:{}", b.id)).is_some());
         v["save_folders"] = json!(c.save_folders(b).iter().map(|f| &f.root).collect::<Vec<_>>());
         v["files"] = json!(b.latest.as_ref().map(installable).unwrap_or_default());
         v["has_update"] = json!(repos::has_update(b));
@@ -617,6 +712,7 @@ fn get_state(c: St) -> R<Value> {
         "home": { "path": c.data, "usual": c.data == c.usual },
         "libraries": c.libraries(), "libraryDefault": c.default_library(),
         "syncing": *c.sync_step.lock().unwrap(), "backupLimit": c.backup_limit(), "backupKeys": c.backs_up_keys(), "containedChoice": c.db.setting("contained_choice").as_deref() == Some("ask"),
+        "oldRules": { "same": c.old_rule("old_same"), "folder": c.old_rule("old_folder") },
         "sound": { "on": c.sound_on(), "volume": c.volume(), "set": c.db.setting("sound_set").unwrap_or_default() },
         "steam": { "on": c.in_steam(), "found": steam::found() }, "controller": gamepad::there(),
         "backup": { "folder": c.backup_folder().map(|f| if c.on_drive() { drive::PLACE.into() } else { f.to_string_lossy().to_string() }), "google": { "ready": drive::app_id().is_some(), "account": c.db.setting("google_account").filter(|a| !a.is_empty()) }, "last": c.db.setting("last_sync").and_then(|s| serde_json::from_str::<Value>(&s).ok()) },
@@ -832,6 +928,7 @@ async fn check_updates(c: St<'_>, repo: Option<String>) -> R<Vec<String>> { c.ch
 async fn install_box(c: St<'_>, id: String, library: Option<String>) -> R<()> {
     let new = c.db.get(&id)?.installed.is_none();
     c.install(&id, library).await?;
+    if new { let (me, id) = (c.inner().clone(), id.clone()); std::thread::spawn(move || me.look_before(&id)); }
     if new { c.sync(Some(&id)).await.map(|_| ()) } else { Ok(()) }
 }
 
@@ -1503,7 +1600,7 @@ pub fn run() {
                 drive: Arc::new(drive::Drive::new(http.clone(), &data)), http,
                 app: h.clone(), db, device,
                 sounds: sounds::Sounds::start(), custom_sounds: Default::default(), app_update: Default::default(), syncing: Default::default(), sync_step: Mutex::new(json!(false)), quit_after: Default::default(),
-                data, usual, keys: Default::default(), module_keys: Default::default(), copying: Default::default(), copy_turn: Default::default(), changes: Default::default(), busy: Default::default(), running: Default::default(),
+                data, usual, keys: Default::default(), module_keys: Default::default(), old: Default::default(), copying: Default::default(), copy_turn: Default::default(), changes: Default::default(), busy: Default::default(), running: Default::default(),
                 offers: Default::default(), checking: Default::default(), wake: Default::default(),
             });
             // First start: choose where apps go. Later starts: use what's in the settings.
@@ -1567,6 +1664,8 @@ pub fn run() {
                 if let Some(id) = args.iter().position(|a| a == "--play").and_then(|i| args.get(i + 1)) {
                     if let Err(e) = core.play_now(id).await { let _ = core.app.emit("problem", e); }
                 }
+                let me = core.clone();
+                std::thread::spawn(move || me.look_before_all());
                 // Saves from your other computers can arrive at any moment, so look every 15 minutes.
                 let me = core.clone();
                 tauri::async_runtime::spawn(async move { loop {
@@ -1589,7 +1688,7 @@ pub fn run() {
             get_state, battery, edit_box, own_layout, open_layout, set_check_on_start, set_key, preview_repo, add_repo, remove_repo, pick_module, unpick_module, check_updates,
             install_box, update_all, rollback_box, uninstall_box, launch_box, choose_file, launch_options,
             art_auto, art_search, art_images, art_set, module_enable, module_rpc, run_script,
-            set_develop, missing_home, missing_home_solve, move_home, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, cloud_want, cloud_game, cloud_games_folder, backup_set, backup_now, backup_forget_lost, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,
+            set_develop, before_look, before_later, before_rules, before_move, missing_home, missing_home_solve, move_home, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, cloud_want, cloud_game, cloud_games_folder, backup_set, backup_now, backup_forget_lost, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,
             play_sound, set_sound, remove_shortcut, set_test_builds, set_in_steam, trust_box, module_delete, set_module_key, agree_own_games, app_check, app_update
         ])
         .run(tauri::generate_context!())

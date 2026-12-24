@@ -202,6 +202,8 @@ pub struct AppBox {
     pub contained: Option<bool>,
     /// How this app can be told to do that, from the manifest.
     pub data: DataDef,
+    /// Where it is if you had it before OpenClient, from the manifest.
+    pub before: BeforeDef,
     /// What goes in the backup: "folder/world" -> yes or no. Missing = not decided yet.
     pub backup_items: BTreeMap<String, Timed<bool>>,
     /// The shelf that the side repo gives this app, and the one for its tiles. Empty = it doesn't say.
@@ -249,6 +251,22 @@ pub struct DataDef {
     pub args_last: bool,
     pub find: Vec<FindDef>,
 }
+
+/// The "before" part of openclient-repo.json: where to find this app if it was already on the computer.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BeforeDef {
+    /// system -> folders with saves and settings. The same layout as {data}.
+    pub folders: BTreeMap<String, Vec<FromTo>>,
+    /// Not worth moving, like "Cache/**".
+    pub skip: Vec<String>,
+    /// system -> what it's called when it's installed, see before.rs
+    pub programs: BTreeMap<String, Vec<String>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FromTo { pub from: String, /** A folder inside {data}. Empty = {data} itself. */ pub to: String }
 
 /// Files of another game that this app needs, and the setting in the app's own .ini file for where they are.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -424,6 +442,8 @@ pub struct ManifestEntry {
     pub backup: BackupDef,
     #[serde(default)]
     pub data: DataDef,
+    #[serde(default)]
+    pub before: BeforeDef,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
