@@ -1,6 +1,6 @@
 # Ryubing for OpenClient
 
-A module for [OpenClient](https://github.com/karst/OpenClient), from build 58. In OpenClient, open the gear menu and add `karst/OpenClient@ryubing`.
+A module for [OpenClient](https://github.com/karst/OpenClient), from build 59. In OpenClient, open the gear menu and add `karst/OpenClient@ryubing`.
 
 - Shows the games in folders that you choose, starts them with Ryubing, and puts them on the main page.
 - Keeps a copy of every save and mod in your backup, per game. Ryubing numbers its saves differently on every computer, so its own folders can't be synced.
