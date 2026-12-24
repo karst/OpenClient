@@ -27,6 +27,45 @@
           "macos": "macOS-[0-9.]+\\.zip$"
         }
       },
+      "before": {
+        "folders": {
+          "windows": [
+            {
+              "from": "%APPDATA%/PrismLauncher"
+            }
+          ],
+          "linux": [
+            {
+              "from": "~/.local/share/PrismLauncher"
+            },
+            {
+              "from": "~/.var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher"
+            }
+          ],
+          "macos": [
+            {
+              "from": "~/Library/Application Support/PrismLauncher"
+            }
+          ]
+        },
+        "skip": [
+          "cache/**",
+          "logs/**"
+        ],
+        "programs": {
+          "windows": [
+            "Prism ?Launcher( [0-9.]+)?"
+          ],
+          "linux": [
+            "flatpak:org.prismlauncher.PrismLauncher",
+            "system:prismlauncher"
+          ],
+          "macos": [
+            "Prism Launcher.app",
+            "PrismLauncher.app"
+          ]
+        }
+      },
       "backup": {
         "skip_app_folder": true,
         "folders": {
@@ -199,6 +238,40 @@
           "windows_aarch64": "windows-portable-arm64\\.zip$",
           "linux_x86_64": "linux-x86_64\\.AppImage$",
           "macos": "macos-universal\\.zip$"
+        }
+      },
+      "before": {
+        "folders": {
+          "windows": [
+            {
+              "from": "{documents}/OpenRCT2"
+            }
+          ],
+          "linux": [
+            {
+              "from": "~/.config/OpenRCT2"
+            },
+            {
+              "from": "~/.var/app/io.openrct2.OpenRCT2/config/OpenRCT2"
+            }
+          ],
+          "macos": [
+            {
+              "from": "~/Library/Application Support/OpenRCT2"
+            }
+          ]
+        },
+        "programs": {
+          "windows": [
+            "OpenRCT2( v?[0-9][0-9a-z.-]*)?"
+          ],
+          "linux": [
+            "flatpak:io.openrct2.OpenRCT2",
+            "system:openrct2"
+          ],
+          "macos": [
+            "OpenRCT2.app"
+          ]
         }
       },
       "backup": {
@@ -395,6 +468,47 @@
           "-C",
           "Dolphin.AutoUpdate.UpdateTrack="
         ]
+      },
+      "before": {
+        "folders": {
+          "windows": [
+            {
+              "from": "{documents}/Dolphin Emulator"
+            },
+            {
+              "from": "%APPDATA%/Dolphin Emulator"
+            }
+          ],
+          "linux": [
+            {
+              "from": "~/.local/share/dolphin-emu"
+            },
+            {
+              "from": "~/.config/dolphin-emu",
+              "to": "Config"
+            },
+            {
+              "from": "~/.var/app/org.DolphinEmu.dolphin-emu/data/dolphin-emu"
+            },
+            {
+              "from": "~/.var/app/org.DolphinEmu.dolphin-emu/config/dolphin-emu",
+              "to": "Config"
+            }
+          ]
+        },
+        "skip": [
+          "Cache/**",
+          "Logs/**"
+        ],
+        "programs": {
+          "windows": [
+            "Dolphin( Emulator)?( \\(?(x64|x86|64-bit)\\)?)?( [0-9][0-9a-z.-]*)?"
+          ],
+          "linux": [
+            "flatpak:org.DolphinEmu.dolphin-emu",
+            "system:dolphin-emu"
+          ]
+        }
       },
       "backup": {
         "skip_app_folder": true,
