@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api, isOwn, type Box, type Item, type Settings } from "../api";
 import { fields } from "../modules/ui";
 import { attempt, toast, useStore } from "../state/store";
-import { OldApp } from "./OldApp";
+import { OldApp, OldSettings } from "./OldApp";
 import { pickFolder } from "./Folders";
 import { OwnProgram, WholeProgram } from "./OwnApp";
 import { RemoveRepo } from "./RemoveRepo";
@@ -156,6 +156,7 @@ export function SettingsTab({ box }: { box: Box }) {
       {runner}
       {start}
       <Before box={box} />
+      <OldSettings box={box} />
       <OwnFolder box={box} />
       <Saves box={box} />
       {box.previous && <Row title="Other version" hint={`${box.previous.version} is kept on this computer`}><Btn disabled={box.busy || box.running} onClick={() => setAsk("rollback")}>Switch to {box.previous.version}</Btn></Row>}

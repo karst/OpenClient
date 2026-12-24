@@ -5,7 +5,7 @@
 //!
 //! The order matters: copy, check, and only then remove anything. If copying fails, everything is put back.
 
-use crate::{model::{BeforeDef, OS}, rpc::{self, Place}, sync::{glob, safe}};
+use crate::{settings::{self, Diff, Pick}, model::{BeforeDef, OS}, rpc::{self, Place}, sync::{glob, safe}};
 use regex::Regex;
 use serde::Serialize;
 use std::{fs, path::{Path, PathBuf}, process::Command, time::SystemTime};
@@ -34,10 +34,12 @@ pub struct Found {
     pub both: usize,
     /// Files that OpenClient doesn't have yet.
     pub new: usize,
+    /// Settings that are different.
+    pub settings: usize,
     pub programs: Vec<Program>,
 }
 
-impl Found { pub fn is_empty(&self) -> bool { self.new + self.both == 0 && !self.programs.iter().any(|p| p.how != "hand") } }
+impl Found { pub fn is_empty(&self) -> bool { self.new + self.both + self.settings == 0 && !self.programs.iter().any(|p| p.how != "hand") } }
 
 struct Item { from: PathBuf, rel: String, size: u64, link: bool }
 
@@ -87,6 +89,7 @@ fn items(d: &BeforeDef, list: &[(PathBuf, String)]) -> R<Vec<Item>> {
         walk(dir, "", &skip, &mut some).map_err(|e| format!("Can't read {}: {e}", dir.display()))?;
         for mut i in some {
             if !to.is_empty() { i.rel = format!("{to}/{}", i.rel); }
+            if skip.iter().any(|s| s.is_match(&i.rel)) { continue }
             // Two old folders with the same file: the folder that's first in the list is the best one.
             if names.insert(i.rel.clone()) { out.push(i); }
         }
@@ -115,12 +118,81 @@ pub fn look(d: &BeforeDef, at: &Place, data: &Path, ours: &[PathBuf]) -> Found {
         out.files += list.len();
         out.size += list.iter().map(|i| i.size).sum::<u64>();
         for i in &list {
+            if let Some(old) = old_settings(d, i, at, data) { out.settings += settings::diff(&d.settings, &i.rel, read(&data.join(&i.rel)).as_deref(), &old, false).len(); continue }
             let to = data.join(&i.rel);
             if fs::symlink_metadata(&to).is_err() { out.new += 1; } else if !i.link && !arrived(&i.from, &to) { out.both += 1; }
         }
         out.folders.push(one.0);
     }
     out
+}
+
+/// A text file that isn't too large to be settings.
+fn read(p: &Path) -> Option<String> { if fs::metadata(p).ok()?.len() > 1 << 20 { return None } fs::read_to_string(p).ok() }
+
+fn is_compared(d: &BeforeDef, rel: &str) -> bool { is_settings(Path::new(rel)) && d.settings.files.iter().any(|g| glob(g).is_match(rel)) }
+
+/// The text of an old settings file that we compare per setting. Paths to the old folder point to the new one.
+fn old_settings(d: &BeforeDef, i: &Item, at: &Place, data: &Path) -> Option<String> {
+    if i.link || !is_compared(d, &i.rel) { return None }
+    Some(with_new_paths(&read(&i.from)?, &declared(d, at), data))
+}
+
+/// The old folders, also if they're gone now.
+fn declared(d: &BeforeDef, at: &Place) -> Vec<(PathBuf, String)> { d.folders.get(OS).into_iter().flatten().filter_map(|f| Some((rpc::expand(&f.from, at)?, f.to.clone()))).collect() }
+
+/// Every setting that's different in the old app.
+pub fn compare(d: &BeforeDef, at: &Place, data: &Path, ours: &[PathBuf]) -> R<Vec<Diff>> {
+    Ok(items(d, &folders(d, at, ours))?.iter().filter_map(|i| Some((i, old_settings(d, i, at, data)?))).flat_map(|(i, old)| settings::diff(&d.settings, &i.rel, read(&data.join(&i.rel)).as_deref(), &old, false)).collect())
+}
+
+/// Where OpenClient's own settings files go before they change. Next to it are those of the old app.
+const MINE: &str = "openclient";
+
+/// Settings that were kept when you moved an app in: the newest folder that has some, and if they're surely the old app's.
+fn kept(d: &BeforeDef, saved: &Path) -> Option<(PathBuf, bool, Vec<String>)> {
+    let mut all: Vec<PathBuf> = fs::read_dir(saved).ok()?.flatten().filter(|e| e.file_name().to_string_lossy().starts_with("moved-")).map(|e| e.path()).collect();
+    all.sort();
+    all.into_iter().rev().find_map(|p| {
+        let mut found = vec![];
+        walk(&p, "", &[], &mut found).ok()?;
+        let list: Vec<String> = found.into_iter().map(|i| i.rel).filter(|r| is_compared(d, r)).collect();
+        (!list.is_empty()).then(|| { let sure = p.join(MINE).is_dir(); (p, sure, list) })
+    })
+}
+pub fn can_redo(d: &BeforeDef, saved: &Path) -> bool { !d.settings.files.is_empty() && kept(d, saved).is_some() }
+
+/// Compares what the app uses now with what was kept. The answer also says if that's surely from the old app.
+pub fn compare_kept(d: &BeforeDef, at: &Place, data: &Path, saved: &Path) -> Option<(bool, Vec<Diff>)> {
+    let (dir, sure, list) = kept(d, saved)?;
+    Some((sure, list.iter().filter_map(|r| Some((r, with_new_paths(&read(&dir.join(r))?, &declared(d, at), data)))).flat_map(|(r, t)| settings::diff(&d.settings, r, read(&data.join(r)).as_deref(), &t, !sure)).collect()))
+}
+
+/// Uses the picked settings from what was kept. The files as they are now go to `backup` first.
+pub fn redo(d: &BeforeDef, at: &Place, data: &Path, saved: &Path, backup: &Path, picks: &[Pick]) -> R<usize> {
+    let (dir, _, list) = kept(d, saved).ok_or("There are no settings from before.")?;
+    let mut n = 0;
+    for r in &list {
+        let Some(other) = read(&dir.join(r)) else { continue };
+        let (to, some) = (data.join(r), picks.iter().filter(|p| p.file == *r).count());
+        if some == 0 { continue }
+        let now = read(&to).unwrap_or_default();
+        if to.exists() { copy(&to, &backup.join(r))?; }
+        crate::modnet::write(&to, settings::merge(&now, &with_new_paths(&other, &declared(d, at), data), r, picks).as_bytes())?;
+        n += some;
+    }
+    Ok(n)
+}
+
+/// Empties all settings files, so the app starts with its standard settings. Saves stay.
+/// Not deleting them: a sync would think they got lost, and bring them back.
+pub fn reset(d: &BeforeDef, data: &Path, backup: &Path) -> R<usize> {
+    let mut found = vec![];
+    if data.is_dir() { walk(data, "", &[], &mut found).map_err(|e| e.to_string())?; }
+    let list: Vec<Item> = found.into_iter().filter(|i| !i.link && i.size > 0 && is_compared(d, &i.rel)).collect();
+    for i in &list { copy(&i.from, &backup.join(&i.rel))?; }
+    for i in &list { crate::modnet::write(&i.from, b"")?; }
+    Ok(list.len())
 }
 
 /// Which file wins if it's in both places. The other one always goes to `save-backups`.
@@ -131,7 +203,7 @@ impl Rule {
 }
 
 #[derive(Debug, Default, PartialEq)]
-pub struct Moved { pub files: usize, pub kept: usize, pub folders: Vec<PathBuf> }
+pub struct Moved { pub files: usize, pub kept: usize, pub settings: usize, pub folders: Vec<PathBuf> }
 
 /// Copies one file, checks the copy, and keeps its date.
 fn copy(from: &Path, to: &Path) -> R<()> {
@@ -167,7 +239,14 @@ fn link(from: &Path, _: &Path) -> R<()> { Err(format!("{} is a link to another p
 fn new_paths(file: &Path, list: &[(PathBuf, String)], data: &Path) {
     if !is_settings(file) || fs::metadata(file).map_or(true, |m| m.len() > 1 << 20) { return }
     let Ok(text) = fs::read_to_string(file) else { return };
-    let mut new = text.clone();
+    let new = with_new_paths(&text, list, data);
+    if new == text { return }
+    let time = fs::metadata(file).and_then(|m| m.modified());
+    if fs::write(file, new).is_ok() { if let Ok(t) = time { let _ = fs::File::options().write(true).open(file).and_then(|f| f.set_modified(t)); } }
+}
+
+fn with_new_paths(text: &str, list: &[(PathBuf, String)], data: &Path) -> String {
+    let mut new = text.to_string();
     for (old, to) in list {
         let (a, b) = (old.to_string_lossy().into_owned(), if to.is_empty() { data.to_path_buf() } else { data.join(to) }.to_string_lossy().into_owned());
         // The same path can be written in three ways: C:\x, C:/x and C:\\x
@@ -178,13 +257,11 @@ fn new_paths(file: &Path, list: &[(PathBuf, String)], data: &Path) {
             new = whole.replace_all(&new, |c: &regex::Captures| format!("{b}{}", &c[1])).into_owned();
         }
     }
-    if new == text { return }
-    let time = fs::metadata(file).and_then(|m| m.modified());
-    if fs::write(file, new).is_ok() { if let Ok(t) = time { let _ = fs::File::options().write(true).open(file).and_then(|f| f.set_modified(t)); } }
+    new
 }
 
 /// Copies everything to the app's own folder. The old files are still there after this.
-pub fn bring(d: &BeforeDef, at: &Place, data: &Path, ours: &[PathBuf], rule: Rule, saved: &Path, step: &dyn Fn(u64, u64)) -> R<Moved> {
+pub fn bring(d: &BeforeDef, at: &Place, data: &Path, ours: &[PathBuf], rule: Rule, picks: &[Pick], saved: &Path, step: &dyn Fn(u64, u64)) -> R<Moved> {
     let list = folders(d, at, ours);
     let all = items(d, &list)?;
     let total = all.iter().map(|i| i.size).sum::<u64>().max(1);
@@ -193,6 +270,19 @@ pub fn bring(d: &BeforeDef, at: &Place, data: &Path, ours: &[PathBuf], rule: Rul
         for i in &all {
             let to = data.join(&i.rel);
             let there = fs::symlink_metadata(&to).is_ok();
+            if let Some(old) = old_settings(d, i, at, data) {
+                // OpenClient's settings stay, except the ones you picked. Both files are kept.
+                copy(&i.from, &saved.join(&i.rel))?;
+                fs::create_dir_all(saved.join(MINE)).map_err(|e| e.to_string())?;
+                let now = read(&to);
+                let text = settings::merge(now.as_deref().unwrap_or_default(), &old, &i.rel, picks);
+                if text != now.clone().unwrap_or_default() {
+                    if there { let mine = saved.join(MINE).join(&i.rel); copy(&to, &mine)?; replaced.push((mine, to.clone())); } else { new.push(to.clone()); }
+                    crate::modnet::write(&to, text.as_bytes())?;
+                    out.settings += picks.iter().filter(|p| p.file == i.rel).count();
+                }
+                continue
+            }
             if i.link { if !there { link(&i.from, &to)?; new.push(to); } continue }
             if !there { copy(&i.from, &to)?; new.push(to); out.files += 1; }
             else if to.is_dir() { return Err(format!("{} is a folder in OpenClient, but a file in the old place.", i.rel)) }
@@ -403,7 +493,7 @@ mod tests {
             put(h.0.join("old-config/app.ini"), &format!("load = {}/tex\nother = {} 2/tex\n", path("Old App"), path("Old App")), 1000);
             let f = look(&d, &at, &data, &[]);
             assert_eq!((f.folders.len(), f.files, f.both, f.new), (2, 5, 2, 2));
-            let m = bring(&d, &at, &data, &[], rule, &saved, &|_, _| {}).unwrap();
+            let m = bring(&d, &at, &data, &[], rule, &[], &saved, &|_, _| {}).unwrap();
             assert_eq!(m.kept, 2);
             assert_eq!((get(data.join("saves/a")), get(data.join("saves/b"))), (a.into(), b.into()), "{rule:?}");
             assert_eq!((get(saved.join("saves/a")), get(saved.join("saves/b"))), (kept_a.into(), kept_b.into()), "{rule:?}");
@@ -423,13 +513,43 @@ mod tests {
     }
 
     #[test]
+    fn asks_per_setting() {
+        let h = Home::new();
+        let (mut d, at, data, all, old) = (def(&h), Place::default(), h.0.join("oc/data"), h.0.join("saved"), h.0.join("Old App"));
+        d.settings.files = vec!["Config/*.ini".into()];
+        let saved = all.join("moved-5");
+        put(h.0.join("old-config/app.ini"), &format!("[Core]\nVideo = OGL\nLoad = {}/tex\nNand = /elsewhere\n", old.display()), 9000);
+        put(data.join("Config/app.ini"), &format!("[Core]\nVideo = Vulkan\nLoad = {}/tex\n", data.display()), 1000);
+        put(h.0.join("old-config/new.ini"), "[A]\nx = 1\n", 1000);
+        put(old.join("save"), "s", 1000);
+        assert_eq!(look(&d, &at, &data, &[]), Found { folders: vec![old.clone(), h.0.join("old-config")], files: 3, size: look(&d, &at, &data, &[]).size, both: 0, new: 1, settings: 3, programs: vec![] });
+        let list = compare(&d, &at, &data, &[]).unwrap();
+        assert_eq!(list.iter().map(|x| x.pick.key.as_str()).collect::<std::collections::BTreeSet<_>>(), ["Nand", "Video", "x"].into(), "the path to the old folder is the same setting");
+        // Nothing picked: OpenClient's settings win, also if the old file is newer.
+        let nand = list.iter().find(|x| x.pick.key == "Nand").unwrap().pick.clone();
+        let m = bring(&d, &at, &data, &[], Rule::Newest, &[nand], &saved, &|_, _| {}).unwrap();
+        assert_eq!((m.settings, m.kept), (1, 0));
+        assert_eq!(get(data.join("Config/app.ini")), format!("[Core]\nVideo = Vulkan\nLoad = {}/tex\nNand = /elsewhere\n", data.display()));
+        assert!(!data.join("Config/new.ini").exists());
+        assert_eq!(clean(&d, &at, &data, &[], "delete", &saved), Vec::<String>::new());
+        // You can still change your mind, also now the old folder is gone.
+        assert!(can_redo(&d, &all));
+        let (sure, list) = compare_kept(&d, &at, &data, &all).unwrap();
+        assert!(sure && list.len() == 2, "{list:?}");
+        assert_eq!(redo(&d, &at, &data, &all, &all.join("settings-6"), &list.iter().map(|x| x.pick.clone()).collect::<Vec<_>>()).unwrap(), 2);
+        assert!(get(data.join("Config/app.ini")).contains("Video = OGL") && get(data.join("Config/new.ini")) == "[A]\nx = 1\n" && get(all.join("settings-6/Config/app.ini")).contains("Vulkan"));
+        assert_eq!(reset(&d, &data, &all.join("settings-7")).unwrap(), 2);
+        assert!(get(data.join("Config/app.ini")).is_empty() && data.join("save").exists() && all.join("settings-7/Config/new.ini").exists());
+    }
+
+    #[test]
     fn puts_everything_back_when_it_fails() {
         let h = Home::new();
         let (d, data, old) = (def(&h), h.0.join("oc/data"), h.0.join("Old App"));
         put(old.join("a"), "old a", 2000); put(data.join("a"), "mine a", 1000);
         put(old.join("b"), "b", 1000);
         put(old.join("c"), "c", 1000); put(data.join("c/inside"), "a folder with that name", 1000);
-        assert!(bring(&d, &Place::default(), &data, &[], Rule::Newest, &h.0.join("saved"), &|_, _| {}).unwrap_err().contains("still there"));
+        assert!(bring(&d, &Place::default(), &data, &[], Rule::Newest, &[], &h.0.join("saved"), &|_, _| {}).unwrap_err().contains("still there"));
         assert_eq!((get(data.join("a")), get(data.join("b")), get(old.join("a"))), ("mine a".into(), "-".into(), "old a".into()));
     }
 

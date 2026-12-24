@@ -19,6 +19,7 @@ mod repos;
 mod rpc;
 mod runner;
 mod secrets;
+mod settings;
 mod find;
 mod games;
 mod shelves;
@@ -631,10 +632,45 @@ fn before_rules(c: St, same: String, folder: String) -> R<()> {
     Ok(())
 }
 
+/// The settings that are different. `redo`: compare with what was kept when you moved it, instead of with the old folder.
+#[tauri::command]
+async fn before_settings(c: St<'_>, id: String, redo: bool) -> R<Value> {
+    let (me, b) = (c.inner().clone(), c.db.get(&id)?);
+    tokio::task::spawn_blocking(move || {
+        let (at, data) = (me.place(&b), me.dir(&b.id).data());
+        let (sure, list) = if redo { before::compare_kept(&b.before, &at, &data, &me.data.join("save-backups").join(&b.id)).ok_or("There are no settings from before.")? } else { (true, before::compare(&b.before, &at, &data, &me.own_places())?) };
+        Ok(json!({ "old": sure, "list": list }))
+    }).await.map_err(|e| e.to_string())?
+}
+
+/// Uses these settings from before. The current ones are kept, so you can go back.
+#[tauri::command]
+async fn before_redo(c: St<'_>, id: String, take: Vec<settings::Pick>) -> R<()> {
+    let _busy = c.claim(&id)?;
+    let _one_at_a_time = c.syncing.lock().await;
+    let (b, saved) = (c.db.get(&id)?, c.data.join("save-backups").join(&id));
+    let n = before::redo(&b.before, &c.place(&b), &c.dir(&id).data(), &saved, &saved.join(format!("settings-{}", now())), &take)?;
+    c.log(&id, format!("Changed {n} settings"));
+    c.sync_later(Some(id));
+    Ok(())
+}
+
+/// The app starts with its standard settings again.
+#[tauri::command]
+async fn before_reset(c: St<'_>, id: String) -> R<()> {
+    let _busy = c.claim(&id)?;
+    let _one_at_a_time = c.syncing.lock().await;
+    let b = c.db.get(&id)?;
+    let n = before::reset(&b.before, &c.dir(&id).data(), &c.data.join("save-backups").join(&id).join(format!("settings-{}", now())))?;
+    c.log(&id, format!("Put {n} settings files away"));
+    c.sync_later(Some(id));
+    Ok(())
+}
+
 /// `files`: move the saves and settings. `same`: which one wins if both have a file. `folder`: what happens to the old folder.
 /// `programs`: what to uninstall. Returns what you should know about it, in a few lines.
 #[tauri::command]
-async fn before_move(c: St<'_>, id: String, files: bool, same: String, folder: String, programs: Vec<String>) -> R<Vec<String>> {
+async fn before_move(c: St<'_>, id: String, files: bool, same: String, folder: String, programs: Vec<String>, take: Vec<settings::Pick>) -> R<Vec<String>> {
     check_rules("ask", &folder)?;
     let rule = before::Rule::parse(&same).ok_or("Unknown choice.")?;
     let _busy = c.claim(&id)?;
@@ -647,11 +683,12 @@ async fn before_move(c: St<'_>, id: String, files: bool, same: String, folder: S
         let mut notes = vec![];
         if files {
             let last = std::cell::Cell::new(std::time::Instant::now());
-            let m = before::bring(&b.before, &at, &data, &ours, rule, &saved, &|done, total| if last.get().elapsed().as_millis() > 150 { last.set(std::time::Instant::now()); say("Moving your files", done, total) })?;
+            let m = before::bring(&b.before, &at, &data, &ours, rule, &take, &saved, &|done, total| if last.get().elapsed().as_millis() > 150 { last.set(std::time::Instant::now()); say("Moving your files", done, total) })?;
             // From now on it uses its own folder, or it wouldn't see any of this.
             if !b.is_contained() { me.db.edit(&b.id, |b| { b.contained = None; b.changed_at = now(); })?; }
             me.log(&b.id, format!("Brought {} files from {}", m.files, m.folders.iter().map(|f| f.display().to_string()).collect::<Vec<_>>().join(", ")));
             notes.push(format!("{} file{} moved to OpenClient.", m.files, if m.files == 1 { "" } else { "s" }));
+            if m.settings > 0 { notes.push(format!("{} of your old settings came along.", m.settings)); }
             if m.kept > 0 { notes.push(format!("{} file{} in both places. The other version is in {}.", m.kept, if m.kept == 1 { " was" } else { "s were" }, saved.display())); }
         }
         me.db.set_setting(&format!("old_asked:{}", b.id), "1")?;
@@ -713,6 +750,8 @@ fn get_state(c: St) -> R<Value> {
         v["has_files"] = json!(c.dir(&b.id).0.exists());
         v["folder"] = json!(b.installed.as_ref().map(|_| c.dir(&b.id).0));
         v["old"] = json!(c.old.lock().unwrap().get(&b.id).filter(|o| !o.is_empty()));
+        v["old_redo"] = json!(before::can_redo(&b.before, &c.data.join("save-backups").join(&b.id)));
+        v["old_settings"] = json!(!b.before.settings.files.is_empty());
         v["old_asked"] = json!(c.db.setting(&format!("old_asked:{}", b.id)).is_some());
         v["save_folders"] = json!(c.save_folders(b).iter().map(|f| &f.root).collect::<Vec<_>>());
         v["files"] = json!(b.latest.as_ref().map(installable).unwrap_or_default());
@@ -1785,7 +1824,7 @@ pub fn run() {
             get_state, battery, screen_keyboard, edit_box, own_layout, open_layout, set_check_on_start, set_key, preview_repo, search_sites, open_page, add_repo, remove_repo, pick_module, unpick_module, check_updates,
             install_box, update_all, rollback_box, uninstall_box, launch_box, own_add, own_locate, program_info, program_folder, program_keep, program_save, program_get, choose_file, launch_options,
             art_auto, art_search, art_images, art_set, module_enable, module_rpc, run_script,
-            set_develop, before_look, before_scan, before_later, before_rules, before_move, missing_home, missing_home_solve, move_home, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, cloud_want, cloud_game, cloud_games_folder, backup_set, backup_now, backup_forget_lost, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,
+            set_develop, before_look, before_scan, before_later, before_rules, before_move, before_settings, before_redo, before_reset, missing_home, missing_home_solve, move_home, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, cloud_want, cloud_game, cloud_games_folder, backup_set, backup_now, backup_forget_lost, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,
             play_sound, set_sound, remove_shortcut, set_test_builds, set_in_steam, trust_box, module_delete, set_module_key, agree_own_games, app_check, app_update
         ])
         .run(tauri::generate_context!())

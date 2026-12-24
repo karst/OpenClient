@@ -327,6 +327,16 @@
               "$ref": "#/$defs/list",
               "description": "Files that aren't worth moving, like Cache/**"
             },
+            "settings": {
+              "type": "object",
+              "description": "Settings files to compare one setting at a time. OpenClient's version stays, unless the person picks the old one",
+              "properties": {
+                "files": { "$ref": "#/$defs/list", "description": ".ini or .cfg files inside {data}, like Config/*.ini" },
+                "ignore": { "$ref": "#/$defs/list", "description": "Section/Key of settings that never come along, like Window/*" },
+                "together": { "$ref": "#/$defs/list", "description": "Files where a whole section is one choice, like the buttons of one controller" },
+                "names": { "type": "object", "description": "Section/Key -> what it is in plain words", "additionalProperties": { "type": "string" } }
+              }
+            },
             "programs": {
               "type": "object",
               "description": "windows: a pattern for its whole name in the list of installed apps. linux: flatpak:<id> or system:<program>. macos: the name of the app, like My Game.app",

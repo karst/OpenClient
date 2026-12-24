@@ -292,8 +292,24 @@ pub struct BeforeDef {
     pub folders: BTreeMap<String, Vec<FromTo>>,
     /// Not worth moving, like "Cache/**".
     pub skip: Vec<String>,
+    /// Files to compare one setting at a time, see settings.rs
+    pub settings: SettingsDef,
     /// system -> what it's called when it's installed, see before.rs
     pub programs: BTreeMap<String, Vec<String>>,
+}
+
+/// Which settings to ask about when an old app moves in. Always .ini or .cfg files.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SettingsDef {
+    /// Inside {data}, like "Config/*.ini"
+    pub files: Vec<String>,
+    /// "Section/Key" of settings that never come along, like the size of a window.
+    pub ignore: Vec<String>,
+    /// Files where a whole section is one choice, like the buttons of one controller.
+    pub together: Vec<String>,
+    /// "Section/Key" -> what it is in plain words
+    pub names: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

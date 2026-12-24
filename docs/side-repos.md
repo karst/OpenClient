@@ -90,6 +90,7 @@ People often had an app before they used OpenClient. With `before`, OpenClient f
 ```
 
 - Only use this if the files in `from` have the same layout as in `{data}`. `to` is for a part that goes in a folder inside it
+- `settings` lists `.ini` and `.cfg` files to compare one setting at a time: `{ "files": ["Config/*.ini"], "ignore": ["Window/*"], "together": ["Config/Pads.ini"], "names": { "Core/Backend": "Graphics" } }`. OpenClient's settings stay, except the ones that the person picks. `ignore` and `names` use `Section/Key`. In a `together` file, a whole section is one choice
 - `programs` on Windows is a pattern for the whole name in the list of installed apps. On Linux, `system:` only mentions it: your package manager has to remove that one
 - Nothing happens without the person's yes. OpenClient copies first, checks the copies, and points settings in `.ini` and `.cfg` files to the new folder
 

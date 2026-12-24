@@ -17,6 +17,9 @@ type ModuleInfo = {
   elsewhere: string[];
 };
 export type ShelfId = "games" | "media" | "apps";
+/** One setting of an app. No key = a whole section, no section either = the whole file. */
+export type SettingPick = { file: string; section: string; key: string };
+export type Diff = SettingPick & { title: string; now: string | null; other: string | null };
 export type Box = {
   id: string; repo_id: string; kind: string; name: string; description: string; source: string | null; feed: { hosts: string[]; page: string; develop_url: string } | null; copying: string[];
   sgdb_name: string; sgdb_id: number | null;
@@ -24,7 +27,9 @@ export type Box = {
   installed: Installed | null; previous: Installed | null; skipped: string | null;
   library: string | null; folder: string | null; played: number; prerelease: boolean; develop_repo: string; pinned_tag: string | null;
   /** This app was on the computer before, outside of OpenClient. */
-  old: { folders: string[]; files: number; size: number; both: number; new: number; programs: { id: string; name: string; version: string; how: "silent" | "ask" | "hand" }[] } | null; old_asked: boolean;
+  old: { folders: string[]; files: number; size: number; both: number; new: number; settings: number; programs: { id: string; name: string; version: string; how: "silent" | "ask" | "hand" }[] } | null; old_asked: boolean;
+  /** Can you still choose from the settings of a move you did? And does this app have settings we can compare? */
+  old_redo: boolean; old_settings: boolean;
   own_layout: boolean; contained: boolean; data_folder: string; data_used: boolean; has_files: boolean;
   secrets?: { name: string; title: string; saved: boolean }[];
   shortcut: { parent: string; key: string; title: string; subtitle: string } | null;
@@ -131,7 +136,10 @@ export const api = {
   beforeScan: () => invoke<string[]>("before_scan"),
   beforeLater: (id: string) => invoke<void>("before_later", { id }),
   beforeRules: (same: string, folder: string) => invoke<void>("before_rules", { same, folder }),
-  beforeMove: (id: string, files: boolean, same: string, folder: string, programs: string[]) => invoke<string[]>("before_move", { id, files, same, folder, programs }),
+  beforeMove: (id: string, files: boolean, same: string, folder: string, programs: string[], take: SettingPick[]) => invoke<string[]>("before_move", { id, files, same, folder, programs, take }),
+  beforeSettings: (id: string, redo: boolean) => invoke<{ old: boolean; list: Diff[] }>("before_settings", { id, redo }),
+  beforeRedo: (id: string, take: SettingPick[]) => invoke<void>("before_redo", { id, take }),
+  beforeReset: (id: string) => invoke<void>("before_reset", { id }),
   containedChoice: (change: boolean) => invoke<void>("contained_choice", { switch: change }),
   backupItems: (id: string) => invoke<Item[]>("backup_items", { id }),
   backupChoose: (id: string, item: string, on: boolean) => invoke<void>("backup_choose", { id, item, on }),
