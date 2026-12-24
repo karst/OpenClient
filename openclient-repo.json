@@ -1,640 +1,39 @@
 {
-  "$schema": "https://raw.githubusercontent.com/karst/OpenClient/main/schemas/openclient-repo.schema.json",
   "schema_version": 1,
-  "id": "org.openclient.test-modules",
-  "name": "OpenClient modules",
+  "id": "org.openclient.ryubing",
+  "name": "Ryubing for OpenClient",
   "entries": [
     {
-      "id": "prismlauncher",
+      "id": "ryubing",
       "kind": "integration",
       "shelf": "apps",
       "tiles_shelf": "games",
-      "name": "PrismLauncher",
+      "name": "Ryubing",
       "author": "karst",
-      "summary": "Minecraft instances, mods, worlds, servers and more",
-      "description": "Minecraft with mods. Make instances, choose versions and loaders, and manage mods, worlds, servers, screenshots and more without leaving OpenClient.",
-      "steamgriddb": {
-        "game_name": "PrismLauncher"
-      },
-      "source": {
-        "type": "github_release",
-        "repo": "PrismLauncher/PrismLauncher",
-        "asset_match": {
-          "windows_x86_64": "Windows-MSVC-Portable-[0-9.]+\\.zip$",
-          "windows_aarch64": "Windows-MSVC-arm64-Portable-[0-9.]+\\.zip$",
-          "linux_x86_64": "Linux-x86_64\\.AppImage$",
-          "linux_aarch64": "Linux-aarch64\\.AppImage$",
-          "macos": "macOS-[0-9.]+\\.zip$"
-        }
-      },
-      "before": {
-        "folders": {
-          "windows": [
-            {
-              "from": "%APPDATA%/PrismLauncher"
-            }
-          ],
-          "linux": [
-            {
-              "from": "~/.local/share/PrismLauncher"
-            },
-            {
-              "from": "~/.var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher"
-            }
-          ],
-          "macos": [
-            {
-              "from": "~/Library/Application Support/PrismLauncher"
-            }
-          ]
-        },
-        "skip": [
-          "cache/**",
-          "logs/**"
-        ],
-        "settings": {
-          "files": [
-            "prismlauncher.cfg"
-          ],
-          "ignore": [
-            "*/*Geometry*",
-            "*/*State*",
-            "*/*Visibility*",
-            "*/ConfigVersion",
-            "*/LastHostname",
-            "*/SelectedInstance",
-            "*/*Shown*"
-          ],
-          "names": {
-            "General/InstanceDir": "Folder with your instances",
-            "General/JavaPath": "Java",
-            "General/MaxMemAlloc": "Most memory for Minecraft (MB)",
-            "General/MinMemAlloc": "Least memory for Minecraft (MB)",
-            "General/JvmArgs": "Extra options for Java",
-            "General/ApplicationTheme": "Look of the app",
-            "General/IconTheme": "Icons",
-            "General/Language": "Language"
-          }
-        },
-        "programs": {
-          "windows": [
-            "Prism ?Launcher( [0-9.]+)?"
-          ],
-          "linux": [
-            "flatpak:org.prismlauncher.PrismLauncher",
-            "system:prismlauncher"
-          ],
-          "macos": [
-            "Prism Launcher.app",
-            "PrismLauncher.app"
-          ]
-        }
-      },
-      "backup": {
-        "skip_app_folder": true,
-        "folders": {
-          "instances": {
-            "windows": [
-              "{data}/instances",
-              "{app}/instances"
-            ],
-            "linux": [
-              "{data}/instances",
-              "~/.local/share/PrismLauncher/instances"
-            ],
-            "macos": [
-              "{data}/instances",
-              "~/Library/Application Support/PrismLauncher/instances"
-            ]
-          }
-        },
-        "include": [
-          "*/instance.cfg",
-          "*/mmc-pack.json",
-          "*/patches/**",
-          "*/*minecraft/saves/**",
-          "*/*minecraft/config/**",
-          "*/*minecraft/screenshots/**",
-          "*/*minecraft/schematics/**",
-          "*/*minecraft/options.txt",
-          "*/*minecraft/servers.dat",
-          "*/*minecraft/mods/.index/**",
-          "*/*minecraft/resourcepacks/.index/**",
-          "*/*minecraft/shaderpacks/.index/**"
-        ],
-        "exclude": [
-          "**/session.lock"
-        ],
-        "items": [
-          {
-            "title": "World",
-            "match": "*/*minecraft/saves/*"
-          },
-          {
-            "title": "Screenshots",
-            "match": "*/*minecraft/screenshots"
-          },
-          {
-            "title": "Schematics",
-            "match": "*/*minecraft/schematics"
-          },
-          {
-            "title": "Mod settings",
-            "match": "*/*minecraft/config"
-          },
-          {
-            "title": "Mods you added yourself",
-            "match": "*/*minecraft/mods"
-          },
-          {
-            "title": "Resource packs you added yourself",
-            "match": "*/*minecraft/resourcepacks"
-          },
-          {
-            "title": "Shader packs you added yourself",
-            "match": "*/*minecraft/shaderpacks"
-          }
-        ],
-        "by_hand": [
-          {
-            "match": "*/*minecraft/mods/*.jar*",
-            "lists": ".index"
-          },
-          {
-            "match": "*/*minecraft/mods/*.litemod*",
-            "lists": ".index"
-          },
-          {
-            "match": "*/*minecraft/resourcepacks/**",
-            "lists": ".index"
-          },
-          {
-            "match": "*/*minecraft/shaderpacks/**",
-            "lists": ".index"
-          }
-        ]
-      },
-      "module": {
-        "entry": "prismlauncher/index.js",
-        "permissions": [
-          "process:spawn",
-          "library:shortcuts",
-          "backup:choose",
-          "fs:instances_read",
-          "fs:instances_write",
-          "fs:instances_delete",
-          "fs:other_read",
-          "net:meta.prismlauncher.org",
-          "net:api.modrinth.com",
-          "net:cdn.modrinth.com",
-          "net:modrinth.com",
-          "net:api.curseforge.com",
-          "net:edge.forgecdn.net",
-          "net:mediafilez.forgecdn.net",
-          "net:media.forgecdn.net",
-          "net:www.curseforge.com",
-          "net:console.curseforge.com"
-        ],
-        "paths": {
-          "instances": {
-            "windows": [
-              "{data}/instances",
-              "{app}/instances"
-            ],
-            "linux": [
-              "{data}/instances",
-              "~/.local/share/PrismLauncher/instances"
-            ],
-            "macos": [
-              "{data}/instances",
-              "~/Library/Application Support/PrismLauncher/instances"
-            ]
-          },
-          "other": {
-            "windows": [
-              "%APPDATA%/PrismLauncher/instances"
-            ],
-            "linux": [
-              "~/.local/share/PrismLauncher/instances",
-              "~/.var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher/instances"
-            ],
-            "macos": [
-              "~/Library/Application Support/PrismLauncher/instances"
-            ]
-          }
-        },
-        "secrets": {
-          "curseforge": {
-            "title": "CurseForge key",
-            "header": "x-api-key",
-            "hosts": [
-              "api.curseforge.com",
-              "edge.forgecdn.net",
-              "mediafilez.forgecdn.net"
-            ]
-          }
-        }
-      },
-      "data": {
-        "args": [
-          "--dir",
-          "{data}"
-        ]
-      }
-    },
-    {
-      "id": "openrct2",
-      "kind": "integration",
-      "shelf": "games",
-      "name": "OpenRCT2",
-      "author": "karst",
-      "summary": "Plugins and parks for RollerCoaster Tycoon 2",
-      "description": "RollerCoaster Tycoon 2, open source. Find plugins, and parks from New Element and RCTgo. You need the original game's files.",
-      "steamgriddb": {
-        "game_name": "OpenRCT2"
-      },
-      "source": {
-        "type": "github_release",
-        "repo": "OpenRCT2/OpenRCT2",
-        "develop_repo": "OpenRCT2/OpenRCT2-binaries",
-        "asset_match": {
-          "windows_x86_64": "windows-portable-x64\\.zip$",
-          "windows_aarch64": "windows-portable-arm64\\.zip$",
-          "linux_x86_64": "linux-x86_64\\.AppImage$",
-          "macos": "macos-universal\\.zip$"
-        }
-      },
-      "before": {
-        "folders": {
-          "windows": [
-            {
-              "from": "{documents}/OpenRCT2"
-            }
-          ],
-          "linux": [
-            {
-              "from": "~/.config/OpenRCT2"
-            },
-            {
-              "from": "~/.var/app/io.openrct2.OpenRCT2/config/OpenRCT2"
-            }
-          ],
-          "macos": [
-            {
-              "from": "~/Library/Application Support/OpenRCT2"
-            }
-          ]
-        },
-        "settings": {
-          "files": [
-            "config.ini"
-          ],
-          "ignore": [
-            "general/window_*",
-            "general/last_*",
-            "general/default_display",
-            "*/last_*"
-          ],
-          "names": {
-            "general/language": "Language",
-            "general/game_path": "Folder of RollerCoaster Tycoon 2",
-            "general/rct1_path": "Folder of RollerCoaster Tycoon 1",
-            "general/drawing_engine": "How it draws",
-            "general/window_scale": "Size of the interface",
-            "general/fullscreen_mode": "Full screen",
-            "general/autosave_frequency": "How often it saves by itself",
-            "interface/current_theme": "Look of the interface",
-            "general/measurement_format": "Units",
-            "general/currency_format": "Currency",
-            "sound/master_volume": "Volume"
-          }
-        },
-        "programs": {
-          "windows": [
-            "OpenRCT2( v?[0-9][0-9a-z.-]*)?"
-          ],
-          "linux": [
-            "flatpak:io.openrct2.OpenRCT2",
-            "system:openrct2"
-          ],
-          "macos": [
-            "OpenRCT2.app"
-          ]
-        }
-      },
-      "backup": {
-        "skip_app_folder": true,
-        "folders": {
-          "user": {
-            "windows": [
-              "{data}",
-              "{documents}/OpenRCT2"
-            ],
-            "linux": [
-              "{data}",
-              "~/.config/OpenRCT2"
-            ],
-            "macos": [
-              "{data}",
-              "~/Library/Application Support/OpenRCT2"
-            ]
-          }
-        },
-        "include": [
-          "save/**",
-          "track/**",
-          "landscape/**",
-          "scenario/**",
-          "heightmap/**",
-          "screenshot/**",
-          "plugin/**",
-          "plugin.store.json"
-        ],
-        "items": [
-          {
-            "title": "Saves",
-            "match": "save/*"
-          }
-        ]
-      },
-      "module": {
-        "entry": "openrct2/index.js",
-        "permissions": [
-          "process:spawn",
-          "fs:plugins_read",
-          "fs:plugins_write",
-          "fs:parks_read",
-          "fs:parks_write",
-          "net:openrct2plugins.org",
-          "net:github.com",
-          "net:api.github.com",
-          "net:objects.githubusercontent.com",
-          "net:release-assets.githubusercontent.com",
-          "net:api.nedesigns.com",
-          "net:parks.nedesigns.com",
-          "net:www.nedesigns.com",
-          "net:rctgo.com"
-        ],
-        "paths": {
-          "plugins": {
-            "windows": [
-              "{data}/plugin",
-              "{documents}/OpenRCT2/plugin"
-            ],
-            "linux": [
-              "{data}/plugin",
-              "~/.config/OpenRCT2/plugin"
-            ],
-            "macos": [
-              "{data}/plugin",
-              "~/Library/Application Support/OpenRCT2/plugin"
-            ]
-          },
-          "parks": {
-            "windows": [
-              "{data}/save",
-              "{documents}/OpenRCT2/save"
-            ],
-            "linux": [
-              "{data}/save",
-              "~/.config/OpenRCT2/save"
-            ],
-            "macos": [
-              "{data}/save",
-              "~/Library/Application Support/OpenRCT2/save"
-            ]
-          }
-        }
-      },
-      "data": {
-        "args": [
-          "--user-data-path={data}"
-        ],
-        "args_last": true,
-        "find": [
-          {
-            "title": "RollerCoaster Tycoon 2",
-            "has": [
-              [
-                "Data/g1.dat"
-              ],
-              [
-                "Assets/g1.dat"
-              ]
-            ],
-            "file": "config.ini",
-            "section": "general",
-            "key": "game_path",
-            "before": {
-              "windows": [
-                "{documents}/OpenRCT2/config.ini"
-              ],
-              "linux": [
-                "~/.config/OpenRCT2/config.ini"
-              ],
-              "macos": [
-                "~/Library/Application Support/OpenRCT2/config.ini"
-              ]
-            }
-          },
-          {
-            "title": "RollerCoaster Tycoon 1",
-            "has": [
-              [
-                "Data/csg1.dat",
-                "Data/csg1i.dat"
-              ],
-              [
-                "Data/csg1.1",
-                "Data/csg1i.dat"
-              ],
-              [
-                "Data/csg1.dat",
-                "RCTdeluxe_install/Data/csg1i.dat"
-              ]
-            ],
-            "file": "config.ini",
-            "section": "general",
-            "key": "rct1_path",
-            "before": {
-              "windows": [
-                "{documents}/OpenRCT2/config.ini"
-              ],
-              "linux": [
-                "~/.config/OpenRCT2/config.ini"
-              ],
-              "macos": [
-                "~/Library/Application Support/OpenRCT2/config.ini"
-              ]
-            }
-          }
-        ]
-      }
-    },
-    {
-      "id": "dolphin",
-      "kind": "integration",
-      "shelf": "apps",
-      "tiles_shelf": "games",
-      "name": "Dolphin",
-      "author": "karst",
-      "summary": "Your GameCube and Wii games, with saves and cheats",
+      "summary": "Your Switch games, with saves from other emulators",
       "platforms": [
         "windows",
         "linux"
       ],
-      "description": "GameCube and Wii emulator. See your own games, play them, and manage saves, settings, textures and cheats per game. You need your own copies of the games. On Windows, Dolphin also needs Microsoft's Visual C++ runtime, which most computers already have.",
+      "description": "Switch emulator. See your own games, play them, and keep their saves and mods in your backup. Also brings saves, settings and game folders over from Ryujinx, Yuzu, Suyu, Eden, Citron and Sudachi. You need your own copies of the games, and the keys and firmware of your own console, which you add in Ryubing itself.",
       "steamgriddb": {
-        "game_name": "Dolphin Emulator"
+        "game_name": "Ryujinx"
       },
       "source": {
-        "type": "web_release",
-        "repo": "dolphin-emu/dolphin",
-        "feed": {
-          "url": "https://dolphin-emu.org/update/latest/beta/",
-          "develop_url": "https://dolphin-emu.org/update/latest/dev/",
-          "hosts": [
-            "dl.dolphin-emu.org"
-          ],
-          "page": "https://dolphin-emu.org/download/",
-          "version": "shortrev",
-          "date": "date",
-          "files": "artifacts",
-          "file_url": "url"
-        },
+        "type": "github_release",
+        "repo": "https://git.ryujinx.app/projects/Ryubing",
         "asset_match": {
-          "windows_x86_64": "-x64\\.7z$",
-          "windows_aarch64": "-arm64\\.7z$",
-          "linux_x86_64": "-x64\\.AppImage$",
-          "linux_aarch64": "-arm64\\.AppImage$"
+          "windows_x86_64": "^ryujinx-.*win_x64\\.zip$",
+          "windows_aarch64": "^ryujinx-.*win_arm64\\.zip$",
+          "linux_x86_64": "^ryujinx-.*x64\\.AppImage$",
+          "linux_aarch64": "^ryujinx-.*arm64\\.AppImage$"
         }
       },
       "data": {
         "args": [
-          "-u",
-          "{data}",
-          "-C",
-          "Dolphin.AutoUpdate.UpdateTrack="
+          "--root-data-dir",
+          "{data}"
         ]
-      },
-      "before": {
-        "folders": {
-          "windows": [
-            {
-              "from": "{documents}/Dolphin Emulator"
-            },
-            {
-              "from": "%APPDATA%/Dolphin Emulator"
-            }
-          ],
-          "linux": [
-            {
-              "from": "~/.local/share/dolphin-emu"
-            },
-            {
-              "from": "~/.config/dolphin-emu",
-              "to": "Config"
-            },
-            {
-              "from": "~/.var/app/org.DolphinEmu.dolphin-emu/data/dolphin-emu"
-            },
-            {
-              "from": "~/.var/app/org.DolphinEmu.dolphin-emu/config/dolphin-emu",
-              "to": "Config"
-            }
-          ]
-        },
-        "skip": [
-          "Cache/**",
-          "Logs/**",
-          "Config/Qt.ini",
-          "Config/Logger.ini"
-        ],
-        "settings": {
-          "files": [
-            "Config/*.ini"
-          ],
-          "ignore": [
-            "Analytics/*",
-            "AutoUpdate/*",
-            "General/ISOPath*",
-            "General/RecursiveISOPaths",
-            "Display/RenderWindow*",
-            "GameList/*",
-            "Core/DefaultISO",
-            "General/LastFilename"
-          ],
-          "together": [
-            "Config/Hotkeys.ini",
-            "Config/GCPadNew.ini",
-            "Config/GCKeyNew.ini",
-            "Config/WiimoteNew.ini",
-            "Config/GBA.ini",
-            "Config/FreeLookController.ini"
-          ],
-          "names": {
-            "GCPad1": "GameCube controller 1",
-            "Wiimote1": "Wii Remote 1",
-            "GCPad2": "GameCube controller 2",
-            "Wiimote2": "Wii Remote 2",
-            "GCPad3": "GameCube controller 3",
-            "Wiimote3": "Wii Remote 3",
-            "GCPad4": "GameCube controller 4",
-            "Wiimote4": "Wii Remote 4",
-            "Core/GFXBackend": "Graphics engine",
-            "Core/CPUCore": "How it runs games",
-            "Core/CPUThread": "Two processor cores",
-            "Core/EmulationSpeed": "Game speed",
-            "Core/EnableCheats": "Cheats",
-            "Core/SkipIPL": "Skip the GameCube start screen",
-            "Core/SlotA": "Memory card slot A",
-            "Core/SlotB": "Memory card slot B",
-            "Core/MemcardAPath": "Place of memory card A",
-            "Core/MemcardBPath": "Place of memory card B",
-            "Core/GCIFolderAPath": "Folder of memory card A",
-            "Core/GCIFolderBPath": "Folder of memory card B",
-            "Core/SelectedLanguage": "GameCube language",
-            "Core/WiimoteContinuousScanning": "Keep looking for real Wii Remotes",
-            "Core/WiiSDCard": "Wii SD card",
-            "Core/OverclockEnable": "Faster emulated processor",
-            "Core/Overclock": "Speed of the emulated processor",
-            "DSP/Backend": "Sound output",
-            "DSP/Volume": "Volume",
-            "DSP/EnableJIT": "Fast sound",
-            "Display/Fullscreen": "Full screen",
-            "Display/FullscreenDisplayRes": "Full screen resolution",
-            "Display/RenderToMain": "Play in the main window",
-            "Input/BackgroundInput": "Controllers also work in the background",
-            "Interface/ConfirmStop": "Ask before stopping a game",
-            "Interface/LanguageCode": "Language",
-            "Interface/ThemeName": "Look of Dolphin",
-            "Interface/UsePanicHandlers": "Show error windows",
-            "General/NANDRootPath": "Folder of the Wii memory",
-            "General/LoadPath": "Folder with textures and mods",
-            "General/DumpPath": "Folder for dumps",
-            "General/ResourcePackPath": "Folder with resource packs",
-            "General/WiiSDCardPath": "Place of the Wii SD card",
-            "General/WFSPath": "Folder of the Wii file system",
-            "Settings/InternalResolution": "Resolution",
-            "Settings/AspectRatio": "Picture shape",
-            "Settings/MSAA": "Smooth edges",
-            "Settings/ShaderCompilationMode": "How it prevents stutter",
-            "Settings/HiresTextures": "Use texture packs",
-            "Settings/ShowFPS": "Show frames per second",
-            "Hardware/VSync": "VSync, against torn pictures",
-            "Hardware/Adapter": "Graphics card",
-            "Enhancements/MaxAnisotropy": "Sharper far surfaces"
-          }
-        },
-        "programs": {
-          "windows": [
-            "Dolphin( Emulator)?( \\(?(x64|x86|64-bit)\\)?)?( [0-9][0-9a-z.-]*)?"
-          ],
-          "linux": [
-            "flatpak:org.DolphinEmu.dolphin-emu",
-            "system:dolphin-emu"
-          ]
-        }
       },
       "backup": {
         "skip_app_folder": true,
@@ -642,98 +41,72 @@
           "user": {
             "windows": [
               "{data}",
-              "{documents}/Dolphin Emulator",
-              "%APPDATA%/Dolphin Emulator"
+              "%APPDATA%/Ryujinx"
             ],
             "linux": [
               "{data}",
-              "~/.local/share/dolphin-emu"
+              "~/.config/Ryujinx"
             ]
           }
         },
         "include": [
-          "GC/**",
-          "Wii/title/*/*/data/**",
-          "Wii/shared2/menu/FaceLib/**",
-          "StateSaves/**",
-          "ScreenShots/**",
-          "GameSettings/**",
-          "Load/Textures/**",
-          "Config/*.ini",
-          "Config/Profiles/**",
+          "OpenClient/saves/**",
+          "OpenClient/names.json",
           "OpenClient/notes/**",
-          "Load/Riivolution/**/save*/**"
+          "mods/**",
+          "screenshots/**"
         ],
         "exclude": [
-          "Config/Dolphin.ini",
-          "Config/Qt.ini",
-          "Config/RetroAchievements.ini",
-          "Config/Logger.ini",
-          "Config/GFX.ini",
-          "Config/GCPadNew.ini",
-          "Config/GCKeyNew.ini",
-          "Config/WiimoteNew.ini",
-          "Config/Hotkeys.ini",
-          "Config/GBA.ini",
-          "Config/FreeLookController.ini",
-          "Config/DualShockUDPClient.ini",
-          "GC/*/IPL.bin",
-          "GC/*.bin"
+          "OpenClient/local.json"
         ],
         "items": [
           {
-            "title": "Texture pack",
-            "match": "Load/Textures/*"
+            "title": "Saves",
+            "match": "OpenClient/saves"
           },
           {
-            "title": "Save states",
-            "match": "StateSaves"
+            "title": "Mods",
+            "match": "mods"
           },
           {
             "title": "Screenshots",
-            "match": "ScreenShots"
-          },
-          {
-            "title": "GameCube saves",
-            "match": "GC"
-          },
-          {
-            "title": "Wii saves",
-            "match": "Wii"
-          },
-          {
-            "title": "Saves of mods",
-            "match": "Load/Riivolution"
+            "match": "screenshots"
           }
         ],
         "own_games": {
           "folder": "roms",
           "include": [
-            "**/*.iso",
-            "**/*.gcm",
-            "**/*.rvz",
-            "**/*.wia",
-            "**/*.gcz",
-            "**/*.ciso",
-            "**/*.wbfs",
-            "**/*.wad",
-            "**/*.tgc",
-            "**/*.json"
+            "**/*.nsp",
+            "**/*.xci",
+            "**/*.nro"
           ]
         }
       },
       "module": {
-        "entry": "dolphin/index.js",
+        "entry": "ryubing/index.js",
         "permissions": [
           "process:spawn",
           "library:shortcuts",
           "games:backup",
-          "fs:roms_read",
           "fs:user_read",
           "fs:user_write",
           "fs:user_delete",
-          "fs:sys_read",
-          "net:raw.githubusercontent.com"
+          "fs:roms_read",
+          "fs:roms2_read",
+          "fs:other_read",
+          "fs:earlier_read",
+          "fs:ryujinx_read",
+          "fs:ryujinx_flatpak_read",
+          "fs:yuzu_read",
+          "fs:yuzu_config_read",
+          "fs:suyu_read",
+          "fs:suyu_config_read",
+          "fs:sudachi_read",
+          "fs:sudachi_config_read",
+          "fs:citron_read",
+          "fs:citron_config_read",
+          "fs:eden_read",
+          "fs:eden_config_read"
         ],
         "paths": {
           "roms": {
@@ -744,73 +117,143 @@
               "{folder:roms}"
             ]
           },
+          "roms2": {
+            "windows": [
+              "{folder:roms2}"
+            ],
+            "linux": [
+              "{folder:roms2}"
+            ]
+          },
+          "other": {
+            "windows": [
+              "{folder:other}"
+            ],
+            "linux": [
+              "{folder:other}"
+            ]
+          },
           "user": {
             "windows": [
               "{data}",
-              "{documents}/Dolphin Emulator",
-              "%APPDATA%/Dolphin Emulator"
+              "%APPDATA%/Ryujinx"
             ],
             "linux": [
               "{data}",
-              "~/.local/share/dolphin-emu"
+              "~/.config/Ryujinx"
             ]
           },
-          "sys": {
+          "earlier": {
             "windows": [
-              "{app}/Dolphin-x64/Sys",
-              "{app}/Dolphin-arm64/Sys",
-              "{app}/Dolphin-ARM64/Sys",
-              "{app}/Sys"
+              "{data}/AppData/Roaming/Ryujinx"
             ],
-            "linux": []
+            "linux": [
+              "{data}/config/Ryujinx"
+            ]
+          },
+          "ryujinx": {
+            "windows": [
+              "%APPDATA%/Ryujinx"
+            ],
+            "linux": [
+              "~/.config/Ryujinx"
+            ]
+          },
+          "ryujinx_flatpak": {
+            "windows": [],
+            "linux": [
+              "~/.var/app/io.github.ryubing.Ryujinx/config/Ryujinx",
+              "~/.var/app/org.ryujinx.Ryujinx/config/Ryujinx"
+            ]
+          },
+          "yuzu": {
+            "windows": [
+              "%APPDATA%/yuzu"
+            ],
+            "linux": [
+              "~/.local/share/yuzu",
+              "~/.var/app/org.yuzu_emu.yuzu/data/yuzu"
+            ]
+          },
+          "yuzu_config": {
+            "windows": [
+              "%APPDATA%/yuzu/config"
+            ],
+            "linux": [
+              "~/.config/yuzu",
+              "~/.var/app/org.yuzu_emu.yuzu/config/yuzu"
+            ]
+          },
+          "suyu": {
+            "windows": [
+              "%APPDATA%/suyu"
+            ],
+            "linux": [
+              "~/.local/share/suyu",
+              "~/.var/app/dev.suyu_emu.suyu/data/suyu"
+            ]
+          },
+          "suyu_config": {
+            "windows": [
+              "%APPDATA%/suyu/config"
+            ],
+            "linux": [
+              "~/.config/suyu",
+              "~/.var/app/dev.suyu_emu.suyu/config/suyu"
+            ]
+          },
+          "sudachi": {
+            "windows": [
+              "%APPDATA%/sudachi"
+            ],
+            "linux": [
+              "~/.local/share/sudachi"
+            ]
+          },
+          "sudachi_config": {
+            "windows": [
+              "%APPDATA%/sudachi/config"
+            ],
+            "linux": [
+              "~/.config/sudachi"
+            ]
+          },
+          "citron": {
+            "windows": [
+              "%APPDATA%/citron"
+            ],
+            "linux": [
+              "~/.local/share/citron"
+            ]
+          },
+          "citron_config": {
+            "windows": [
+              "%APPDATA%/citron/config"
+            ],
+            "linux": [
+              "~/.config/citron"
+            ]
+          },
+          "eden": {
+            "windows": [
+              "%APPDATA%/eden"
+            ],
+            "linux": [
+              "~/.local/share/eden",
+              "~/.var/app/dev.eden_emu.eden/data/eden"
+            ]
+          },
+          "eden_config": {
+            "windows": [
+              "%APPDATA%/eden/config"
+            ],
+            "linux": [
+              "~/.config/eden",
+              "~/.var/app/dev.eden_emu.eden/config/eden"
+            ]
           }
         }
       }
-    },
-    {
-      "id": "retro-sounds",
-      "kind": "module",
-      "name": "Retro sounds",
-      "author": "karst",
-      "summary": "8-bit menu sounds for OpenClient",
-      "description": "Replaces OpenClient's menu sounds with 8-bit ones. An example of a module without code.",
-      "module": {
-        "permissions": [],
-        "sounds": {
-          "move": "retro-sounds/move.wav",
-          "select": "retro-sounds/select.wav",
-          "back": "retro-sounds/back.wav",
-          "tab": "retro-sounds/tab.wav",
-          "toggle": "retro-sounds/toggle.wav",
-          "launch": "retro-sounds/launch.wav",
-          "done": "retro-sounds/done.wav",
-          "error": "retro-sounds/error.wav"
-        }
-      }
     }
-  ],
-  "apps": [
-    {"repo": "supertuxkart/stk-code", "name": "SuperTuxKart", "author": "SuperTuxKart Team", "summary": "Kart racing with Tux and friends", "platforms": ["windows", "linux"], "shelf": "games"},
-    {"repo": "endless-sky/endless-sky", "name": "Endless Sky", "author": "Michael Zahniser and others", "summary": "Trade, fight and explore in space", "platforms": ["windows", "linux"], "shelf": "games"},
-    {"repo": "yairm210/Unciv", "name": "Unciv", "author": "yairm210", "summary": "Civilization V remade as a small open-source game", "platforms": ["windows", "linux"], "shelf": "games"},
-    {"repo": "luanti-org/luanti", "name": "Luanti", "author": "Luanti contributors", "summary": "Voxel games and mods, formerly called Minetest", "platforms": ["windows"], "shelf": "games"},
-    {"repo": "ihhub/fheroes2", "name": "fheroes2", "author": "fheroes2 team", "summary": "Heroes of Might and Magic II. Needs the original files", "platforms": ["windows", "linux"], "shelf": "games"},
-    {"repo": "diasurgical/devilutionX", "name": "DevilutionX", "author": "diasurgical", "summary": "Diablo and Hellfire. Needs the original files", "platforms": ["windows", "linux"], "shelf": "games"},
-    {"repo": "dosbox-staging/dosbox-staging", "name": "DOSBox Staging", "author": "The DOSBox Staging Team", "summary": "Runs old DOS games on modern computers", "platforms": ["windows", "linux"], "shelf": "apps"},
-    {"repo": "melonDS-emu/melonDS", "name": "melonDS", "author": "melonDS team", "summary": "Nintendo DS emulator. Needs your own games", "platforms": ["windows", "linux"], "shelf": "apps"},
-    {"repo": "TraceApps/fathom", "name": "Fathom", "author": "TraceApps", "summary": "Jellyfin client: films, series, music and live TV", "platforms": ["windows", "linux"], "shelf": "media"},
-    {"repo": "shy1132/VacuumTube", "name": "VacuumTube", "author": "shy", "summary": "YouTube as on a TV, made for a controller", "platforms": ["windows", "linux"], "shelf": "media"},
-    {"repo": "FreeTubeApp/FreeTube", "name": "FreeTube", "author": "FreeTube team", "summary": "Private YouTube app, no account needed", "platforms": ["windows", "linux"], "shelf": "media"},
-    {"repo": "jeffvli/feishin", "name": "Feishin", "author": "jeffvli", "summary": "Music from your own Jellyfin or Navidrome server", "platforms": ["linux"], "shelf": "media"},
-    {"repo": "brave/brave-browser", "name": "Brave", "author": "Brave Software", "summary": "Browser that blocks ads and trackers", "platforms": ["linux"], "shelf": "media"},
-    {"repo": "zen-browser/desktop", "name": "Zen Browser", "author": "Zen Browser team", "summary": "Calm browser based on Firefox", "platforms": ["linux"], "shelf": "media"},
-    {"repo": "imputnet/helium-linux", "name": "Helium", "author": "imput", "summary": "Light and private browser. No Netflix", "platforms": ["linux"], "shelf": "media"},
-    {"repo": "imputnet/helium-windows", "name": "Helium", "author": "imput", "summary": "Light and private browser. No Netflix", "platforms": ["windows"], "shelf": "media"},
-    {"repo": "moonlight-stream/moonlight-qt", "name": "Moonlight", "author": "Moonlight team", "summary": "Stream games from your own gaming PC", "platforms": ["windows", "linux"], "shelf": "apps"},
-    {"repo": "unknownskl/greenlight", "name": "Greenlight", "author": "unknownskl", "summary": "Xbox cloud gaming, and streaming from your own Xbox", "platforms": ["windows", "linux"], "shelf": "apps"},
-    {"repo": "streetpea/chiaki-ng", "name": "chiaki-ng", "author": "Street Pea", "summary": "Play your PlayStation 4 or 5 from another screen", "platforms": ["windows"], "shelf": "apps"},
-    {"repo": "Heroic-Games-Launcher/HeroicGamesLauncher", "name": "Heroic Games Launcher", "author": "Heroic team", "summary": "Your games from Epic, GOG and Amazon", "platforms": ["windows", "linux"], "shelf": "apps"},
-    {"repo": "DavidoTek/ProtonUp-Qt", "name": "ProtonUp-Qt", "author": "DavidoTek", "summary": "Install other Proton versions for Windows games", "platforms": ["linux"], "shelf": "apps"},
-    {"repo": "localsend/localsend", "name": "LocalSend", "author": "LocalSend team", "summary": "Send files between your devices at home", "platforms": ["linux"], "shelf": "apps"}
   ]
 }
