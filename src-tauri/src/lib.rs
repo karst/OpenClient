@@ -1903,8 +1903,8 @@ mod tests {
         use super::{whole_screen, with_fullscreen};
         assert!(whole_screen("", true) && !whole_screen("", false) && whole_screen("fill", false) && !whole_screen("leave", true));
         let (x, extra) = (|a: &[&str]| a.iter().map(|a| a.to_string()).collect::<Vec<_>>(), ["-e".to_string(), "a.iso".into()]);
-        assert_eq!(with_fullscreen(&model::DataDef { fullscreen: x(&["-f"]), ..Default::default() }, &extra), x(&["-f", "-e", "a.iso"]));
-        assert_eq!(with_fullscreen(&model::DataDef { fullscreen: x(&["-f"]), args_last: true, ..Default::default() }, &extra), x(&["-e", "a.iso", "-f"]));
+        assert_eq!(with_fullscreen(&super::model::DataDef { fullscreen: x(&["-f"]), ..Default::default() }, &extra), x(&["-f", "-e", "a.iso"]));
+        assert_eq!(with_fullscreen(&super::model::DataDef { fullscreen: x(&["-f"]), args_last: true, ..Default::default() }, &extra), x(&["-e", "a.iso", "-f"]));
     }
 
     #[test]

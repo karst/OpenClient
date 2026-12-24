@@ -198,6 +198,7 @@ mod windows_only {
         }
 
         #[test]
+        #[ignore = "opens windows, so only by hand"]
         fn screen_window_becomes_borderless() {
             let s = screen(unsafe { MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTONEAREST) });
             println!("screen {s:?}");
@@ -208,6 +209,22 @@ mod windows_only {
             assert!(run("$t = New-Object Windows.Forms.Timer; $t.Interval=2500; $t.Add_Tick({ $t.Stop(); $f.FormBorderStyle='Sizable'; $f.SetBounds(90,90,900,500) }); $t.Start()", true, 18).0, "a game that sets its own size a bit later");
         }
         #[test]
+        #[ignore = "opens windows, so only by hand"]
+        fn screen_comes_to_the_front() {
+            let open = |code: &str| { let c = game(code); std::thread::sleep(Duration::from_secs(7)); let mut f = Family(HashMap::from([(c.id(), Instant::now())])); f.look(); (f.window().expect("a window"), f, c) };
+            let a = open("$f.Text='The game'");
+            let b = open("$f.FormBorderStyle='None'; $f.WindowState='Maximized'; $f.Text='Like Big Picture'");
+            for h in [a.0, b.0, a.0, b.0, a.0] {
+                to_front(h);
+                std::thread::sleep(Duration::from_millis(400));
+                let front = unsafe { GetForegroundWindow() };
+                println!("in front: {}", front == h);
+                assert!(front == h);
+            }
+            for p in a.1.0.keys().chain(b.1.0.keys()) { let _ = Command::new("taskkill").args(["/f", "/pid", &p.to_string()]).output(); }
+        }
+        #[test]
+        #[ignore = "opens windows, so only by hand"]
         fn screen_leaves_other_windows_alone() {
             let r = run("", false, 12);
             assert!(!r.0 && r.1.right - r.1.left == 800, "only to the front"); assert!(r.2);
