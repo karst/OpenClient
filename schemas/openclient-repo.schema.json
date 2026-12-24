@@ -40,7 +40,7 @@
         "properties": {
           "repo": {
             "type": "string",
-            "description": "owner/repo, or owner/repo@version to stay on one version"
+            "description": "owner/repo for GitHub, or a whole link for other Git sites. Add @version to stay on one version"
           },
           "name": {
             "type": "string",

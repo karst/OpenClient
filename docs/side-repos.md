@@ -31,6 +31,8 @@ With `apps` you suggest other repos. They get their own list in the browser, and
 ]
 ```
 
+`repo` can also be a whole link, like `https://codeberg.org/owner/some-game`. Versions of OpenClient from before that skip such a line. Don't use whole links in `source` of `entries` yet: older versions then refuse your whole repo.
+
 This `shelf` also counts for people who pasted the link of that repo themselves. Without it, OpenClient asks them.
 
 If the project publishes snapshots in another repo, name it in `source.develop_repo`. The "Develop versions" switch then uses it.

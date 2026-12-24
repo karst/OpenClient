@@ -15,7 +15,7 @@ The halves only talk in two ways:
 ## Follow one click: Install
 
 1. `BoxModal.tsx`: the button calls `api.install(box.id)`.
-2. `lib.rs`, `install`: marks the box as busy and asks GitHub for the newest release (`repos.rs`).
+2. `lib.rs`, `install`: marks the box as busy and asks GitHub, or another Git site (`sites.rs`), for the newest release (`repos.rs`).
 3. `repos.rs`, `choose`: picks the file for your system.
 4. `installer.rs`, `download`: saves it as a `.part` file. If the connection drops, the next try continues from there.
 5. `installer.rs`, `install`: calculates the file's SHA-256, a fingerprint, and compares it with the one the project published. A difference means the file was damaged or changed, so it stops.
@@ -35,6 +35,10 @@ Each app has its own folder:
 If anything fails while preparing, `current/` was never touched. If a new version closes with an error within 20 seconds, OpenClient offers to go back.
 Your files are recognised by comparing the folder with the list of files that the release contained (`current.files.json`). Saves inside the app's folder are copied along, so an app with many gigabytes of them takes longer to update.
 
+## More than one kind of Git site
+
+GitHub, GitLab and Forgejo each answer in their own way. `sites.rs` translates those answers to the same `Release`, so the rest of the code doesn't notice where an app comes from. In programming that's called an *adapter*. `RepoRef` holds which site a repo is on, and `None` means GitHub.
+
 ## How sync works
 
 The backup is a normal folder. Dropbox, your NAS or another cloud app does the copying between computers, so OpenClient needs no login.
@@ -53,6 +57,12 @@ Every world, folder and so on is an *item* with its own switch. New ones are add
 What counts as a save? Everything in the app's folder that wasn't in the release (`current.files.json` again), minus what modules downloaded, minus programs and game data. Apps normally keep their files in `data/`. Those that insist on another place need a folder in their Settings tab, or in the repo's manifest.
 
 Play time is kept per computer and then added up. That way, syncing twice never counts anything twice.
+
+### Your own apps
+
+A program that you added yourself is a box like any other, of kind `own`. Its `installed.executable` is the full path on this computer, and that path never goes in the backup. The list of repos in the backup has it as `local:<name>`, so the same name is the same app on all your computers. (`own.rs`)
+
+The switch for the whole program makes one zip per system, in `programs/<app>/`. It only goes one way: the computer where you switched it on writes it, the others can only download it. (`programs.rs`)
 
 ### Picking modules
 

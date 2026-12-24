@@ -13,7 +13,7 @@ Base: `cloud-pick` (build 48). Three parts, built and tested in this order, on t
 
 - Paste a full https link. Without a site in front, `owner/repo` still means GitHub.
 - Supported: GitHub, Forgejo and Gitea (`/api/v1`), and GitLab (`/api/v4`, also with groups inside groups).
-- For an unknown site, OpenClient asks its API what it is, once, and remembers the answer.
+- For an unknown site, OpenClient asks its API what it is, and remembers the answer until it closes. A project can move its server to other software.
 - Installing, updating, going back, develop versions, side repos and checksum files work the same everywhere.
 - The GitHub token only goes to GitHub. Only https. Each app shows its site.
 - If a site blocks OpenClient, say so with its name and a button to open the page. Never work around a bot blocker, and never pretend to be a browser.
@@ -34,7 +34,7 @@ How: `RepoRef` gets a `host`. `source` stays `owner/repo` for GitHub, and is the
 - Only the computer where you switched it on writes the program to the backup. Other computers only download it when you ask, into `OpenClientApps`. So a file deleted on one computer never disappears from the program on another. *(our call)*
 - Very broad folders (home, a whole drive, Program Files itself) are refused.
 - Programs with an installer may not start when copied to another computer. The switch says so.
-- The program is only copied while it isn't running.
+- The program is only copied while it isn't running. A new copy is only made when a program file changed, not after every new save or log.
 
 How: the database wants every box to belong to a repo, so an own app gets a `Repo` with mode `local` that is never checked or refreshed. The program's place is a new field on `AppBox`, left out of `Shared` and `PerOs`. `runner::launch` uses it instead of the installed folder. Copying the program follows `games.rs`, because the normal save sync leaves out programs on purpose. Deleting code (`delete_dirs`) only ever gets OpenClient's own folders.
 
@@ -42,7 +42,7 @@ How: the database wants every box to belong to a repo, so an own app gets a `Rep
 
 - "Apps and games" keeps the hand-picked lists on top, now with the site of each app.
 - Below it: "Search on Git sites". It searches when you press Enter, on Codeberg, GitLab.com, and other sites you already have an app from. *(our call)*
-- Each result shows name, maker, short description, stars and site. Add looks for a download first, and says it clearly if there is none for this computer.
+- Each result shows name, maker, short description, stars and site. Projects without downloads are left out. Add looks for a download first, and says it clearly if there is none for this computer.
 - One site that fails doesn't hide the results of the others.
 - Lists in side repos may use full links. Older versions of OpenClient simply skip those lines. Full links in `entries[].source` would make older versions reject the whole list, so the docs advise against those for now.
 
