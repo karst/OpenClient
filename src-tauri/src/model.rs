@@ -124,11 +124,13 @@ pub struct Appearance {
     pub tint: Option<String>,
     pub radius: u8,
     pub show_badges: bool,
+    /// Write the name on the cover of a tile. Not needed if the cover already has it.
+    pub show_title: bool,
 }
 
 impl Default for Appearance {
     fn default() -> Self {
-        Self { tint: None, radius: 6, show_badges: true }
+        Self { tint: None, radius: 6, show_badges: true, show_title: true }
     }
 }
 

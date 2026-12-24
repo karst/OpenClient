@@ -61,6 +61,11 @@ export function AppearanceTab({ box }: { box: Box }) {
           {box.artwork[kind] && <Btn onClick={() => attempt(api.artSet(box.id, kind, {}))}>Clear</Btn>}
         </Row>
       ))}
+      {box.shortcut && (
+        <Row title="Show the title on the cover" hint={box.artwork.grid ? "Turn this off if the cover already has the name on it" : "Counts once you choose a cover. Without one, the title always shows"}>
+          <Toggle label="Show the title on the cover" on={a.show_title} onChange={(show_title) => save({ show_title })} />
+        </Row>
+      )}
       <Row title="Card tint">
         {TINTS.map((t) => (
           <button key={t ?? "none"} data-f type="button" aria-label={t ? `Tint ${t}` : "No tint"} aria-pressed={a.tint === t} onClick={() => save({ tint: t })}

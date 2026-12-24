@@ -32,7 +32,7 @@ export function BoxCard({ box, onOpen, onFocus, first }: { box: Box; onOpen: () 
   const [broken, setBroken] = useState(false);
   useEffect(() => setBroken(false), [art]);
   const p = progress[box.id], s = status(box), badge = moduleUi[box.id]?.badge;
-  const { tint, radius, show_badges } = box.appearance;
+  const { tint, radius, show_badges, show_title } = box.appearance;
   return (
     <button data-f data-box={box.id} data-first={first || undefined} type="button" onClick={onOpen} onFocus={onFocus} aria-label={`${box.name}${s ? `, ${s.text}` : ""}`}
       className="card" style={{ borderRadius: radius }}>
@@ -44,7 +44,7 @@ export function BoxCard({ box, onOpen, onFocus, first }: { box: Box; onOpen: () 
           {badge && <span className="rounded-sm bg-black/75 px-1.5 py-0.5">{badge}</span>}
         </span>
       )}
-      {box.shortcut && art && !broken && <span className="absolute inset-x-0 top-0 bg-linear-to-b from-black/85 to-transparent px-3 pt-2.5 pb-8 text-left leading-tight font-bold">{box.name}</span>}
+      {box.shortcut && show_title && art && !broken && <span className="absolute inset-x-0 top-0 bg-linear-to-b from-black/85 to-transparent px-3 pt-2.5 pb-8 text-left leading-tight font-bold">{box.name}</span>}
       {box.favorite && show_badges && <span className="absolute top-1.5 right-2 text-lg text-warn drop-shadow" aria-hidden>★</span>}
       {box.busy && p && p.total > 0 && <span className="absolute bottom-0 left-0 h-1 bg-accent" style={{ width: `${(p.done / p.total) * 100}%` }} />}
     </button>
