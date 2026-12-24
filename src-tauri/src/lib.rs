@@ -28,6 +28,7 @@ mod shortcuts;
 mod sounds;
 mod layouts;
 mod steam;
+mod swap;
 mod steamgriddb;
 mod sync;
 mod twins;
@@ -418,9 +419,9 @@ impl Core {
     }
 
     /// Asks for a folder and remembers it for this app. False = you closed the window.
-    async fn pick_folder(&self, id: &str, name: String, title: String) -> R<bool> {
+    async fn pick_folder(&self, id: &str, name: String, title: String, start: String) -> R<bool> {
         let app = self.app.clone();
-        let picked = tokio::task::spawn_blocking(move || { use tauri_plugin_dialog::DialogExt; app.dialog().file().set_title(title).blocking_pick_folder() }).await.map_err(|e| e.to_string())?;
+        let picked = tokio::task::spawn_blocking(move || { use tauri_plugin_dialog::DialogExt; let d = app.dialog().file().set_title(title); if PathBuf::from(&start).is_dir() { d.set_directory(start) } else { d }.blocking_pick_folder() }).await.map_err(|e| e.to_string())?;
         let Some(p) = picked.and_then(|p| p.into_path().ok()) else { return Ok(false) };
         self.db.edit(id, |b| { b.folders.insert(name, p.to_string_lossy().into_owned()); })?;
         self.changed();
@@ -1256,15 +1257,24 @@ async fn module_rpc(c: St<'_>, id: String, method: String, params: Value) -> R<V
         rpc::Reply::Value(v) => Ok(v),
         rpc::Reply::Fetch(url, body) => c.module_fetch(&b, m, &url, body.as_ref()).await,
         rpc::Reply::ImageUrl(url) => c.module_image(m, &url).await,
-        rpc::Reply::Info => Ok(json!({ "os": OS, "running": c.running.lock().unwrap().contains(&id), "installed": b.installed.is_some(), "installing": b.installed.is_none() && c.busy.lock().unwrap().contains(&id), "backup": c.backup_folder().is_some() && !b.no_backup, "packs": true })),
+        rpc::Reply::Info => Ok(json!({ "os": OS, "running": c.running.lock().unwrap().contains(&id), "installed": b.installed.is_some(), "installing": b.installed.is_none() && c.busy.lock().unwrap().contains(&id), "backup": c.backup_folder().is_some() && !b.no_backup, "packs": true, "copy": true })),
         rpc::Reply::Secrets => {
             let have = c.module_keys.lock().unwrap();
             Ok(json!(m.def.secrets.keys().map(|n| (n.clone(), have.contains_key(&Core::secret_id(&b, n)))).collect::<HashMap<_, _>>()))
         }
-        rpc::Reply::PickFolder { name, title } => {
-            c.pick_folder(&id, name, title).await.map(|x| json!(x))
+        rpc::Reply::PickFolder { name, title, start } => {
+            c.pick_folder(&id, name, title, start).await.map(|x| json!(x))
         }
         rpc::Reply::Games => { let c = c.inner().clone(); tokio::task::spawn_blocking(move || c.games(&b)).await.map_err(|e| e.to_string())? }
+        rpc::Reply::Copy { from, to, keep } => {
+            if c.running.lock().unwrap().contains(&id) { return Err(format!("Close {} first.", b.name)) }
+            // Not while a sync reads the same files.
+            let _one_at_a_time = c.syncing.lock().await;
+            let old = keep.map(|k| c.data.join("save-backups").join(&id).join(format!("replaced-{}", now())).join(k));
+            let n = tokio::task::spawn_blocking(move || swap::swap(&from, &to, old.as_deref())).await.map_err(|e| e.to_string())??;
+            c.sync_later(Some(id));
+            Ok(json!(n))
+        }
         rpc::Reply::Game { how, path, pack } => { let c = c.inner().clone(); tokio::task::spawn_blocking(move || c.game_copy(&b, &how, &path, pack)).await.map_err(|e| e.to_string())?.map(|_| json!(true)) }
         rpc::Reply::BackupItems => items_of(c.inner().clone(), id).await.map(|v| json!(v)),
         rpc::Reply::BackupChoose { item, on } => choose_item(&c, &id, item, on).map(|_| json!(true)),
@@ -1516,7 +1526,7 @@ async fn cloud_games_folder(c: St<'_>, id: String) -> R<bool> {
     let (Some(m), Some(g)) = (b.module.as_ref().filter(|m| m.enabled), &b.backup.own_games) else { return Err("Turn on its module first.".into()) };
     let list = m.def.paths.get(&g.folder).and_then(|p| p.get(OS)).cloned().unwrap_or_default();
     let name = list.iter().find_map(|p| p.strip_prefix("{folder:")?.strip_suffix('}')).ok_or("That folder can't be chosen.")?.to_string();
-    c.pick_folder(&id, name, format!("Where do you keep your games for {}?", b.name)).await
+    c.pick_folder(&id, name, format!("Where do you keep your games for {}?", b.name), String::new()).await
 }
 
 /// Starts backing up to a folder, and gets what's already there. None = stop; the backup itself stays.

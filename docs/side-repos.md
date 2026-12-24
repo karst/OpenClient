@@ -146,6 +146,7 @@ A module without one, like a tool or a sound set, isn't in the library. Its tabs
 | `ui.show { tab }` | none | Switches to one of your tabs |
 | `ui.install` | none | Offers to install the app that your module belongs to. The user confirms it |
 | `fs.rename { root, from, to }` | `fs:<root>_write` | Never overwrites |
+| `fs.copy { root, path, to: { root, path }, keep }` | `fs:<root>_read` and `fs:<to>_write` | Copies a file or folder over another one, with its dates. What it replaces goes to `save-backups`, unless `keep` is `false`. Only while the app is closed. Check `system.info` for `copy: true` first |
 | `fs.remove { root, path }` | `fs:<root>_write` | Only for files this module downloaded |
 | `fs.import { root, path, types }` | `fs:<root>_write` | Lets the user pick a file, and copies it into the folder `path` |
 | `library.pin { id, title, subtitle, args, artwork }` | `library:shortcuts` and `process:spawn` | Adds a tile to the main page. It starts this box's app with these `args`. The same `id` again changes the tile. `artwork` is what to look for on SteamGridDB, if that isn't the app itself |
@@ -189,7 +190,7 @@ Some projects publish on their own website. If that has a JSON page about the ne
 
 ## A folder that the user chooses, and their own games
 
-List it in `paths` as `"games": { "windows": ["{folder:games}"], "linux": ["{folder:games}"] }`. Then `ui.pickFolder { name: "games", title }` lets the user choose it, and it works like any other path.
+List it in `paths` as `"games": { "windows": ["{folder:games}"], "linux": ["{folder:games}"] }`. Then `ui.pickFolder { name: "games", title }` lets the user choose it (`start` is the folder where the window opens), and it works like any other path.
 
 With `"own_games": { "folder": "games", "include": ["**/*.iso"] }` under `backup`, and the permission `games:backup`, the user can copy games to the backup folder one by one:
 

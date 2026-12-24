@@ -122,7 +122,9 @@ pub enum Reply {
     Value(Value), Spawn(Vec<String>), Script(usize),
     Fetch(String, /** Sent along, as JSON. */ Option<Value>), OpenUrl(String), Files, Download(Download), Import(Import), Remove { root: String, path: String },
     Info, Secrets, BackupItems, BackupChoose { item: String, on: bool }, OpenFolder(PathBuf), ImageUrl(String),
-    PickFolder { name: String, title: String }, Games, Game { how: String, path: String, pack: Option<Pack> },
+    PickFolder { name: String, title: String, /** Where the window opens, if that folder exists. */ start: String },
+    /// From, to, and a short name for the place of what it replaces. None = don't keep that.
+    Copy { from: PathBuf, to: PathBuf, keep: Option<String> }, Games, Game { how: String, path: String, pack: Option<Pack> },
     /// None = take the tile away again
     Pin { id: String, shortcut: Option<Shortcut> }, Pins,
 }
@@ -180,7 +182,7 @@ pub fn allowed_url(m: &Module, url: &str) -> R<reqwest::Url> {
 /// Things that your computer would run when you open them. Modules never get to add those.
 const PROGRAMS: [&str; 18] = ["exe", "dll", "com", "scr", "msi", "bat", "cmd", "ps1", "vbs", "lnk", "url", "hta", "sh", "desktop", "so", "dylib", "appimage", "app"];
 
-fn is_program(path: &str) -> bool {
+pub fn is_program(path: &str) -> bool {
     let ext = path.rsplit('/').next().and_then(|f| f.rsplit_once('.')).map(|x| x.1.to_lowercase()).unwrap_or_default();
     PROGRAMS.contains(&ext.as_str())
 }
@@ -402,6 +404,13 @@ pub fn handle(m: &Module, at: &Place, method: &str, params: &Value) -> R<Reply> 
             fs::rename(from, to).map_err(|e| format!("Can't rename it: {e}"))?;
             json!(true)
         }
+        // From one folder of this module to another, like a save from another app. See swap.rs.
+        "fs.copy" => {
+            let to = &params["to"];
+            let (root, path) = (arg(to, "root")?, arg(to, "path")?);
+            let (from, to) = (readable(m, at, params)?, target(m, at, root, path)?);
+            return Ok(Reply::Copy { from, to, keep: (params["keep"] != false).then(|| format!("{root}/{path}")) });
+        }
         "fs.remove" => {
             let (root, path) = (arg(params, "root")?, arg(params, "path")?);
             target(m, at, root, path)?;
@@ -435,7 +444,7 @@ pub fn handle(m: &Module, at: &Place, method: &str, params: &Value) -> R<Reply> 
             let name = arg(params, "name")?;
             need(m, &format!("fs:{name}_read"))?;
             if !m.def.paths.get(name).and_then(|p| p.get(OS)).is_some_and(|l| l.contains(&format!("{{folder:{name}}}"))) { return Err("That folder can't be chosen.".into()) }
-            return Ok(Reply::PickFolder { name: name.into(), title: arg(params, "title").unwrap_or("Choose a folder").chars().take(100).collect() });
+            return Ok(Reply::PickFolder { name: name.into(), title: arg(params, "title").unwrap_or("Choose a folder").chars().take(100).collect(), start: arg(params, "start").unwrap_or("").into() });
         }
         "games.list" => { need(m, "games:backup")?; return Ok(Reply::Games) }
         "games.save" | "games.forget" | "games.get" => { need(m, "games:backup")?;
@@ -540,6 +549,20 @@ mod tests {
         let own = Place { app: "/a".into(), data: Some("/a/data".into()), ..Default::default() };
         assert_eq!(expand_all(&list, &own), [PathBuf::from("/a/data/saves")], "even though the old one exists and this one doesn't yet");
         assert_eq!(expand_all(&list, &root()), [t.path().to_path_buf()]);
+    }
+
+    #[test]
+    fn copies_only_between_approved_folders() {
+        let t = tempfile::tempdir().unwrap();
+        fs::create_dir_all(t.path().join("one/save")).unwrap();
+        let m = module(t.path().to_str().unwrap(), &["fs:data_read", "fs:data_write"]);
+        let ask = |m: &Module, from: &str, to: &str, keep: Value| handle(m, &root(), "fs.copy", &json!({ "root": "data", "path": from, "to": { "root": "data", "path": to }, "keep": keep }));
+        assert!(matches!(ask(&m, "one/save", "two/save", Value::Null).unwrap(), Reply::Copy { to, keep: Some(k), .. } if to == t.path().join("two/save") && k == "data/two/save"));
+        assert!(matches!(ask(&m, "one/save", "two", json!(false)).unwrap(), Reply::Copy { keep: None, .. }));
+        assert!(ask(&m, "one/save", "../out", Value::Null).is_err());
+        assert!(ask(&m, "../..", "two", Value::Null).is_err());
+        assert!(ask(&module(t.path().to_str().unwrap(), &["fs:data_read"]), "one/save", "two", Value::Null).is_err());
+        assert!(ask(&module(t.path().to_str().unwrap(), &["fs:data_write"]), "one/save", "two", Value::Null).is_err());
     }
 
     #[test]
