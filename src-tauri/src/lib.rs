@@ -840,6 +840,16 @@ async fn battery() -> Option<battery::Battery> { tokio::task::spawn_blocking(bat
 #[tauri::command]
 async fn own_layout(c: St<'_>, id: String, on: bool) -> R<()> { c.own_layout(&id, on).await }
 
+/// For Windows: "yes" if Steam has it in its library, "no" if not, "off" if this system adds it in another way.
+#[tauri::command]
+fn steam_has(c: St, id: String) -> R<&'static str> {
+    if !layouts::by_file() { return Ok("off") }
+    Ok(if c.in_steam_list(&c.db.get(&id)?) { "yes" } else { "no" })
+}
+
+#[tauri::command]
+async fn add_to_steam(c: St<'_>, id: String, restart: bool) -> R<()> { c.add_to_steam(&id, restart).await }
+
 #[tauri::command]
 async fn open_layout(c: St<'_>, id: String) -> R<()> { c.open_layout(&id).await }
 
@@ -1825,7 +1835,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            get_state, battery, screen_keyboard, edit_box, own_layout, open_layout, set_check_on_start, set_key, preview_repo, search_sites, open_page, add_repo, remove_repo, pick_module, unpick_module, check_updates,
+            get_state, battery, screen_keyboard, edit_box, own_layout, open_layout, steam_has, add_to_steam, set_check_on_start, set_key, preview_repo, search_sites, open_page, add_repo, remove_repo, pick_module, unpick_module, check_updates,
             install_box, update_all, rollback_box, uninstall_box, launch_box, own_add, own_locate, program_info, program_folder, program_keep, program_save, program_get, choose_file, launch_options,
             art_auto, art_search, art_images, art_set, module_enable, module_rpc, run_script,
             set_develop, before_look, before_scan, before_later, before_rules, before_move, before_settings, before_redo, before_reset, missing_home, missing_home_solve, move_home, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, cloud_want, cloud_game, cloud_games_folder, backup_set, backup_now, backup_forget_lost, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,

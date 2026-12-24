@@ -10,6 +10,7 @@ import { AppearanceTab } from "./Appearance";
 import { InstallWhere } from "./Folders";
 import { copyOf, locate } from "./OwnApp";
 import { SettingsTab } from "./SettingsTab";
+import { AddToSteam } from "./AddToSteam";
 import { Bar, Btn, Confirm, Pad } from "./ui";
 
 function Overview({ box }: { box: Box }) {
@@ -70,8 +71,9 @@ export function BoxModal({ box, start, onClose }: { box: Box; start: string; onC
     setStarting(false);
     if (problems?.length) toast(problems.join(" "), true);
   };
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState(false), [steam, setSteam] = useState(false);
   const buttons = async () => {
+    if ((await attempt(api.steamHas(box.id))) === "no") return setSteam(true);
     setAsking(true); // the first time, Steam adds it to the library
     if (await attempt(api.openLayout(box.id).then(() => true))) toast(`Opening ${box.name} in Steam. Nothing to see? In Steam's library, open ${box.name} and press the controller icon.`);
     setAsking(false);
@@ -129,6 +131,7 @@ export function BoxModal({ box, start, onClose }: { box: Box; start: string; onC
         <div className="scroll flex-1 px-8 py-5">
           {here === "overview" && <Overview box={box} />}
           {here === "appearance" && <AppearanceTab box={box} />}
+          {steam && <AddToSteam box={box} onClose={() => setSteam(false)} onAdded={buttons} />}
           {here === "settings" && <SettingsTab box={box} />}
           {extra.filter((t) => `m:${t.id}` === here).map((t) => <Blocks key={t.id} box={owner} tile={tile} blocks={t.blocks} />)}
         </div>

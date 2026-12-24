@@ -3,13 +3,16 @@
 //! Steam ties a layout to an entry in its library. Everything you start from OpenClient would share OpenClient's.
 //! So an app that needs its own gets its own entry: Steam adds that itself, the same way as SteamOS's "Add to Steam".
 //! When you play, we ask Steam to use the layout of that entry, and afterwards to go back to choosing by itself.
-//! Here we only read Steam's files. steam.rs can write them, to put OpenClient itself in your library.
+//! Windows has no such way to ask Steam. There, steam.rs writes the entry in Steam's own list. Steam only reads that
+//! list when it starts, so it has to restart once.
 
 use crate::{find, model::*, runner, steam, Core, R};
 use std::{fs, path::Path, process::{Command, Stdio}, sync::Arc, time::Duration};
 
 /// Remembers that we changed the layout, in case OpenClient closes before the game does.
 const FORCED: &str = "steam_layout_forced";
+/// The Steam that was running when we changed its list. As long as that one runs, it doesn't know about the change.
+const BEHIND: &str = "steam_behind";
 
 /// One entry of yours in Steam's library.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -36,18 +39,61 @@ fn entries() -> Vec<Entry> {
         .filter_map(|u| fs::read(u.path().join("config/shortcuts.vdf")).ok()).flat_map(|d| parse(&d)).collect()
 }
 
-/// Asking Steam something while it's closed would start it, so check first.
+/// Do we write the entry in Steam's list ourselves? The test setting lets us try that without Windows.
+pub fn by_file() -> bool { OS == "windows" || (cfg!(debug_assertions) && std::env::var_os("OPENCLIENT_TEST_STEAM_FILE").is_some()) }
+
+/// The number of the Steam that's running now, if any.
 #[cfg(target_os = "linux")]
-fn running() -> bool {
-    fs::read_dir("/proc").into_iter().flatten().flatten().any(|p| fs::read_to_string(p.path().join("comm")).is_ok_and(|c| c.trim() == "steam"))
+fn process() -> Option<u32> {
+    fs::read_dir("/proc").into_iter().flatten().flatten().find(|p| fs::read_to_string(p.path().join("comm")).is_ok_and(|c| c.trim() == "steam")).and_then(|p| p.file_name().to_str()?.parse().ok())
+}
+#[cfg(target_os = "linux")]
+fn logged_in() -> bool { process().is_some() }
+#[cfg(target_os = "linux")]
+fn playing() -> bool { false }
+#[cfg(target_os = "linux")]
+fn program() -> Option<std::path::PathBuf> { Some("steam".into()) }
+#[cfg(windows)]
+fn registry(key: &str, name: &str) -> Option<u32> {
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+    RegKey::predef(HKEY_CURRENT_USER).open_subkey(key).ok()?.get_value::<u32, _>(name).ok().filter(|n| *n != 0)
 }
 #[cfg(windows)]
-fn running() -> bool {
+fn process() -> Option<u32> { registry("Software\\Valve\\Steam\\ActiveProcess", "pid") }
+#[cfg(windows)]
+fn logged_in() -> bool { registry("Software\\Valve\\Steam\\ActiveProcess", "ActiveUser").is_some() }
+/// Is a game open that was started from Steam? Restarting would get in its way.
+#[cfg(windows)]
+fn playing() -> bool { registry("Software\\Valve\\Steam", "RunningAppID").is_some() }
+#[cfg(windows)]
+fn program() -> Option<std::path::PathBuf> {
     use winreg::{enums::HKEY_CURRENT_USER, RegKey};
-    RegKey::predef(HKEY_CURRENT_USER).open_subkey("Software\\Valve\\Steam\\ActiveProcess").and_then(|k| k.get_value::<u32, _>("pid")).is_ok_and(|p| p != 0)
+    RegKey::predef(HKEY_CURRENT_USER).open_subkey("Software\\Valve\\Steam").ok()?.get_value::<String, _>("SteamExe").ok().map(Into::into).filter(|p: &std::path::PathBuf| p.is_file())
 }
 #[cfg(not(any(windows, target_os = "linux")))]
-fn running() -> bool { false }
+fn process() -> Option<u32> { None }
+#[cfg(not(any(windows, target_os = "linux")))]
+fn logged_in() -> bool { false }
+#[cfg(not(any(windows, target_os = "linux")))]
+fn playing() -> bool { false }
+#[cfg(not(any(windows, target_os = "linux")))]
+fn program() -> Option<std::path::PathBuf> { None }
+
+/// Asking Steam something while it's closed would start it, so check first.
+fn running() -> bool { process().is_some() }
+
+fn start_steam(option: &str) -> R<()> {
+    let mut c = Command::new(program().ok_or("Can't find Steam's program.")?);
+    runner::clean_env(&mut c);
+    let mut child = c.arg(option).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| format!("Can't start Steam: {e}"))?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
+async fn wait_for(seconds: u32, ok: impl Fn() -> bool) -> bool {
+    for _ in 0..seconds * 2 { if ok() { return true } tokio::time::sleep(Duration::from_millis(500)).await; }
+    ok()
+}
 
 fn ask(url: &str) -> R<()> {
     if OS != "linux" { return crate::open_url(url) }
@@ -98,7 +144,8 @@ impl Core {
         let b = self.db.get(id)?;
         if on && self.steam_entry(&b).is_none() {
             if entries().is_empty() && find::steam_folders().iter().all(|s| !s.is_dir()) { return Err("Steam isn't on this computer.".into()) }
-            if OS != "linux" { return Err(format!("Steam doesn't know {0} yet. In Steam, choose Games > Add a Non-Steam Game, add {0}, and give it the name \"{0}\". Then turn this on again.", b.name)) }
+            if by_file() { return Err("Add it to Steam first.".into()) }
+            if OS != "linux" { return Err("This doesn't work on a Mac yet.".into()) }
             if !running() { return Err("Start Steam first. OpenClient then adds this app to it.".into()) }
             add(&b, &self.data.join("steam"))?;
             let mut there = false;
@@ -113,10 +160,51 @@ impl Core {
         Ok(())
     }
 
+    /// Is it in Steam's list, and does the Steam that's running now know that?
+    pub fn in_steam_list(&self, b: &AppBox) -> bool { self.steam_entry(b).is_some() && !self.steam_is_behind() }
+    fn steam_is_behind(&self) -> bool { process().is_some_and(|p| self.db.setting(BEHIND) == Some(p.to_string())) }
+
+    /// Puts an app in Steam's library by writing its list. `restart`: close Steam for a moment, so it reads the new list.
+    pub async fn add_to_steam(&self, id: &str, restart: bool) -> R<()> {
+        let b = self.db.get(id)?;
+        let say = |stage: &str| { let _ = tauri::Emitter::emit(&self.app, "progress", serde_json::json!({ "id": "steam", "stage": stage, "done": 0, "total": 0 })); };
+        let restart = restart && running();
+        if restart {
+            // Steam waits for the games it started, and OpenClient can be one of those.
+            if std::env::var_os("SteamGameId").is_some() || std::env::var_os("SteamAppId").is_some() { return Err("OpenClient itself was started from Steam now, so Steam can't restart. Choose \"Restart Steam later\", or start OpenClient without Steam once.".into()) }
+            if playing() { return Err("Close the game that you started from Steam first.".into()) }
+            say("Closing Steam");
+            start_steam("-shutdown")?;
+            if !wait_for(60, || !running()).await { say(""); return Err("Steam didn't close. Is it asking you something, or still updating a game? Close Steam yourself and try again.".into()) }
+            // It still writes a few files at the very end.
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+        say("Adding it to Steam");
+        let added = if self.steam_entry(&b).is_some() { Ok(0) } else { steam::apply_game(&b.id, &b.name, &b.artwork) };
+        if restart {
+            // Also if adding failed: Steam was open, so it should be open again.
+            say("Starting Steam again");
+            let started = start_steam("-silent");
+            added?;
+            started?;
+            if !wait_for(90, logged_in).await { say(""); return Err(format!("{} is in Steam now, but Steam isn't ready yet. Log in there, and then try again.", b.name)) }
+            tokio::time::sleep(Duration::from_secs(4)).await; // its windows come a moment later
+        } else {
+            added?;
+            if let Some(p) = process() { self.db.set_setting(BEHIND, &p.to_string())?; }
+        }
+        say("");
+        self.log(id, "Added to Steam");
+        self.changed();
+        Ok(())
+    }
+
     /// Opens Steam's screen with the buttons of this app. The first time, that also gives it its own layout.
     pub async fn open_layout(&self, id: &str) -> R<()> {
         if !self.db.get(id)?.own_layout || self.steam_entry(&self.db.get(id)?).is_none() { self.own_layout(id, true).await?; }
-        if !running() { return Err("Start Steam first. The buttons are chosen there.".into()) }
+        if self.steam_is_behind() { return Err("Restart Steam first. It doesn't know this one yet.".into()) }
+        // On Windows, the link itself starts Steam.
+        if !running() && !by_file() { return Err("Start Steam first. The buttons are chosen there.".into()) }
         let entry = self.steam_entry(&self.db.get(id)?).ok_or("Steam doesn't have this one in its library.")?;
         ask(&format!("steam://controllerconfig/{entry}"))
     }

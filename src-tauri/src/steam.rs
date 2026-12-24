@@ -175,6 +175,40 @@ fn add(config: &Path, exe: &Path) -> R<()> {
     store(&file, &old, games)
 }
 
+/// The number for one app: always the same for the same app, and never one that's in use.
+fn number(id: &str, games: &[Map]) -> u32 {
+    let mut n = id.bytes().fold(0x811c_9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193)) | 0x8000_0000;
+    while n == ID || games.iter().any(|g| id_of(g) == Some(n)) { n = n.wrapping_add(1) | 0x8000_0000; }
+    n
+}
+
+/// Adds one app, that Steam then starts through OpenClient. `art`: "grid", "hero", "logo" or "icon" -> a picture.
+fn add_game(config: &Path, exe: &Path, id: &str, name: &str, art: &std::collections::BTreeMap<String, String>) -> R<u32> {
+    let (file, old, mut games) = load(config)?;
+    let n = number(id, &games);
+    let grid = config.join("grid");
+    let mut icon = String::new();
+    for (kind, part) in [("grid", "p"), ("hero", "_hero"), ("logo", "_logo"), ("icon", "_icon")] {
+        let Some(from) = art.get(kind).map(Path::new) else { continue };
+        let to = grid.join(format!("{n}{part}.{}", from.extension().and_then(|e| e.to_str()).unwrap_or("png")));
+        // Nice to have. Without it, Steam shows the name.
+        if fs::create_dir_all(&grid).and_then(|_| fs::copy(from, &to)).is_ok() && kind == "icon" { icon = to.to_string_lossy().into_owned(); }
+    }
+    let text = |s: &str| Val::Text(s.bytes().filter(|b| *b != 0).collect());
+    games.push(vec![
+        ("appid", Val::Int(n)), ("AppName", text(name)), ("Exe", quoted(exe)), ("StartDir", quoted(exe.parent().unwrap_or(exe))), ("icon", text(&icon)),
+        ("ShortcutPath", text("")), ("LaunchOptions", text(&format!("--play {id}"))), ("IsHidden", Val::Int(0)), ("AllowDesktopConfig", Val::Int(1)), ("AllowOverlay", Val::Int(1)),
+        ("OpenVR", Val::Int(0)), ("Devkit", Val::Int(0)), ("DevkitGameID", text("")), ("DevkitOverrideAppID", Val::Int(0)), ("LastPlayTime", Val::Int(0)),
+        ("FlatpakAppID", text("")), ("tags", Val::Map(vec![])),
+    ].into_iter().map(|(k, v)| (k.as_bytes().to_vec(), v)).collect());
+    store(&file, &old, games)?;
+    Ok(n)
+}
+
+pub fn apply_game(id: &str, name: &str, art: &std::collections::BTreeMap<String, String>) -> R<u32> {
+    add_game(&config().ok_or("Can't find Steam. Start it and log in once, then try again.")?, &program()?, id, name, art)
+}
+
 /// Takes out our entry and our pictures. An entry or picture that you made yourself stays.
 fn remove(config: &Path, exe: &Path) -> R<()> {
     let (file, old, mut games) = load(config)?;
@@ -311,6 +345,26 @@ mod tests {
         assert!(!t.path().join(format!("grid/{}p.jpg", 0x9000_0003u32)).exists());
         remove(t.path(), Path::new(EXE)).unwrap();
         assert_eq!(games(t.path()), [g]);
+    }
+
+    #[test]
+    fn adds_an_app_with_its_pictures() {
+        let t = here();
+        let other = game(0x9000_0001, "Other", "\"/x\"");
+        fs::write(t.path().join("shortcuts.vdf"), write(vec![other.clone()])).unwrap();
+        let cover = t.path().join("cover.webp");
+        fs::write(&cover, "c").unwrap();
+        let art = [("grid".to_string(), cover.to_string_lossy().into_owned()), ("hero".to_string(), "/nowhere.png".to_string())].into();
+        let n = add_game(t.path(), Path::new(EXE), "a--b", "My Game", &art).unwrap();
+        let g = games(t.path());
+        assert_eq!((g.len(), &g[0], id_of(&g[1])), (2, &other, Some(n)));
+        assert_eq!((get(&g[1], "AppName"), get(&g[1], "LaunchOptions")), (Some(&Val::Text(b"My Game".to_vec())), Some(&Val::Text(b"--play a--b".to_vec()))));
+        assert!(n >= 0x8000_0000 && t.path().join(format!("grid/{n}p.webp")).exists());
+        assert_eq!(number("a--b", &[]), n);
+        assert_ne!(number("a--b", &g), n);
+        // A file we don't understand stays as it is.
+        fs::write(t.path().join("shortcuts.vdf"), "text").unwrap();
+        assert!(add_game(t.path(), Path::new(EXE), "c", "C", &art).is_err());
     }
 
     #[test]

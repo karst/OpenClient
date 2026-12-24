@@ -99,6 +99,9 @@ export const api = {
   screenKeyboard: (place: [number, number, number, number], lines: boolean, pad: boolean) => invoke<void>("screen_keyboard", { place, lines, pad }),
   battery: () => invoke<Battery | null>("battery"),
   edit: (id: string, patch: { settings?: Settings; appearance?: Appearance; favorite?: boolean; module_settings?: unknown; no_backup?: boolean; contained?: boolean; shelf?: ShelfId; save_dirs?: Box["save_dirs"] }) => invoke<void>("edit_box", { id, patch }),
+  /** "off": this system doesn't need our help for this. */
+  steamHas: (id: string) => invoke<"yes" | "no" | "off">("steam_has", { id }),
+  addToSteam: (id: string, restart: boolean) => invoke<void>("add_to_steam", { id, restart }),
   openLayout: (id: string) => invoke<void>("open_layout", { id }),
   ownLayout: (id: string, on: boolean) => invoke<void>("own_layout", { id, on }),
   setCheckOnStart: (on: boolean) => invoke<void>("set_check_on_start", { on }),

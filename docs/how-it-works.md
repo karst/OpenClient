@@ -107,6 +107,8 @@ No answer means nobody knows, and then the main page asks you. (`SortShelves` in
 
 Steam ties a controller layout to an entry in its library. Start everything from OpenClient, and it all shares OpenClient's layout. Press *Controller* next to *Launch*, and an app gets its own entry (it turns on *Own controller layout* in its settings). Then Steam opens its button screen (`steam://controllerconfig/<number>`). The button is there if you have Steam and a controller. OpenClient asks Steam to add it (`steam://addnonsteamgame`, what SteamOS's own "Add to Steam" does), reads which number it got, and asks for that layout while you play (`steam://forceinputappid/<number>`, and `0` afterwards). For this it only reads Steam's files. The entry also works by itself: it starts OpenClient with `--play <app>`, which closes again when you're done. (`layouts.rs`)
 
+On Linux, Steam adds that entry itself while it's open. Windows has no such way, so there `steam.rs` writes the entry in Steam's own list (`shortcuts.vdf`). Steam only reads that list when it starts. That's why *Add to Steam* closes Steam first, writes the list, and starts it again.
+
 ## How OpenClient updates itself
 
 GitHub puts a build number inside the program (`OPENCLIENT_BUILD`). `updater.rs` looks for a release with a higher number, downloads the file for your system, checks its SHA-256, swaps it with the running one, and restarts. Windows won't overwrite a running program but it will rename it, so the old one becomes `.old` and is deleted at the next start.
@@ -136,7 +138,7 @@ GitHub puts a build number inside the program (`OPENCLIENT_BUILD`). `updater.rs`
 | `src-tauri/src/drive.rs` | The backup in Google Drive, without Google's app |
 | `src-tauri/src/updater.rs` | Updating OpenClient itself |
 | `src-tauri/src/steam.rs` | Adds OpenClient to your Steam library |
-| `src-tauri/src/layouts.rs` | Controller layouts per app |
+| `src-tauri/src/layouts.rs` | Adds one app to Steam, and uses its own controller layout while you play |
 | `src-tauri/src/battery.rs` | Battery percentage |
 | `src-tauri/src/sounds.rs` | Menu sounds |
 | `src-tauri/src/rpc.rs` | What modules may do |

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, isOwn, type Box, type Item, type Settings } from "../api";
 import { fields } from "../modules/ui";
 import { attempt, toast, useStore } from "../state/store";
+import { AddToSteam, SteamRow } from "./AddToSteam";
 import { OldApp, OldSettings } from "./OldApp";
 import { pickFolder } from "./Folders";
 import { OwnProgram, WholeProgram } from "./OwnApp";
@@ -84,8 +85,9 @@ function Saves({ box }: { box: Box }) {
 
 /** Only matters if you use OpenClient through Steam, like on a Steam Deck. */
 function Layout({ box }: { box: Box }) {
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(false), [steam, setSteam] = useState(false);
   const change = async (on: boolean) => {
+    if (on && (await attempt(api.steamHas(box.id))) === "no") return setSteam(true);
     setBusy(true);
     if (await attempt(api.ownLayout(box.id, on).then(() => true)) && on) toast(`Set it up in Steam: open ${box.name} there and press the controller icon`);
     setBusy(false);
@@ -93,6 +95,7 @@ function Layout({ box }: { box: Box }) {
   return (
     <Row title="Own controller layout" hint={busy ? "Asking Steam to add it..." : box.own_layout ? "Press Controller at the top to choose its buttons in Steam. OpenClient switches to them while you play. Turn this off to use the buttons of OpenClient again" : "For when you use OpenClient through Steam. Adds this one to your Steam library, so it can have its own buttons"}>
       <Toggle label="Own controller layout" on={box.own_layout} onChange={(on) => { if (!busy) void change(on); }} />
+      {steam && <AddToSteam box={box} onClose={() => setSteam(false)} onAdded={() => void change(true)} />}
     </Row>
   );
 }
@@ -123,6 +126,7 @@ export function SettingsTab({ box }: { box: Box }) {
   const shelf = <Row title="Shelf" hint="Where it stands on your main page"><PickShelf value={box.on_shelf} onPick={(shelf) => attempt(api.edit(box.id, { shelf }))} /></Row>;
   if (box.shortcut) return <>
     {shelf}
+    <SteamRow box={box} />
     <Layout box={box} />
     <Row title="On your main page" hint="A tile that a module added. Removing it changes nothing in the app itself."><Btn onClick={() => attempt(api.removeShortcut(box.id))}>Remove from main page</Btn></Row>
   </>;
@@ -135,6 +139,7 @@ export function SettingsTab({ box }: { box: Box }) {
     <Row title="Launch arguments" hint={isOwn(box) ? "Extra options for the program" : "Extra options for the program. {data} becomes the app's own folder"}><TextField label="Launch arguments" value={s.args} placeholder="--fullscreen" onSave={(args) => save({ args })} /></Row>
     <Row title="Environment variables" hint="One per line"><TextField multiline label="Environment variables" value={Object.entries(s.env).map(([k, v]) => `${k}=${v}`).join("\n")} placeholder="NAME=value" onSave={saveEnv} /></Row>
     <Row title="Working folder" hint="Empty means the program's own folder"><TextField label="Working folder" value={s.cwd} onSave={(cwd) => save({ cwd })} /></Row>
+    <SteamRow box={box} />
     <Layout box={box} />
   </>;
   if (isOwn(box)) return <>{shelf}<OwnProgram box={box} />{runner}<Saves box={box} /><WholeProgram box={box} />{start}<Row title="Remove" hint="Takes it off your main page. A program that you added stays on your computer"><Btn disabled={box.running || box.busy} onClick={() => setAsk("remove")}>Remove</Btn></Row>{ask === "remove" && <RemoveRepo id={box.repo_id} title={box.name} mode="local" onClose={() => setAsk(null)} />}</>;
