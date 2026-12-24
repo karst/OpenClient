@@ -662,6 +662,7 @@
           "Config/*.ini",
           "Config/Profiles/**",
           "OpenClient/notes/**",
+          "OpenClient/controls/**",
           "Load/Riivolution/**/save*/**"
         ],
         "exclude": [
@@ -711,6 +712,10 @@
           {
             "title": "Wii saves",
             "match": "Wii"
+          },
+          {
+            "title": "Controls",
+            "match": "OpenClient/controls"
           },
           {
             "title": "Saves of mods",

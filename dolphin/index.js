@@ -19,6 +19,7 @@ const s = {
   busy: "", error: "", note: "", info: {}, view: "home", query: "",
   folder: null, games: [], hidden: 0, pinned: [], names: null,
   want: new Set(), // mods that are being downloaded
+  local: {}, controls: null,
   cur: null, // the game you're looking at
 };
 
@@ -210,6 +211,8 @@ async function loadHome() {
     // You just downloaded this mod. Now we know which game it needs, so bring that too.
     if (s.want.delete(m.path) && m.mod.base && !m.mod.base.here && m.mod.base.saved && !m.mod.base.busy) await call("games.get", { path: m.mod.base.path }).catch((e) => { s.error = e.message; });
   }
+  s.local = toJson(await read("user", LOCAL)) ?? {};
+  await settleControls().catch((e) => { s.error = `Controls: ${e.message}`; });
   // Also for tiles on your main page, that start without us. Several mods can share one game.
   if (!s.info.running) for (const id of new Set(out.filter(hasPad).map((g) => padFile(g)))) await setPad(out.find((g) => hasPad(g) && padFile(g) === id)).catch(() => {});
   s.games = out.sort((a, b) => a.name.localeCompare(b.name));
@@ -281,7 +284,7 @@ const PADS = {
 };
 const PAD_OF = { Wii: { key: "WiimoteProfile1", dir: "Config/Profiles/Wiimote", main: "Config/WiimoteNew.ini", first: "Wiimote1", standard: "`Click 0`" }, GameCube: { key: "PadProfile1", dir: "Config/Profiles/GCPad", main: "Config/GCPadNew.ini", first: "GCPad1", standard: "`X`" } };
 /** Kinds of controllers that Windows doesn't have. */
-const elsewhere = (device) => /^(SteamDeck|evdev|XInput2|Quartz|Pipe|Android)\//i.test(device);
+const elsewhere = (device) => /^(SteamDeck|evdev|XInput2|Quartz|Pipe|Android)\/|^SDL\/\d+\/Steam Deck/i.test(device);
 const padFile = (g) => `GameSettings/${g.id}r${g.rev}.ini`;
 /** Can this game have its own controller here? */
 const hasPad = (g) => s.info.os === "windows" && g.here && g.id.length === 6 && g.rev >= 0 && g.rev <= 9 && !!PAD_OF[g.kind];
@@ -304,8 +307,11 @@ async function padNow(g) {
 async function setPad(g, choice) {
   const p = PAD_OF[g.kind], path = padFile(g), old = await read("user", path), ini = parse(old);
   choice ??= get(ini, "OpenClient", "Controller");
-  const now = await padNow(g), use = choice || (now.works ? "dolphin" : usual(g)), pad = PADS[use];
-  const name = pad ? `OpenClient_${use}` : use.startsWith("own:") ? use.slice(4) : "";
+  // A layout that you made on another computer is a better guess than one of ours.
+  const now = await padNow(g), copy = now.name && !now.works ? await forHere(g, now.name) : null, shared = await sharedPad(g);
+  const use = choice && (choice !== "shared" || shared) && (choice !== "copy" || copy) ? choice : now.works ? "dolphin" : copy ? "copy" : shared ? "shared" : usual(g);
+  const pad = PADS[use] ?? { copy: copy && { lines: copy }, shared: shared && { lines: shared } }[use];
+  const name = pad ? `OpenClient_${use === "copy" ? `copy_${now.name}` : use}` : use.startsWith("own:") ? use.slice(4) : "";
   if (pad) {
     const file = `${p.dir}/${name}.ini`, text = ["[Profile]", "Device = XInput/0/Gamepad", ...Object.entries(pad.lines).map(([k, v]) => `${k} = ${v}`), ""].join("\n");
     if ((await read("user", file)) !== text) await call("fs.writeText", { root: "user", path: file, text });
@@ -314,7 +320,7 @@ async function setPad(g, choice) {
   set(ini, "OpenClient", "Controller", choice);
   const text = write(ini);
   if (text.trim() !== old.trim()) await call("fs.writeText", { root: "user", path, text });
-  return { choice, use, now };
+  return { choice, use, now, copy: !!copy, shared: !!shared };
 }
 async function loadPad(c) {
   if (!hasPad(c)) return null;
@@ -327,14 +333,192 @@ async function loadPad(c) {
 }
 function padBlocks(c) {
   if (!c.pad) return [];
-  const { choice, use, now, own } = c.pad, what = PADS[use]?.title ?? "As in Dolphin";
-  const options = { "": `Automatic${use ? `: ${what}` : ""}`, ...Object.fromEntries(Object.entries(PADS).filter(([, x]) => x.kind === c.kind).map(([id, x]) => [id, x.title])), dolphin: "As in Dolphin", ...Object.fromEntries(own.map((n) => [`own:${n}`, `Your profile "${n}"`])) };
+  const { choice, use, now, own } = c.pad, more = { ...(c.pad.copy ? { copy: `Your profile "${now.name}", for the controller here` } : {}), ...(c.pad.shared ? { shared: "The same controller layout as on your other computers" } : {}) }, what = PADS[use]?.title ?? more[use] ?? "As in Dolphin";
+  const options = { "": `Automatic${use ? `: ${what}` : ""}`, ...more, ...Object.fromEntries(Object.entries(PADS).filter(([, x]) => x.kind === c.kind).map(([id, x]) => [id, x.title])), dolphin: "As in Dolphin", ...Object.fromEntries(own.map((n) => [`own:${n}`, `Your profile "${n}"`])) };
   return [
     { type: "select", id: "pad", label: "Controls on this computer", value: choice in options ? choice : "", options: Object.entries(options).map(([id, title]) => ({ id, title })) },
-    ...(now.name && !now.works ? [T(`This game normally uses your profile "${now.name}", but that's for another kind of device, like a Steam Deck. So it can't work on this computer.`)] : []),
-    ...(PADS[use] ? [T("For an Xbox-like controller. A Steam Controller works too, if you start OpenClient from Steam and choose a Gamepad layout there.")] : []),
+    ...(now.name && !now.works ? [T(`This game normally uses your profile "${now.name}", but that's for another kind of device, like a Steam Deck. So it can't work on this computer${c.pad.copy ? " as it is. OpenClient made a version of it that does" : ""}.`)] : []),
+    ...(PADS[use] || more[use] ? [T("For an Xbox-like controller. A Steam Controller works too, if you start OpenClient from Steam and choose a Gamepad layout there.")] : []),
   ];
 }
+
+// ------------------------------------------------------------------ the same controls on all your computers
+//
+// Two sets: "pad" for every kind of controller, and "keys" for keyboard and mouse. A set only has the layout: which button
+// does what. The name of the device stays on each computer, because it's different everywhere. Things that only some
+// controllers have, like back buttons and gyro, stay too. The sets are in OpenClient/controls and go in your backup.
+// This part is the same in the modules for Dolphin and Ryubing. readControls and writeControls are different.
+
+const KINDS = { pad: "Controllers and Steam Deck", keys: "Mouse and keyboard" };
+const setFile = (kind) => `OpenClient/controls/${kind}.json`;
+const print = (slots) => JSON.stringify(Object.keys(slots).sort().map((n) => [n, Object.entries(slots[n].keys).sort(([a], [b]) => (a < b ? -1 : 1))]));
+const both = (a, b) => Object.keys(a).filter((n) => b[n]);
+/** Does the same button do something else? Only for players that are in both, and never about what stays on one device. */
+const differ = (a, b) => both(a, b).some((n) => {
+  const x = a[n], y = b[n], own = new Set([...x.own, ...y.own]);
+  return [...new Set([...Object.keys(x.keys), ...Object.keys(y.keys)])].some((k) => !own.has(k) && x.keys[k] !== y.keys[k]);
+});
+
+/** This computer's controls go to the others. What only another device has, stays in the set for that one. */
+async function shareControls(kind, here, there, l) {
+  const slots = { ...there };
+  for (const [n, x] of Object.entries(here)) {
+    const old = there?.[n], keys = { ...x.keys };
+    for (const k of x.own) if (old && k in old.keys) keys[k] = old.keys[k];
+    slots[n] = { keys, own: [...new Set([...x.own, ...(old?.own ?? [])])].filter((k) => !(k in keys)).sort() };
+  }
+  await call("fs.writeText", { root: "user", path: setFile(kind), text: JSON.stringify({ slots }, null, 1) });
+  l[kind] = { ...l[kind], here: print(here), there: print(slots) };
+}
+/** The controls of your other computers come here. */
+async function takeControls(kind, here, there, l) {
+  const old = structuredClone(here), change = {};
+  for (const n of both(here, there)) {
+    const x = here[n], y = there[n], set = {}, gone = [];
+    for (const [k, v] of Object.entries(y.keys)) if (!x.own.includes(k) && x.keys[k] !== v) set[k] = v;
+    for (const k of Object.keys(x.keys)) if (!(k in y.keys) && !y.own.includes(k)) gone.push(k);
+    if (Object.keys(set).length || gone.length) change[n] = { set, gone };
+  }
+  if (Object.keys(change).length) await writeControls(kind, change);
+  const now = (await readControls())?.[kind] ?? here;
+  l[kind] = { ...l[kind], here: print(now), there: print(there), before: old };
+}
+
+/** Looks what changed since the last time, and brings that to the other side. */
+async function settleControls() {
+  const l = (s.local.controls ??= {}), before = JSON.stringify(l);
+  s.controls = { ask: {}, off: !!l.off, has: {}, waits: {}, odd: [] };
+  const all = await readControls();
+  s.controls.odd = all.odd;
+  for (const kind of Object.keys(KINDS)) {
+    const here = all[kind], text = await read("user", setFile(kind)), there = toJson(text)?.slots ?? null;
+    s.controls.has[kind] = Object.keys(here).length > 0;
+    s.controls.waits[kind] = !s.controls.has[kind] && !!there;
+    if (!s.controls.has[kind] || l.off || s.info.running) continue;
+    if (!there) { await shareControls(kind, here, null, l); continue; }
+    if (!differ(here, there)) {
+      if (Object.keys(here).some((n) => !there[n])) await shareControls(kind, here, there, l); else l[kind] = { ...l[kind], here: print(here), there: print(there) };
+      continue;
+    }
+    const was = l[kind], mine = was?.here !== print(here), theirs = was?.there !== print(there);
+    if (!was || (mine && theirs)) s.controls.ask[kind] = true;
+    else if (mine) await shareControls(kind, here, there, l);
+    else await takeControls(kind, here, there, l);
+  }
+  if (JSON.stringify(l) !== before) await saveLocal();
+}
+async function chooseControls(kind, mine) {
+  if (s.info.running) throw new Error(`Close ${APP} first.`);
+  const l = s.local.controls, here = (await readControls())[kind], there = toJson(await read("user", setFile(kind))).slots;
+  if (mine) await shareControls(kind, here, there, l); else await takeControls(kind, here, there, l);
+  await saveLocal(); await settleControls();
+  s.note = mine ? "Your other computers get the controls of this one." : "This computer now has the same controls as your other ones.";
+}
+async function undoControls(kind) {
+  if (s.info.running) throw new Error(`Close ${APP} first.`);
+  const l = s.local.controls, old = l[kind].before, there = toJson(await read("user", setFile(kind)))?.slots;
+  await takeControls(kind, (await readControls())[kind], old, l);
+  if (!l.off) await shareControls(kind, (await readControls())[kind], there, l);
+  await saveLocal(); await settleControls();
+  s.note = "The controls from before are back.";
+}
+
+function controlsTab() {
+  const c = s.controls, l = s.local.controls ?? {}, blocks = [...status(),
+    { type: "toggle", id: "ctloff", label: "Use the same controls on all my computers", value: !c?.off },
+    T(`Change a button in ${APP} on one computer, and your others get it too, after they sync. Every computer keeps using its own controller.`)];
+  if (s.info.running) blocks.push(T(`${APP} is open. Your controls are compared after you close it.`));
+  if (!s.info.backup) blocks.push(T("Your other computers can only get these controls if you choose a backup folder in Settings > Backup."));
+  for (const [kind, title] of c && !c.off ? Object.entries(KINDS) : []) {
+    blocks.push({ type: "heading", text: title });
+    if (c.ask[kind]) blocks.push(T("The controls here are different from those on your other computers. Which ones do you want everywhere?"), B(`ctlmine:${kind}`, "The ones of this computer"), B(`ctltheirs:${kind}`, "The ones of my other computers"));
+    else blocks.push(T(c.has[kind] ? (s.info.running ? "In use on this computer." : "The same on all your computers.") : c.waits[kind] ? WAITS[kind] : "Not used on this computer yet."));
+    if (l[kind]?.before && !c.ask[kind]) blocks.push(B(`ctlundo:${kind}`, "Bring back the controls from before"));
+  }
+  if (c?.odd.length) blocks.push(T(`These stay on this computer, because other devices don't know them: ${c.odd.slice(0, 12).join(", ")}${c.odd.length > 12 ? " and more" : ""}.`));
+  return { id: "controls", title: "Controls", blocks };
+}
+const controlsAction = (what, name, value) => (what === "ctloff" ? work("", async () => { (s.local.controls ??= {}).off = !value; await saveLocal(); await settleControls(); })
+  : what === "ctlundo" ? work("", () => undoControls(name)) : work("", () => chooseControls(name, what === "ctlmine")));
+
+// Dolphin has a section per player, in GCPadNew.ini and WiimoteNew.ini. "Device" says which controller, the rest is the layout.
+const APP = "Dolphin", LOCAL = "OpenClient/local.json"; // LOCAL is only for this computer, and stays out of the backup
+const toJson = (text) => { try { return JSON.parse(text); } catch { return null; } };
+const saveLocal = () => call("fs.writeText", { root: "user", path: LOCAL, text: JSON.stringify(s.local) });
+const WAITS = { pad: "Your other computers have controls for a controller. Choose your controller once in Dolphin (Controllers), and close it. Then they come here.", keys: "Your other computers have controls for a keyboard. Choose the keyboard once in Dolphin, and they come here." };
+const PLAYERS = [["Config/GCPadNew.ini", "GCPad"], ["Config/WiimoteNew.ini", "Wiimote"]].flatMap(([file, n]) => [1, 2, 3, 4].map((i) => ({ file, name: n + i })));
+/** Belongs to the device itself, like how worn out a stick is, or that you use a real Wii Remote. */
+const DEVICE = /^(Device|Source)$|\/(Calibration|Dead Zone|Center)$/;
+
+// Every kind of device has its own names. In the sets we use those of Windows. Dolphin understands these for SDL too.
+const flip = (o) => Object.fromEntries(Object.entries(o).map(([a, b]) => [b, a]));
+const PLAIN = ["Button A", "Button B", "Button X", "Button Y", "Pad N", "Pad S", "Pad W", "Pad E", "Start", "Back", "Guide", "Shoulder L", "Shoulder R", "Thumb L", "Thumb R", "Trigger L", "Trigger R", "Motor L", "Motor R", ...["Left", "Right"].flatMap((x) => ["X-", "X+", "Y-", "Y+"].map((y) => `${x} ${y}`))];
+const SDL = { "Button S": "Button A", "Button E": "Button B", "Button W": "Button X", "Button N": "Button Y" };
+const DECK = { A: "Button A", B: "Button B", X: "Button X", Y: "Button Y", L1: "Shoulder L", R1: "Shoulder R", L2: "Trigger L", R2: "Trigger R", L3: "Thumb L", R3: "Thumb R", "L2 Full Pull": "Trigger L", "R2 Full Pull": "Trigger R", View: "Back", Menu: "Start", Steam: "Guide",
+  "D-Pad Up": "Pad N", "D-Pad Down": "Pad S", "D-Pad Left": "Pad W", "D-Pad Right": "Pad E", ...Object.fromEntries(["Left", "Right"].flatMap((x) => ["X-", "X+", "Y-", "Y+"].map((y) => [`${x} Stick ${y}`, `${x} ${y}`]))) };
+const LINUX = { Up: "UP", Down: "DOWN", Left: "LEFT", Right: "RIGHT", Return: "RETURN", space: "SPACE", Tab: "TAB", Escape: "ESCAPE", BackSpace: "BACK", Shift_L: "LSHIFT", Shift_R: "RSHIFT", Control_L: "LCONTROL", Control_R: "RCONTROL", Alt_L: "LMENU", Alt_R: "RMENU",
+  Prior: "PRIOR", Next: "NEXT", Home: "HOME", End: "END", Insert: "INSERT", Delete: "DELETE", minus: "MINUS", equal: "EQUALS", comma: "COMMA", period: "PERIOD", slash: "SLASH", semicolon: "SEMICOLON", apostrophe: "APOSTROPHE", grave: "GRAVE", backslash: "BACKSLASH", bracketleft: "LBRACKET", bracketright: "RBRACKET",
+  "Click 1": "Click 0", "Click 2": "Click 2", "Click 3": "Click 1" };
+const KEYS = /^([A-Z0-9]|F\d{1,2}|Shift|Ctrl|Alt|Cursor [XY][+-])$/;
+function deviceOf(device) {
+  if (/^XInput\//.test(device)) return { kind: "pad", names: {}, knows: (n) => PLAIN.includes(n) };
+  if (/^SDL\//.test(device)) return { kind: "pad", names: SDL, knows: (n) => PLAIN.includes(n), same: true };
+  if (/^SteamDeck\//.test(device)) return { kind: "pad", names: DECK, knows: (n) => PLAIN.includes(n) };
+  if (/^DInput\/\d+\/Keyboard Mouse$/.test(device)) return { kind: "keys", names: {}, knows: (n) => KEYS.test(n) || Object.values(LINUX).includes(n) };
+  if (/^XInput2\//.test(device)) return { kind: "keys", names: LINUX, knows: (n) => KEYS.test(n) || Object.values(LINUX).includes(n) };
+  return null;
+}
+/** One line of a layout in the names of another device. null = there's something in it that only this device has. */
+function inNames(value, names, knows) {
+  let ok = true;
+  // Always between ` marks, because Dolphin needs those for names with a space, and accepts them for all others.
+  const word = (n) => { const x = names[n] ?? n; if (!knows(x)) ok = false; return `\`${x}\``; };
+  // Numbers and yes or no aren't buttons. Neither are the names of an extension, like Nunchuk.
+  if (/^(-?[\d.]+|True|False|None|Nunchuk|Classic|Guitar|Drums|Turntable|uDraw GameTablet|Drawsome Tablet|TaTaCon|Shinkansen)$/i.test(value)) return value;
+  const out = value.includes("`") ? value.split(/(`[^`]*`)/).map((x) => (x.startsWith("`") ? word(x.slice(1, -1)) : x.replace(/[A-Za-z][\w]*/g, word))).join("") : names[value] || knows(value) ? word(value) : value.replace(/[A-Za-z][\w]*/g, word);
+  return ok ? out : null;
+}
+const buttons = (ini, name) => { const out = {}; for (const l of lines(ini, name)) { const k = keyOf(l), v = k && l.replace(/^[^=]*=\s*/, "").trim(); if (v) out[k] = v; } return out; };
+function layoutOf(all, d) {
+  const slot = { keys: {}, own: [] };
+  for (const [k, v] of Object.entries(all)) { if (DEVICE.test(k)) continue; const x = inNames(v, d.names, d.knows); if (x === null) slot.own.push(k); else slot.keys[k] = x; }
+  return slot;
+}
+async function readControls() {
+  const out = { pad: {}, keys: {}, odd: [] }, files = {};
+  for (const { file, name } of PLAYERS) {
+    files[file] ??= parse(await read("user", file));
+    const all = buttons(files[file], name), device = all.Device ?? "", d = deviceOf(device);
+    if (!device) continue;
+    if (!d) { out.odd.push(`everything of ${device.split("/").slice(2).join("/") || device}`); continue; }
+    const slot = layoutOf(all, d);
+    if (!Object.keys(slot.keys).length) continue;
+    out[d.kind][name] = slot; out.odd.push(...slot.own.map((k) => `${k} (${all[k].replace(/`/g, "")})`));
+  }
+  return out;
+}
+async function writeControls(kind, change) {
+  for (const file of new Set(PLAYERS.map((p) => p.file))) {
+    const old = await read("user", file), ini = parse(old);
+    for (const { name } of PLAYERS.filter((p) => p.file === file && change[p.name])) {
+      const d = deviceOf(get(ini, name, "Device")), back = d.same ? {} : { ...flip(d.names), ...(d.names === DECK ? { "Trigger L": "L2", "Trigger R": "R2" } : {}) }, { set: to, gone } = change[name];
+      if (d.kind !== kind) continue;
+      for (const [k, v] of Object.entries(to)) set(ini, name, k, inNames(v, back, () => true));
+      for (const k of gone) set(ini, name, k, "");
+    }
+    const text = write(ini);
+    if (text.trim() !== old.trim()) await call("fs.writeText", { root: "user", path: file, text });
+  }
+}
+
+/** A profile that you made on a Steam Deck, for the controller of this computer. */
+async function forHere(g, name) {
+  const profile = parse(await read("user", `${PAD_OF[g.kind].dir}/${name}.ini`)), all = buttons(profile, "Profile"), d = deviceOf(all.Device ?? "");
+  const keys = d?.kind === "pad" ? layoutOf(all, d).keys : {};
+  return Object.values(keys).filter((v) => v.includes("`")).length >= 4 ? keys : null;
+}
+// Not when a game wants the Wii Remote sideways: with a Nunchuk attached it only asks you to remove that.
+const sharedPad = async (g) => { const x = toJson(await read("user", setFile("pad")))?.slots?.[PAD_OF[g.kind].first]?.keys; return x && Object.keys(x).length >= 4 && !s.local.controls?.off && !(usual(g) === "sideways" && x.Extension) ? x : null; };
 
 /** Dolphin's own window then shows your games too. Also keeps it from updating itself: OpenClient does that. */
 async function tellDolphin() {
@@ -512,7 +696,7 @@ function homeTabs() {
     ...(s.hidden ? [T(`${count(s.hidden, "other file")} in this folder ${s.hidden === 1 ? "isn't" : "aren't"} a GameCube or Wii game.`)] : []),
     ...(saved.length ? [T(`${count(saved.length, "game")} in your backup, together ${size(saved.reduce((n, g) => n + (g.saved_size ?? g.size), 0))}. Never share that folder.`)] : []),
     ...(s.info.backup ? [] : [T("Choose a backup folder in Settings > Backup to also copy games to it.")]),
-  ] }];
+  ] }, controlsTab()];
 }
 
 /** A mod needs two things in your backup: its own files, and the game itself. */
@@ -591,6 +775,8 @@ openclient.on("action", ({ id, item, value, action }) => {
       if (action === "forget") return work("", () => backup(g, false));
       if (action === "edit") return work("Reading...", async () => { if (s.cur?.path !== item) s.cur = null; await loadGame(item); s.view = "game"; });
       return g.here ? work("Starting...", () => start(item)) : work("", async () => { await getGame(g); await loadHome(); });
+
+    case "ctloff": case "ctlmine": case "ctltheirs": case "ctlundo": return controlsAction(what, name, value);
 
     case "play": return work("Starting...", () => start(c.path));
     case "pin": return work("", () => togglePin(c));
