@@ -5,6 +5,7 @@ import { Shelf, SortShelves } from "./components/Shelf";
 import { BoxModal } from "./components/BoxModal";
 import { PromptBar } from "./components/PromptBar";
 import { SetupBackup } from "./components/Backup";
+import { BrowseCloud } from "./components/Cloud";
 import { Exit } from "./components/Exit";
 import { RepoDrawer, type GearTab } from "./components/RepoDrawer";
 import { FILTERS, TopBar, type Filter } from "./components/TopBar";
@@ -20,6 +21,12 @@ const SORTS = ["Name", "Last played", "Recently added", "Most played"] as const;
 const MATCH: Record<Filter, (b: Box) => boolean> = {
   ALL: () => true, INSTALLED: (b) => !!b.installed || !!b.shortcut, UPDATES: (b) => b.has_update, FAVORITES: (b) => b.favorite, MODULES: (b) => !!b.module?.enabled,
 };
+
+/** Already connected to a backup? Then show what's in it. Decided once, because restoring connects it halfway. */
+function RestoreOrBrowse({ onClose }: { onClose: () => void }) {
+  const [folder] = useState(useStore().data!.backup.folder);
+  return folder ? <BrowseCloud folder={folder} onClose={onClose} /> : <SetupBackup onClose={onClose} />;
+}
 
 export function App() {
   const { data, toast: note, offer, question, install, failed, syncing } = useStore();
@@ -82,7 +89,7 @@ export function App() {
               <p className="max-w-md text-dim">Press the gear at the top right and paste a link to a GitHub project. OpenClient downloads it and keeps it up to date.</p>
               <div className="flex flex-wrap justify-center gap-3">
                 <Btn kind="main" data-first onClick={() => setGear("repos")}><Gear /> Add a repository</Btn>
-                <Btn onClick={() => setRestore(true)}>Restore a backup</Btn>
+                <Btn onClick={() => setRestore(true)}>{data.backup.folder ? "Browse your cloud" : "Restore a backup"}</Btn>
               </div>
             </div>
           ) : boxes.length === 0 ? <p className="pt-16 text-center text-dim">{query ? `Nothing matches "${query}".` : "No boxes in this filter."}</p> : (
@@ -93,7 +100,7 @@ export function App() {
       </Layer>
       {gear && <RepoDrawer start={gear} onClose={() => setGear(null)} />}
       {leaving && <Exit mode={mode} onClose={() => setLeaving(false)} />}
-      {restore && <SetupBackup onClose={() => setRestore(false)} />}
+      {restore && <RestoreOrBrowse onClose={() => setRestore(false)} />}
       {shown && <BoxModal key={shown.id} box={shown} start={openBox!.tab} onClose={() => setOpenBox(null)} />}
       {failed && (
         <Confirm title={`${failed.name} didn't start properly`} yes="Go back a version" onClose={() => set({ failed: null })} onYes={async () => { if (await attempt(api.rollback(failed.id).then(() => true))) toast("Went back to the previous version"); }}>

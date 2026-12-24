@@ -2,7 +2,7 @@
 
 use crate::{drive, installer, model::*, repos::RepoRef, rpc, secrets, sync::*, Core, R};
 use serde_json::{json, Value};
-use std::{collections::{BTreeMap, HashMap, HashSet}, fs, path::{Path, PathBuf}, sync::Arc, time::Duration};
+use std::{collections::{BTreeMap, HashMap, HashSet}, fs, path::{Path, PathBuf}, sync::{atomic::Ordering, Arc}, time::Duration};
 use tauri::Emitter;
 
 pub const SETTING: &str = "backup_folder";
@@ -11,6 +11,8 @@ const PIN_LOG: &str = "pin_log";
 const PICK_LOG: &str = "pick_log";
 /// The backup folder from before you switched to another one.
 pub const OLD_PLACE: &str = "backup_folder_before";
+/// Apps you chose from the "In your cloud" list, until they're here.
+const WANT: &str = "cloud_want";
 pub const FORGET: &str = "backup_forget_lost";
 type PinLog = BTreeMap<String, Timed<Option<Shortcut>>>;
 
@@ -255,7 +257,25 @@ impl Core {
             }
             if !added { break }
         }
+        if only.is_none() { self.want_done()?; }
         Ok(total)
+    }
+
+    fn wanted(&self) -> HashSet<String> { self.db.setting(WANT).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default() }
+
+    /// You chose these in the "In your cloud" list. The next sync gets them.
+    pub fn want(&self, ids: Vec<String>) -> R<()> {
+        let mut all = self.wanted();
+        all.extend(ids);
+        self.db.set_setting(WANT, &serde_json::to_string(&all).map_err(|e| e.to_string())?)
+    }
+
+    /// Forgets the ones that are here now. The others stay, so a sync without internet can be tried again.
+    fn want_done(&self) -> R<()> {
+        let (mut all, here) = (self.wanted(), self.db.boxes()?);
+        if all.is_empty() { return Ok(()) }
+        all.retain(|id| !here.iter().any(|b| b.id == *id));
+        self.db.set_setting(WANT, &serde_json::to_string(&all).map_err(|e| e.to_string())?)
     }
 
     fn sync_files(&self, store: &Store, only: Option<&str>) -> R<(Total, Todo)> {
@@ -272,9 +292,10 @@ impl Core {
         for r in &local { log.entry(r.id.clone()).or_insert_with(|| Timed { time: 1, value: repo_entry(r, true) }); }
         for (id, e) in &log { m.repos.entry(id.clone()).and_modify(|x| x.merge(e)).or_insert_with(|| e.clone()); }
         let boxes = self.db.boxes()?;
+        let want = self.wanted();
         for (id, e) in &m.repos {
             let here = local.iter().find(|r| r.id == *id);
-            if e.value.present && here.is_none() && only.is_none() && self.provided_by(&e.value.input).is_none() { todo.add.push((id.clone(), e.value.clone())); }
+            if e.value.present && here.is_none() && only.is_none() && m.repo_comes(id, &want) && self.provided_by(&e.value.input).is_none() { todo.add.push((id.clone(), e.value.clone())); }
             // Removed elsewhere. If one of its apps is installed here, leave that decision to you.
             if !e.value.present && here.is_some() && only.is_none() && !boxes.iter().any(|b| b.repo_id == *id && b.installed.is_some()) { self.db.delete_repo(id)?; }
         }
@@ -289,7 +310,7 @@ impl Core {
         for (id, e) in m.boxes.iter().filter(|_| only.is_none()) {
             let Some(repo) = local.iter().find(|r| r.entries.iter().any(|o| o.here && o.id == *id)) else { continue };
             match boxes.iter().find(|b| b.id == *id) {
-                None if e.picked.value || (e.picked.time == 0 && e.installed) => todo.pick.entry(repo.id.clone()).or_default().push(id.clone()),
+                None if m.box_comes(id, &want) && (e.picked.value || (e.picked.time == 0 && e.installed)) => todo.pick.entry(repo.id.clone()).or_default().push(id.clone()),
                 // Removed elsewhere. If the app is installed here, leave that decision to you.
                 Some(b) if !e.picked.value && b.installed.is_none() => self.db.delete_box(id)?,
                 _ => {}
@@ -363,7 +384,7 @@ impl Core {
             later.push((meta, meta_after));
 
             for (kind, src) in &s.art {
-                if b.art_src.get(kind) == Some(src) && b.artwork.get(kind).is_some_and(|p| Path::new(p).exists()) { continue }
+                if b.shows_art(kind, src) { continue }
                 match src.strip_prefix("file:").and_then(|s| s.split('.').next()) {
                     Some(sha) => if let Some(d) = store.load(sha) { let _ = self.set_art(&b.id, kind, &d, src.clone()); },
                     None => todo.art.push((b.id.clone(), kind.clone(), src.clone())),
@@ -486,6 +507,17 @@ impl Core {
         there.into_iter().filter(|(p, _)| *p == print).map(|(_, name)| name).collect()
     }
 
+    /// After you changed how something looks or works. Waits a moment, because you may be changing more.
+    pub fn sync_soon(self: &Arc<Self>) {
+        if self.backup_folder().is_none() { return }
+        let me = self.clone();
+        let mine = me.changes.fetch_add(1, Ordering::SeqCst) + 1;
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            if me.changes.load(Ordering::SeqCst) == mine { let _ = me.sync(None).await; }
+        });
+    }
+
     /// Runs after an app closed or was installed. Problems show up in the settings, not as a popup.
     pub fn sync_later(self: &Arc<Self>, id: Option<String>) {
         if self.backup_folder().is_none() { return }
@@ -524,7 +556,7 @@ pub fn inspect(folder: &Path) -> R<Value> {
     if !store.0.join("devices").is_dir() { return Ok(json!({ "found": false })) }
     let all = store.read()?;
     let m = merge(&all);
-    let apps: Vec<Value> = m.boxes.iter().filter(|(id, b)| b.app && (m.repos.contains_key(*id) || b.picked.value || (b.picked.time == 0 && (b.installed || !b.files.is_empty()))) && m.repos.iter().any(|(r, e)| e.value.present && (*id == r || id.starts_with(&format!("{r}--"))))).map(|(id, b)| {
+    let apps: Vec<Value> = m.boxes.iter().filter(|(id, b)| b.app && (m.repos.contains_key(*id) || b.picked.value || (b.picked.time == 0 && (b.installed || !b.files.is_empty()))) && m.repos.iter().any(|(r, e)| e.value.present && (belongs(id, r)))).map(|(id, b)| {
         let files: Vec<&Entry> = b.files.values().map(|f| &f.value).filter(|f| f.sha.is_some()).collect();
         json!({ "id": id, "name": b.name, "playtime": b.playtime.values().sum::<u64>(), "installed": b.installed, "saves": files.len(), "size": files.iter().map(|f| f.size).sum::<u64>() })
     }).collect();
@@ -601,6 +633,19 @@ mod tests {
         // A new computer with untouched settings takes over what's there.
         settle(&mut there, &"default".into(), None, 0);
         assert_eq!(there.value, "from b");
+    }
+
+    #[test]
+    fn a_new_cover_from_another_computer_is_downloaded() {
+        let t = tempfile::tempdir().unwrap();
+        let old = t.path().join("grid-1.png");
+        fs::write(&old, "old").unwrap();
+        let art = |u: &str| BTreeMap::from([("grid".to_string(), u.to_string())]);
+        let mut here = AppBox { artwork: art(&old.to_string_lossy()), art_src: art("https://x/old"), art_here: art("https://x/old"), ..Default::default() };
+        assert!(here.shows_art("grid", "https://x/old"));
+        apply_shared(&mut here, &shared(&AppBox { art_src: art("https://x/new"), ..Default::default() }));
+        assert!(!here.shows_art("grid", "https://x/new"), "the old cover on this disk isn't the new one");
+        assert!(here.artwork.contains_key("grid"), "until then the old one stays visible");
     }
 
     #[test]

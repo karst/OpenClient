@@ -56,7 +56,13 @@ Play time is kept per computer and then added up. That way, syncing twice never 
 
 ### Picking modules
 
-A side repo can offer many things. OpenClient remembers that list (`Repo.entries`) and only makes a box for what you pick in the module browser. Your picks go in the backup, so your other computers get the same ones. (`sync_manifest` and `pick` in `lib.rs`)
+A side repo can offer many things. OpenClient remembers that list (`Repo.entries`) and only makes a box for what you pick in the module browser. Your picks go in the backup, so your other computers can offer the same ones. (`sync_manifest` and `pick` in `lib.rs`)
+
+### In your cloud
+
+Saves, settings and covers of the apps you have here sync by themselves. Apps, games and ROMs from your other computers don't: they wait in the *In your cloud* list until you choose them. (`Cloud.tsx`, `repo_comes` in `sync.rs`, `cloud_games` in `games.rs`)
+
+Covers: the backup only holds where a cover came from. Each computer remembers which one it really has (`art_here`), and downloads it if that's not the same.
 
 ### Modules and keys on your other computers
 
@@ -112,6 +118,7 @@ GitHub puts a build number inside the program (`OPENCLIENT_BUILD`). `updater.rs`
 | `src-tauri/src/shelves.rs` | Which shelf something goes on |
 | `src-tauri/src/twins.rs` | Merges two boxes of the same app |
 | `src-tauri/src/sync.rs` | Comparing and merging backups |
+| `src/components/Cloud.tsx` | The *In your cloud* list |
 | `src-tauri/src/cloud.rs` | Getting a cloud app |
 | `src-tauri/src/backup.rs` | Connects sync to the rest |
 | `src-tauri/src/drive.rs` | The backup in Google Drive, without Google's app |

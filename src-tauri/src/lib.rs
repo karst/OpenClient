@@ -69,6 +69,8 @@ struct Core {
     /// Games being copied: box and path, see games.rs
     copying: Mutex<HashSet<(String, String)>>,
     copy_turn: Mutex<()>,
+    /// Counts your changes, see `sync_soon`.
+    changes: std::sync::atomic::AtomicU64,
     /// Boxes that are being installed, updated or removed right now.
     busy: Mutex<HashSet<String>>,
     running: Mutex<HashSet<String>>,
@@ -254,7 +256,8 @@ impl Core {
     fn art_for(self: &Arc<Self>, ids: Vec<String>) {
         let me = self.clone();
         tauri::async_runtime::spawn(async move {
-            // A backup may have brought artwork already.
+            // Busy syncing? Wait for that: the backup may bring the artwork that you chose on another computer.
+            drop(me.syncing.lock().await);
             for id in ids { if me.db.get(&id).is_ok_and(|b| b.art_src.is_empty()) { let _ = me.auto_art(&id).await; } }
         });
     }
@@ -406,10 +409,20 @@ impl Core {
         Ok(())
     }
 
+    /// Asks for a folder and remembers it for this app. False = you closed the window.
+    async fn pick_folder(&self, id: &str, name: String, title: String) -> R<bool> {
+        let app = self.app.clone();
+        let picked = tokio::task::spawn_blocking(move || { use tauri_plugin_dialog::DialogExt; app.dialog().file().set_title(title).blocking_pick_folder() }).await.map_err(|e| e.to_string())?;
+        let Some(p) = picked.and_then(|p| p.into_path().ok()) else { return Ok(false) };
+        self.db.edit(id, |b| { b.folders.insert(name, p.to_string_lossy().into_owned()); })?;
+        self.changed();
+        Ok(true)
+    }
+
     /// Saves an image, and remembers where it came from.
     fn set_art(&self, id: &str, kind: &str, data: &[u8], src: String) -> R<()> {
         let p = steamgriddb::store(&self.art_dir(id), kind, data)?.to_string_lossy().into_owned();
-        self.db.edit(id, |b| { b.artwork.insert(kind.into(), p); b.art_src.insert(kind.into(), src); })
+        self.db.edit(id, |b| { b.artwork.insert(kind.into(), p); b.art_src.insert(kind.into(), src.clone()); b.art_here.insert(kind.into(), src); })
     }
 
     /// Adds a repo and its boxes.
@@ -648,6 +661,7 @@ fn edit_box(c: St, id: String, patch: Patch) -> R<()> {
         if let (Some(x), Some(m)) = (patch.module_settings, &mut b.module) { m.settings = x }
     })?;
     c.changed();
+    c.sync_soon();
     Ok(())
 }
 
@@ -908,7 +922,12 @@ async fn launch_options(c: St<'_>, id: String) -> R<Value> {
 // ---------------------------------------------------------------- commands: artwork
 
 #[tauri::command]
-async fn art_auto(c: St<'_>, id: String) -> R<()> { c.auto_art(&id).await }
+async fn art_auto(c: St<'_>, id: String) -> R<()> {
+    c.auto_art(&id).await?;
+    c.db.edit(&id, |b| b.changed_at = now())?;
+    c.sync_soon();
+    Ok(())
+}
 
 #[tauri::command]
 async fn art_search(c: St<'_>, name: String) -> R<Vec<steamgriddb::Game>> {
@@ -938,6 +957,7 @@ async fn art_set(c: St<'_>, id: String, kind: String, url: Option<String>, path:
     }
     c.db.edit(&id, |b| { if game.is_some() { b.sgdb_id = game } b.changed_at = now(); })?;
     c.changed();
+    c.sync_soon();
     Ok(())
 }
 
@@ -1002,12 +1022,7 @@ async fn module_rpc(c: St<'_>, id: String, method: String, params: Value) -> R<V
             Ok(json!(m.def.secrets.keys().map(|n| (n.clone(), have.contains_key(&Core::secret_id(&b, n)))).collect::<HashMap<_, _>>()))
         }
         rpc::Reply::PickFolder { name, title } => {
-            let app = c.app.clone();
-            let picked = tokio::task::spawn_blocking(move || { use tauri_plugin_dialog::DialogExt; app.dialog().file().set_title(title).blocking_pick_folder() }).await.map_err(|e| e.to_string())?;
-            let Some(p) = picked.and_then(|p| p.into_path().ok()) else { return Ok(json!(false)) };
-            c.db.edit(&id, |b| { b.folders.insert(name, p.to_string_lossy().into_owned()); })?;
-            c.changed();
-            Ok(json!(true))
+            c.pick_folder(&id, name, title).await.map(|x| json!(x))
         }
         rpc::Reply::Games => { let c = c.inner().clone(); tokio::task::spawn_blocking(move || c.games(&b)).await.map_err(|e| e.to_string())? }
         rpc::Reply::Game { how, path, pack } => { let c = c.inner().clone(); tokio::task::spawn_blocking(move || c.game_copy(&b, &how, &path, pack)).await.map_err(|e| e.to_string())?.map(|_| json!(true)) }
@@ -1223,13 +1238,45 @@ async fn cloud_folders() -> Vec<sync::Suggestion> { tokio::task::spawn_blocking(
 
 #[tauri::command]
 async fn backup_inspect(c: St<'_>, folder: String) -> R<Value> {
-    if folder == drive::PLACE {
+    let on_drive = folder == drive::PLACE;
+    let dir = if on_drive {
         let _one_at_a_time = c.syncing.lock().await;
         c.drive.pull(&c.device).await?;
-        let dir = c.drive.local();
-        return tokio::task::spawn_blocking(move || backup::inspect(&dir)).await.map_err(|e| e.to_string())?
-    }
-    tokio::task::spawn_blocking(move || backup::inspect(&PathBuf::from(folder))).await.map_err(|e| e.to_string())?
+        c.drive.local()
+    } else { PathBuf::from(folder) };
+    let me = c.inner().clone();
+    tokio::task::spawn_blocking(move || {
+        let mut v = backup::inspect(&dir)?;
+        let games = me.cloud_games((!on_drive).then_some(&*dir));
+        let apps: HashSet<&String> = games.iter().map(|g| &g.id).collect();
+        v["needs"] = json!(apps.iter().map(|id| { let (need, here) = me.games_need(id); (id.to_string(), json!({ "need": need, "here": here })) }).collect::<HashMap<_, _>>());
+        v["games"] = json!(games);
+        Ok(v)
+    }).await.map_err(|e| e.to_string())?
+}
+
+/// Apps you chose from the "In your cloud" list. The next sync adds them here.
+#[tauri::command]
+fn cloud_want(c: St, ids: Vec<String>) -> R<()> { c.want(ids) }
+
+/// Brings one of your own games from the backup to this computer.
+#[tauri::command]
+async fn cloud_game(c: St<'_>, id: String, path: String) -> R<()> {
+    let c = c.inner().clone();
+    tokio::task::spawn_blocking(move || {
+        if !c.games_need(&id).0.is_empty() { return Err("Set up its app first.".into()) }
+        c.game_copy(&c.db.get(&id)?, "get", &path, None)
+    }).await.map_err(|e| e.to_string())?
+}
+
+/// Where should the games of this app go? The same question as on the app's own page.
+#[tauri::command]
+async fn cloud_games_folder(c: St<'_>, id: String) -> R<bool> {
+    let b = c.db.get(&id)?;
+    let (Some(m), Some(g)) = (b.module.as_ref().filter(|m| m.enabled), &b.backup.own_games) else { return Err("Turn on its module first.".into()) };
+    let list = m.def.paths.get(&g.folder).and_then(|p| p.get(OS)).cloned().unwrap_or_default();
+    let name = list.iter().find_map(|p| p.strip_prefix("{folder:")?.strip_suffix('}')).ok_or("That folder can't be chosen.")?.to_string();
+    c.pick_folder(&id, name, format!("Where do you keep your games for {}?", b.name)).await
 }
 
 /// Starts backing up to a folder, and gets what's already there. None = stop; the backup itself stays.
@@ -1456,7 +1503,7 @@ pub fn run() {
                 drive: Arc::new(drive::Drive::new(http.clone(), &data)), http,
                 app: h.clone(), db, device,
                 sounds: sounds::Sounds::start(), custom_sounds: Default::default(), app_update: Default::default(), syncing: Default::default(), sync_step: Mutex::new(json!(false)), quit_after: Default::default(),
-                data, usual, keys: Default::default(), module_keys: Default::default(), copying: Default::default(), copy_turn: Default::default(), busy: Default::default(), running: Default::default(),
+                data, usual, keys: Default::default(), module_keys: Default::default(), copying: Default::default(), copy_turn: Default::default(), changes: Default::default(), busy: Default::default(), running: Default::default(),
                 offers: Default::default(), checking: Default::default(), wake: Default::default(),
             });
             // First start: choose where apps go. Later starts: use what's in the settings.
@@ -1542,7 +1589,7 @@ pub fn run() {
             get_state, battery, edit_box, own_layout, open_layout, set_check_on_start, set_key, preview_repo, add_repo, remove_repo, pick_module, unpick_module, check_updates,
             install_box, update_all, rollback_box, uninstall_box, launch_box, choose_file, launch_options,
             art_auto, art_search, art_images, art_set, module_enable, module_rpc, run_script,
-            set_develop, missing_home, missing_home_solve, move_home, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, backup_set, backup_now, backup_forget_lost, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,
+            set_develop, missing_home, missing_home_solve, move_home, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, cloud_want, cloud_game, cloud_games_folder, backup_set, backup_now, backup_forget_lost, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,
             play_sound, set_sound, remove_shortcut, set_test_builds, set_in_steam, trust_box, module_delete, set_module_key, agree_own_games, app_check, app_update
         ])
         .run(tauri::generate_context!())

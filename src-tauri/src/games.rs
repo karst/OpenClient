@@ -112,6 +112,17 @@ fn files(root: &Path, wanted: &[regex::Regex]) -> BTreeMap<String, u64> {
     out
 }
 
+/// A game in the backup, for the "In your cloud" list.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct CloudGame { #[serde(rename = "box")] pub id: String, pub path: String, pub size: u64 }
+
+/// "<app>/<game>" -> which app and which game. Other files don't count.
+fn cloud_game(file: &str, size: u64) -> Option<CloudGame> {
+    let (id, path) = file.split_once('/')?;
+    if !safe(file) || path.ends_with(".openclient-tmp") { return None }
+    Some(CloudGame { id: id.into(), path: path.strip_suffix(PACK).unwrap_or(path).into(), size })
+}
+
 /// The files in the backup: games, and packs of them.
 fn copies(dir: &Path, wanted: &[regex::Regex]) -> BTreeMap<String, u64> {
     let mut out = files(dir, wanted);
@@ -166,6 +177,24 @@ impl Core {
         let here = b.module.as_ref().and_then(|m| rpc::base(&m.def, &g.folder, &self.place(b)));
         let saved = self.backup_folder().filter(|_| !b.no_backup).map(|f| crate::sync::Store::at(&f).0.join("games").join(&b.id));
         Ok((here, saved, g.include.iter().map(|p| glob(p)).collect()))
+    }
+
+    /// All games in this backup, also those of apps that aren't on this computer. Nothing is downloaded for it.
+    pub fn cloud_games(&self, folder: Option<&Path>) -> Vec<CloudGame> {
+        match folder {
+            Some(f) => files(&crate::sync::Store::at(f).0.join("games"), &[glob("**")]).iter().filter_map(|(p, n)| cloud_game(p, *n)).collect(),
+            None => self.drive.index().list().filter_map(|(p, e)| cloud_game(p.strip_prefix("games/")?, e.size)).collect(),
+        }
+    }
+
+    /// What has to happen before this app's games can come here: "app", "module", "folder", or nothing.
+    /// Also which ones are here already.
+    pub fn games_need(&self, id: &str) -> (&'static str, Vec<String>) {
+        let Ok(b) = self.db.get(id) else { return ("app", vec![]) };
+        let Some(m) = b.module.as_ref().filter(|_| b.installed.is_some()) else { return ("app", vec![]) };
+        if !m.enabled || !m.def.permissions.iter().any(|p| p == "games:backup") { return ("module", vec![]) }
+        let Ok((Some(dir), _, wanted)) = self.game_dirs(&b) else { return ("folder", vec![]) };
+        ("", files(&dir, &wanted).into_keys().collect())
     }
 
     pub fn games(&self, b: &AppBox) -> R<Value> {
@@ -304,6 +333,14 @@ mod tests {
         let l = list(&files(&here, &w), &files(&saved, &w), &|p| p == "A.iso");
         let short: Vec<_> = l.iter().map(|g| (g.path.as_str(), g.here, g.saved, g.busy)).collect();
         assert_eq!(short, [("A.iso", true, true, true), ("Only there.iso", false, true, false), ("sub/B.RVZ", true, false, false)]);
+    }
+
+    #[test]
+    fn finds_games_of_apps_that_arent_here() {
+        let game = |id: &str, path: &str, size| Some(CloudGame { id: id.into(), path: path.into(), size });
+        assert_eq!(cloud_game("me--dolphin/sub/A.iso", 5), game("me--dolphin", "sub/A.iso", 5));
+        assert_eq!(cloud_game("me--dolphin/mod.json.pack", 9), game("me--dolphin", "mod.json", 9));
+        for no in ["loose.iso", "me/A.iso.openclient-tmp", "me/../A.iso"] { assert_eq!(cloud_game(no, 1), None, "{no}"); }
     }
 
     #[test]

@@ -30,7 +30,7 @@ impl Core {
                 if exists { self.db.edit(&id, |b| { b.name = s.title.clone(); b.description = s.subtitle.clone(); b.shortcut = Some(s.clone()); if !s.artwork.is_empty() { b.look_for(&s.artwork); } })?; }
                 else { self.db.insert_box(&tile(&id, parent, &s))?; }
                 self.log_pin(&id, Some(s));
-                if !exists { let me = self.clone(); tauri::async_runtime::spawn(async move { let _ = me.auto_art(&id).await; }); }
+                if !exists { self.art_for(vec![id]); }
             }
             None if exists => self.unpin(&id)?,
             None => {}

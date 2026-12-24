@@ -175,6 +175,9 @@ pub struct AppBox {
     pub artwork: BTreeMap<String, String>,
     /// Where each image came from: "https://..." or "file:<sha256>.<type>" for your own.
     pub art_src: BTreeMap<String, String>,
+    /// Which of those the files on this disk really are. Not the same? Then another computer chose
+    /// a new image, and it still has to be downloaded here.
+    pub art_here: BTreeMap<String, String>,
     pub module: Option<Module>,
 
     /// Which storage location it's in. None = the main one.
@@ -313,6 +316,10 @@ pub struct BackupDef {
 }
 
 impl AppBox {
+    /// Does this computer already show the image that was chosen?
+    pub fn shows_art(&self, kind: &str, src: &str) -> bool {
+        self.art_here.get(kind).is_some_and(|s| s == src) && self.artwork.get(kind).is_some_and(|p| std::path::Path::new(p).exists())
+    }
     pub fn is_contained(&self) -> bool { self.contained.unwrap_or(true) }
     /// Changes what we look for on SteamGridDB. Images that are already there stay.
     pub fn look_for(&mut self, name: &str) {

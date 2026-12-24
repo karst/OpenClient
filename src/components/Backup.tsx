@@ -1,20 +1,26 @@
-// The Backup tab, and the screen that restores a backup on a new computer.
+// The Backup tab, and choosing where your backup is. The list of what's in it is in Cloud.tsx.
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api, DRIVE, type Backup, type State } from "../api";
-import { playtime } from "../format";
 import { attempt, toast, useStore } from "../state/store";
-import { addLocation, pickFolder } from "./Folders";
+import { BrowseCloud, CloudList } from "./Cloud";
+import { pickFolder } from "./Folders";
 import { syncText } from "./Sync";
 import { BackupChoice } from "./SettingsTab";
-import { Btn, Choice, Confirm, Dialog, Row, size, Toggle } from "./ui";
+import { Btn, Choice, Confirm, Dialog, Row, Toggle } from "./ui";
 
 /** drive.rs ends an error with this when only signing in helps. */
 const SIGN_IN = "Please sign in again";
 
 export function BackupTab({ data }: { data: State }) {
+  const [setup, setSetup] = useState(false);
+  // Outside the part that changes once there's a backup, so restoring doesn't start over halfway.
+  return <><BackupSettings data={data} onSetup={() => setSetup(true)} />{setup && <SetupBackup onClose={() => setSetup(false)} />}</>;
+}
+
+function BackupSettings({ data, onSetup }: { data: State; onSetup: () => void }) {
   const { syncing } = useStore();
-  const [setup, setSetup] = useState(false), [stop, setStop] = useState(false);
+  const [stop, setStop] = useState(false), [browse, setBrowse] = useState(false);
   const [keys, setKeys] = useState(false), [forget, setForget] = useState(false);
   const [choose, setChoose] = useState<string | null>(null), chosen = data.boxes.find((b) => b.id === choose);
   const { folder, last, google } = data.backup, drive = folder === DRIVE;
@@ -23,8 +29,7 @@ export function BackupTab({ data }: { data: State }) {
       <>
         <p className="mb-3 text-dim">Keeps your saves, play time, settings and list of repositories in a place that you choose. That can be your Google Drive, a folder of another cloud app like Dropbox, or your NAS. Your other computers can use it too.</p>
         <p className="mb-4 text-dim">Games, mods and other things you can download again are left out. API keys are too, unless you switch that on.</p>
-        <Btn kind="main" onClick={() => setSetup(true)}>Set up or restore</Btn>
-        {setup && <SetupBackup onClose={() => setSetup(false)} />}
+        <Btn kind="main" onClick={onSetup}>Set up or restore</Btn>
       </>
     );
   }
@@ -38,6 +43,10 @@ export function BackupTab({ data }: { data: State }) {
           : <Btn kind="main" disabled={!!syncing} onClick={() => attempt(api.backupNow())}>{syncing ? "Syncing..." : "Sync now"}</Btn>}
         <Btn onClick={() => setStop(true)}>Stop</Btn>
       </Row>
+      <Row title="In your cloud" hint="Apps, games and ROMs in your backup. Choose which ones you want on this computer">
+        <Btn onClick={() => setBrowse(true)}>Browse your cloud</Btn>
+      </Row>
+      {browse && <BrowseCloud folder={folder} onClose={() => setBrowse(false)} />}
       <Row title="Ask about new things larger than" hint="Smaller ones are added by themselves">
         <Choice title="From what size should OpenClient ask first?" value={String(data.backupLimit)} options={[[50, "50 MB"], [100, "100 MB"], [250, "250 MB"], [500, "500 MB"], [1000, "1 GB"], [5000, "5 GB"], [0, "Never ask"]].map(([id, name]) => ({ id: String(id), name: String(name) }))} onPick={(v) => attempt(api.backupLimit(Number(v)))} />
       </Row>
@@ -61,10 +70,9 @@ export function BackupTab({ data }: { data: State }) {
       <p className="mt-3 text-sm text-dim">OpenClient syncs when it starts, before and after you play, and every 15 minutes.{drive ? " In your Drive it's the folder OpenClient Cloud Backup. Leave the files in it as they are." : " Your cloud app then uploads the folder."}</p>
       {!drive && google.ready && (
         <Row title="Switch to Google Drive" hint="For when one of your computers can't have a cloud app, like a Steam Deck. OpenClient then uploads by itself. What's in this backup comes along">
-          <Btn onClick={() => setSetup(true)}>Switch</Btn>
+          <Btn onClick={onSetup}>Switch</Btn>
         </Row>
       )}
-      {setup && <SetupBackup onClose={() => setSetup(false)} />}
       {!!last?.lost?.length && (
         <>
           <Details title={`${last.lost.length} file${last.lost.length === 1 ? "" : "s"} on the list, but not in the backup itself`} items={last.lost} />
@@ -118,6 +126,7 @@ export function SetupBackup({ onClose }: { onClose: () => void }) {
   const [page, setPage] = useState("");
   useEffect(() => { const off = listen<string>("google_page", (e) => setPage(e.payload)); return () => void off.then((f) => f()); }, []);
   const { google } = data.backup;
+  const [had] = useState(!!data.backup.folder); // before we started
   const signIn = async () => {
     setSigning(true);
     try {
@@ -130,8 +139,8 @@ export function SetupBackup({ onClose }: { onClose: () => void }) {
     setSigning(false);
   };
   const close = () => { if (signing) void api.googleCancel(); onClose(); };
-  if (found?.found && data.backup.folder) return <Switch folder={folder} backup={found} onClose={onClose} />;
-  if (found?.found) return <Restore folder={folder} backup={found} onClose={onClose} />;
+  if (found?.found && had) return <Switch folder={folder} backup={found} onClose={onClose} />;
+  if (found?.found) return <CloudList folder={folder} first={found} onClose={onClose} />;
   return (
     <Dialog key={folder} title="Where is your backup, or where should it go?" onClose={close}>
       {found && (
@@ -173,48 +182,6 @@ function Switch({ folder, backup, onClose }: { folder: string; backup: Backup; o
       <div className="flex flex-wrap justify-end gap-3">
         <Btn onClick={onClose}>Cancel</Btn>
         <Btn kind="main" data-first onClick={async () => { onClose(); if (await attempt(api.backupSet(folder).then(() => true))) toast("Your backup is in one place now"); }}>Put them together</Btn>
-      </div>
-    </Dialog>
-  );
-}
-
-const SKIP = "-";
-
-/** Shows what's in the backup, and asks per app where it should go. */
-function Restore({ folder, backup, onClose }: { folder: string; backup: Backup; onClose: () => void }) {
-  const data = useStore().data!;
-  const apps = backup.apps ?? [];
-  const [where, setWhere] = useState<Record<string, string>>({}), [job, setJob] = useState("");
-  const isHere = (id: string) => !!data.boxes.find((b) => b.id === id)?.installed;
-  const choice = (a: (typeof apps)[number]) => where[a.id] ?? (a.installed ? data.libraryDefault : SKIP);
-  const options = [{ id: SKIP, name: "Don't install" }, ...data.libraries.map((l) => ({ id: l.id, name: l.path }))];
-  const run = async () => {
-    setJob("Reading your backup...");
-    if (!(await attempt(api.backupSet(folder).then(() => true)))) return setJob("");
-    const list = apps.filter((a) => !isHere(a.id) && choice(a) !== SKIP);
-    const failed: string[] = [];
-    for (const [i, a] of list.entries()) {
-      setJob(`Installing ${a.name} (${i + 1} of ${list.length})...`);
-      await api.install(a.id, choice(a)).catch((e) => failed.push(`${a.name}: ${e}`));
-    }
-    if (failed.length) toast(failed.join("\n"), true); else toast("Your backup is back");
-    onClose();
-  };
-  return (
-    <Dialog wide title="Restore your backup" onClose={() => !job && onClose()}>
-      <p className="text-dim">Made by {backup.devices?.map((d) => d.name).join(", ")}. It holds {backup.repos} repositories and {apps.reduce((n, a) => n + a.saves, 0)} save files. Choose where each app should go. Its saves follow by themselves.</p>
-      <div>
-        {apps.map((a) => (
-          <Row key={a.id} title={a.name} hint={`${playtime(a.playtime)}, ${a.saves ? `${a.saves} save files (${size(a.size)})` : "no saves"}`}>
-            {isHere(a.id) ? <span className="text-dim">Already installed</span> : <Choice title={`Where should ${a.name} go?`} value={choice(a)} options={options} onPick={(id) => setWhere((w) => ({ ...w, [a.id]: id }))} />}
-          </Row>
-        ))}
-      </div>
-      <p className="text-sm text-dim">Modules start turned off. You approve them once on each computer, in the Modules tab of the settings.</p>
-      <div className="flex flex-wrap justify-end gap-3">
-        {!job && <Btn onClick={addLocation}>Add a location</Btn>}
-        {!job && <Btn onClick={onClose}>Cancel</Btn>}
-        <Btn kind="main" data-first disabled={!!job} onClick={run}>{job || "Restore"}</Btn>
       </div>
     </Dialog>
   );

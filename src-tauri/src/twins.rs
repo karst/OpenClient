@@ -84,6 +84,7 @@ impl Core {
         }
         self.db.edit(&to.id, |b| for (kind, p) in art {
             if let Some(src) = from.art_src.get(&kind) { b.art_src.insert(kind.clone(), src.clone()); }
+            if let Some(src) = from.art_here.get(&kind) { b.art_here.insert(kind.clone(), src.clone()); }
             b.artwork.insert(kind, p.to_string_lossy().into_owned());
         })
     }

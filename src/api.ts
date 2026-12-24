@@ -56,7 +56,9 @@ export type State = { boxes: Box[]; repos: Repo[]; os: string; keys: { sgdb: boo
 type SyncStatus = { time: number; error?: string; up?: number; down?: number; conflicts?: string[]; waiting?: number; lost?: string[]; skipped?: string[]; ask?: Ask[] };
 export type Item = { id: string; title: string; size: number; files: number; on: boolean | null };
 export type Ask = { box: string; name: string; item: Item };
-export type Backup = { found: boolean; repos?: number; apps?: { id: string; name: string; playtime: number; installed: boolean; saves: number; size: number }[]; devices?: { name: string; os: string; time: number }[] };
+export type Backup = { found: boolean; repos?: number; apps?: { id: string; name: string; playtime: number; installed: boolean; saves: number; size: number }[]; devices?: { name: string; os: string; time: number }[];
+  /** Your own games in the backup, and per app what has to happen before they can come here. */
+  games?: { box: string; path: string; size: number }[]; needs?: Record<string, { need: "" | "app" | "module" | "folder"; here: string[] }> };
 export type Preview =
   | { mode: "manifest"; id: string; title: string; entries: Offered[]; apps: number }
   | { mode: "bare"; title: string; tag: string; assets: Asset[]; suggested: string | null; shelf: ShelfId | null };
@@ -104,6 +106,9 @@ export const api = {
   backupChoose: (id: string, item: string, on: boolean) => invoke<void>("backup_choose", { id, item, on }),
   backupLimit: (mb: number) => invoke<void>("backup_limit", { mb }),
   backupInspect: (folder: string) => invoke<Backup>("backup_inspect", { folder }),
+  cloudWant: (ids: string[]) => invoke<void>("cloud_want", { ids }),
+  cloudGame: (id: string, path: string) => invoke<void>("cloud_game", { id, path }),
+  cloudGamesFolder: (id: string) => invoke<boolean>("cloud_games_folder", { id }),
   backupSet: (folder: string | null) => invoke<void>("backup_set", { folder }),
   backupForgetLost: () => invoke<void>("backup_forget_lost"),
   backupKeys: (on: boolean) => invoke<void>("backup_keys", { on }),

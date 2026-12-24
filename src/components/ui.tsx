@@ -43,9 +43,9 @@ export function Row({ title, hint, children }: { title: string; hint?: ReactNode
   );
 }
 
-export function Toggle({ on, onChange, label }: { on: boolean; onChange: (on: boolean) => void; label: string }) {
+export function Toggle({ on, onChange, label, first }: { on: boolean; onChange: (on: boolean) => void; label: string; first?: boolean }) {
   return (
-    <button data-f type="button" role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)}
+    <button data-f data-first={first || undefined} type="button" role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)}
       className={`h-7 w-13 rounded-full p-1 ${on ? "bg-accent" : "bg-line"}`}>
       <span className={`block size-5 rounded-full bg-white transition-transform ${on ? "translate-x-6" : ""}`} />
     </button>

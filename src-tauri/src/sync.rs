@@ -152,6 +152,24 @@ pub fn merge(files: &[DeviceFile]) -> DeviceFile {
     out
 }
 
+/// Is this thing in the backup part of that repo? A side repo's apps are called "<repo>--<app>".
+pub fn belongs(id: &str, repo: &str) -> bool { id == repo || id.strip_prefix(repo).is_some_and(|r| r.starts_with("--")) }
+
+impl DeviceFile {
+    /// Apps from your other computers don't come here by themselves: they wait in the "In your cloud" list until you
+    /// choose them (`want`). A repo without apps, like one with only sounds, has nothing to choose, so it does come.
+    pub fn repo_comes(&self, repo: &str, want: &HashSet<String>) -> bool {
+        let mut apps = false;
+        for (id, b) in self.boxes.iter().filter(|(id, _)| belongs(id, repo)) {
+            if want.contains(id) || (!b.app && b.shortcut.time == 0 && b.picked.value) { return true }
+            apps |= b.app;
+        }
+        !apps
+    }
+    /// The same for one thing out of a side repo.
+    pub fn box_comes(&self, id: &str, want: &HashSet<String>) -> bool { want.contains(id) || !self.boxes.get(id).is_some_and(|b| b.app) }
+}
+
 // ---------------------------------------------------------------- the backup folder
 
 /// The folder, and your Google Drive if that's what is behind it.
@@ -680,6 +698,24 @@ pub fn new_id() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn apps_from_the_backup_wait_until_you_choose_them() {
+        let mut m = DeviceFile::default();
+        let mut put = |id: &str, app, picked| { m.boxes.insert(id.into(), BoxEntry { app, picked: Timed { time: 1, value: picked }, ..Default::default() }); };
+        put("me-game", true, false);
+        put("me-side--dolphin", true, true);
+        put("me-side--prism", true, true);
+        put("me-mix--app", true, true);
+        put("me-mix--sounds", false, true);
+        let (none, one): (HashSet<String>, HashSet<String>) = (HashSet::new(), ["me-side--dolphin".to_string()].into());
+        assert!(!m.repo_comes("me-game", &none) && !m.repo_comes("me-side", &none));
+        assert!(m.repo_comes("me-side", &one) && !m.repo_comes("me-game", &one));
+        assert!(m.box_comes("me-side--dolphin", &one) && !m.box_comes("me-side--prism", &one), "only the one you chose");
+        assert!(m.repo_comes("me-mix", &none) && m.box_comes("me-mix--sounds", &none) && !m.box_comes("me-mix--app", &none), "a sound set isn't an app");
+        assert!(m.repo_comes("me-empty", &none), "nothing to choose");
+        assert!(!belongs("me-game2", "me-game"));
+    }
 
     /// A pretend computer with one save folder. All of them share the same backup folder.
     struct Pc { name: &'static str, dir: PathBuf, known: Known, cloud: PathBuf, include: Vec<Regex>, only: Option<HashSet<String>>, limit: u64, deleted: Vec<PathBuf>, choose: Vec<(&'static str, bool)> }
