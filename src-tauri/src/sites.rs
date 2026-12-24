@@ -168,6 +168,71 @@ pub async fn bytes(http: &Client, r: &RepoRef, path: &str) -> R<Option<Vec<u8>>>
     Ok(Some(data.to_vec()))
 }
 
+// ---------------------------------------------------------------- searching
+
+/// Searched always. Sites that you already have an app from are added to these.
+pub const SEARCHED: [&str; 2] = ["codeberg.org", "gitlab.com"];
+
+/// A project that was found.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct Hit { pub repo: String, pub name: String, pub author: String, pub about: String, pub stars: u64 }
+
+#[derive(Deserialize)]
+struct Found { #[serde(default)] data: Vec<TeaRepo> }
+#[derive(Deserialize)]
+struct TeaRepo {
+    full_name: String,
+    #[serde(default)] description: Option<String>,
+    #[serde(default)] stars_count: u64,
+    #[serde(default)] release_counter: Option<u64>,
+    #[serde(default)] archived: bool,
+    #[serde(default)] private: bool,
+}
+#[derive(Deserialize)]
+struct LabRepo { path_with_namespace: String, #[serde(default)] description: Option<String>, #[serde(default)] star_count: u64 }
+
+/// Projects on one site that published something. Whether it runs on this computer only shows once you add it.
+async fn search_one(http: &Client, host: &str, query: &str) -> R<Vec<Hit>> {
+    let hit = |path: &str, about: Option<String>, stars| {
+        let r = RepoRef::parse(&format!("{}/{path}", web(host))).ok()?;
+        Some(Hit { repo: r.full(), name: r.name.clone(), author: r.owner.clone(), about: crate::short(&about.unwrap_or_default(), 60), stars })
+    };
+    let (at, q) = (web(host), enc(query));
+    match kind(http, host).await? {
+        Kind::Forgejo => {
+            let url = format!("{at}/api/v1/repos/search?q={q}&includeDesc=true&archived=false&limit=30");
+            // Older versions can't sort by stars.
+            let found = match json::<Found>(http, host, &format!("{url}&sort=stars&order=desc")).await { Ok(f) => f, Err(_) => json::<Found>(http, host, &url).await? };
+            Ok(found.map(|f| f.data).unwrap_or_default().into_iter().filter(|r| r.release_counter != Some(0) && !r.archived && !r.private).filter_map(|r| hit(&r.full_name, r.description, r.stars_count)).collect())
+        }
+        Kind::GitLab => {
+            let list = json::<Vec<LabRepo>>(http, host, &format!("{at}/api/v4/projects?search={q}&simple=true&archived=false&visibility=public&order_by=star_count&sort=desc&per_page=20")).await?.unwrap_or_default();
+            // GitLab doesn't say in this list which projects have downloads, so ask that per project, all at the same time.
+            let mut jobs = tokio::task::JoinSet::new();
+            for h in list.into_iter().filter_map(|r| hit(&r.path_with_namespace, r.description, r.star_count)) {
+                let http = http.clone();
+                jobs.spawn(async move { let r = RepoRef::parse(&h.repo).ok()?; releases(&http, &r).await.ok()??.iter().any(|r| !r.assets.is_empty()).then_some(h) });
+            }
+            let mut out = vec![];
+            while let Some(j) = jobs.join_next().await { if let Ok(Some(h)) = j { out.push(h); } }
+            Ok(out)
+        }
+    }
+}
+
+/// Searches all sites at the same time. Returns what was found, and one message per site that didn't answer.
+pub async fn search(http: &Client, hosts: Vec<String>, query: &str) -> (Vec<Hit>, Vec<String>) {
+    let mut jobs = tokio::task::JoinSet::new();
+    for h in hosts { let (http, q) = (http.clone(), query.to_string()); jobs.spawn(async move { search_one(&http, &h, &q).await.map_err(|e| if e.contains(&h) { e } else { format!("{h}: {e}") }) }); }
+    let (mut hits, mut problems) = (vec![], vec![]);
+    while let Some(j) = jobs.join_next().await { match j { Ok(Ok(h)) => hits.extend(h), Ok(Err(e)) => problems.push(e), Err(e) => problems.push(e.to_string()) } }
+    let q = query.to_lowercase();
+    // Names that match go first, and then the ones that most people like.
+    hits.sort_by_key(|h| (!h.name.to_lowercase().contains(&q), std::cmp::Reverse(h.stars), h.repo.clone()));
+    problems.sort();
+    (hits, problems)
+}
+
 #[cfg(test)]
 pub mod tests {
     use super::*;
@@ -254,6 +319,31 @@ pub mod tests {
         assert_eq!(new.assets.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["game-win-x64.zip", "game-linux.AppImage"]);
         assert!(new.assets[0].url.ends_with("/downloads/win"));
         assert_eq!(bytes(&http, &r, "openclient-repo.json").await.unwrap().unwrap(), b"x");
+    }
+
+    #[tokio::test]
+    async fn searches_more_than_one_site() {
+        let (tea, _) = serve(|p, _| match p {
+            "/api/v1/version" => (200, J, r#"{"version":"1.20"}"#.into()),
+            // An older one, that doesn't know how to sort by stars.
+            "/api/v1/repos/search?q=space%20game&includeDesc=true&archived=false&limit=30" => (200, J, r#"{"ok":true,"data":[
+                {"full_name":"me/other","description":"A space game","stars_count":90,"release_counter":3},
+                {"full_name":"me/space-game-src","stars_count":5,"release_counter":0},
+                {"full_name":"me/Space Game","stars_count":5,"release_counter":1}]}"#.into()),
+            _ => (422, J, "{}".into()),
+        });
+        let (lab, _) = serve(|p, me| match p {
+            "/api/v4/projects?per_page=1&simple=true" => (200, J, "[]".into()),
+            p if p.starts_with("/api/v4/projects?search=space%20game&") => (200, J, r#"[{"path_with_namespace":"g/p/has","star_count":7,"description":null},{"path_with_namespace":"g/none","star_count":70}]"#.into()),
+            "/api/v4/projects/g%2Fp%2Fhas/releases?per_page=30" => (200, J, format!(r#"[{{"tag_name":"1","assets":{{"links":[{{"name":"a.zip","url":"http://{me}/a.zip"}}]}}}}]"#)),
+            "/api/v4/projects/g%2Fnone/releases?per_page=30" => (200, J, r#"[{"tag_name":"1","assets":{"links":[]}}]"#.into()),
+            _ => no(),
+        });
+        let (shut, _) = serve(|_, _| (403, "text/html", "no".into()));
+        let (hits, problems) = search(&Client::new(), vec![tea.clone(), lab.clone(), shut.clone()], "space game").await;
+        assert_eq!(hits.iter().map(|h| (h.name.as_str(), h.author.as_str(), h.stars)).collect::<Vec<_>>(), [("other", "me", 90), ("has", "g/p", 7)]);
+        assert_eq!(hits[0].repo, format!("http://{tea}/me/other"));
+        assert!(problems.len() == 1 && problems[0].contains(&shut), "one closed door doesn't hide the rest: {problems:?}");
     }
 
     #[tokio::test]

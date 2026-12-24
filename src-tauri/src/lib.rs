@@ -732,6 +732,18 @@ async fn preview_repo(c: St<'_>, input: String) -> R<Value> {
     Ok(json!({ "mode": "bare", "title": r.name, "site": r.host, "tag": rel.tag, "assets": assets, "suggested": suggested, "shelf": shelves::listed(&r.full(), &c.db.repos()?) }))
 }
 
+/// Projects on GitLab, Codeberg, and other sites that you already have an app from.
+#[tauri::command]
+async fn search_sites(c: St<'_>, query: String) -> R<Value> {
+    let q = query.trim();
+    if q.chars().count() < 2 { return Err("Type at least two letters to search for.".into()) }
+    let mut hosts: Vec<String> = sites::SEARCHED.map(String::from).into();
+    let yours = c.db.boxes()?.into_iter().filter_map(|b| RepoRef::parse(&b.source?).ok()?.host).chain(c.db.repos()?.into_iter().filter_map(|r| r.host));
+    for h in yours { if !hosts.contains(&h) { hosts.push(h); } }
+    let (hits, problems) = sites::search(&c.http, hosts, q).await;
+    Ok(json!({ "hits": hits, "problems": problems }))
+}
+
 /// The project's own page, for when its site doesn't let OpenClient in.
 #[tauri::command]
 fn open_page(input: String) -> R<()> { let r = RepoRef::parse(&input)?; open_url(&if r.host.is_some() { r.full() } else { format!("https://github.com/{}", r.full()) }) }
@@ -1637,7 +1649,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            get_state, battery, edit_box, own_layout, open_layout, set_check_on_start, set_key, preview_repo, open_page, add_repo, remove_repo, pick_module, unpick_module, check_updates,
+            get_state, battery, edit_box, own_layout, open_layout, set_check_on_start, set_key, preview_repo, search_sites, open_page, add_repo, remove_repo, pick_module, unpick_module, check_updates,
             install_box, update_all, rollback_box, uninstall_box, launch_box, own_add, own_locate, program_info, program_folder, program_keep, program_save, program_get, choose_file, launch_options,
             art_auto, art_search, art_images, art_set, module_enable, module_rpc, run_script,
             set_develop, missing_home, missing_home_solve, move_home, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, cloud_want, cloud_game, cloud_games_folder, backup_set, backup_now, backup_forget_lost, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,
