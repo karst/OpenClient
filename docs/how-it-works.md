@@ -117,6 +117,7 @@ GitHub puts a build number inside the program (`OPENCLIENT_BUILD`). `updater.rs`
 |---|---|
 | `src-tauri/src/lib.rs` | All commands, and starting up |
 | `src-tauri/src/model.rs` | The shapes of all data |
+| `src-tauri/src/before.rs` | Finds apps you had before OpenClient, moves their files and uninstalls them |
 | `src-tauri/src/home.rs` | Which folder OpenClient's own files are in, and moving them |
 | `src-tauri/src/db.rs` | Saving to SQLite, a database in one file |
 | `src-tauri/src/repos.rs` | GitHub links, manifests, releases, comparing versions |

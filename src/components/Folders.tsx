@@ -3,6 +3,7 @@ import { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, origin, type Box, type State } from "../api";
 import { attempt, toast, useStore } from "../state/store";
+import { OldRules } from "./OldApp";
 import { Btn, Confirm, Dialog, Row } from "./ui";
 
 /** Opens the system's folder picker. */
@@ -66,6 +67,7 @@ export function StorageTab({ data }: { data: State }) {
       })}
       <Btn className="mt-4" kind="main" onClick={addLocation}>Add a location</Btn>
       <p className="mt-3 text-sm text-dim">To move an app, open it and go to Settings &gt; Stored in.</p>
+      <OldRules data={data} />
       <Home data={data} />
     </>
   );

@@ -13,6 +13,7 @@ import { Btn, Confirm, Dialog, Gear, size } from "./components/ui";
 import { Layer, useInput, type Action } from "./input/input";
 import { LikeElsewhere } from "./components/Modules";
 import { ModuleHost } from "./modules/ModuleHost";
+import { OldApp } from "./components/OldApp";
 import { InstallWhere } from "./components/Folders";
 import { onShelves } from "./state/shelves";
 import { attempt, connect, set, toast, useStore } from "./state/store";
@@ -28,6 +29,12 @@ function RestoreOrBrowse({ onClose }: { onClose: () => void }) {
   return folder ? <BrowseCloud folder={folder} onClose={onClose} /> : <SetupBackup onClose={onClose} />;
 }
 
+/** Opens once per app. It stays until you close it, also when there's nothing left to move. */
+function Had({ box, onOpen }: { box: Box; onOpen: (id: string | null) => void }) {
+  useEffect(() => { onOpen(box.id); }, []);
+  return <OldApp box={box} onClose={() => onOpen(null)} />;
+}
+
 export function App() {
   const { data, toast: note, offer, question, install, failed, syncing } = useStore();
   const mode = useInput();
@@ -37,6 +44,7 @@ export function App() {
   const [leaving, setLeaving] = useState(false);
   const installing = data?.boxes.find((b) => b.id === install && !b.installed);
   const [later, setLater] = useState<string[]>([]); // questions you closed without an answer, until the next start
+  const [moving, setMoving] = useState<string | null>(null);
   useEffect(connect, []);
   useEffect(() => {
     const f11 = async (e: KeyboardEvent) => { if (e.key === "F11") { const w = getCurrentWindow(); w.setFullscreen(!(await w.isFullscreen())); } };
@@ -76,6 +84,8 @@ export function App() {
   const same = data.boxes.filter((b) => b.module?.elsewhere.length);
   // Not while syncing: a backup may be about to tell us.
   const unsorted = syncing ? [] : data.boxes.filter((b) => !b.on_shelf && !standalone(b) && !later.includes(b.id));
+  // An app you already had. Keep the window open while it's busy: then it's no longer in this list.
+  const had = data.boxes.find((b) => b.id === moving) ?? (syncing ? undefined : data.boxes.find((b) => b.installed && b.old && !b.old_asked && !b.busy));
   const shown = openBox && data.boxes.find((b) => b.id === openBox.id);
   return (
     <>
@@ -129,6 +139,7 @@ export function App() {
       )}
       {!!same.length && !gear && !restore && !shown && !ask && !data.containedChoice && !playing && <LikeElsewhere boxes={same} />}
       {!!unsorted.length && !same.length && !gear && !restore && !shown && !ask && !data.containedChoice && !playing && <SortShelves boxes={unsorted} onClose={() => setLater((l) => [...l, ...unsorted.map((b) => b.id)])} />}
+      {had && (moving || (!same.length && !unsorted.length && !gear && !restore && !shown && !ask && !data.containedChoice && !playing && !installing && !leaving)) && <Had key={had.id} box={had} onOpen={setMoving} />}
       {installing && <InstallWhere box={installing} onClose={() => set({ install: null })} />}
       {question && (
         <Confirm title={question.title} yes={question.yes} onClose={() => question.answer(false)} onYes={() => question.answer(true)}>

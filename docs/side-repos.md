@@ -70,6 +70,29 @@ Every folder that matches one of the `items` gets its own switch in the backup s
 
 Does the app keep a list of what it downloaded, in a folder beside the downloads? Then `"by_hand": [{ "match": "mods/*.jar", "lists": ".index" }]` backs up only the files that no list mentions by name: the ones the user added.
 
+### Apps that were already on the computer
+
+People often had an app before they used OpenClient. With `before`, OpenClient finds it, and offers to move its saves and settings to `{data}` and to uninstall the old one:
+
+```json
+"before": {
+  "folders": {
+    "windows": [{ "from": "{documents}/My Game" }],
+    "linux": [{ "from": "~/.local/share/my-game" }, { "from": "~/.config/my-game", "to": "Config" }]
+  },
+  "skip": ["Cache/**"],
+  "programs": {
+    "windows": ["My Game( [0-9.]+)?"],
+    "linux": ["flatpak:org.example.MyGame", "system:my-game"],
+    "macos": ["My Game.app"]
+  }
+}
+```
+
+- Only use this if the files in `from` have the same layout as in `{data}`. `to` is for a part that goes in a folder inside it
+- `programs` on Windows is a pattern for the whole name in the list of installed apps. On Linux, `system:` only mentions it: your package manager has to remove that one
+- Nothing happens without the person's yes. OpenClient copies first, checks the copies, and points settings in `.ini` and `.cfg` files to the new folder
+
 ## Modules
 
 A module is one JavaScript file. It runs in a sealed frame: no internet, no files, no access to OpenClient's page. For those it asks OpenClient, which checks the permissions you approved.
