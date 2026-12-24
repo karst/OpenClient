@@ -54,7 +54,8 @@
           "OpenClient/names.json",
           "OpenClient/notes/**",
           "mods/**",
-          "screenshots/**"
+          "screenshots/**",
+          "OpenClient/controls/**"
         ],
         "exclude": [
           "OpenClient/local.json"
@@ -71,6 +72,10 @@
           {
             "title": "Screenshots",
             "match": "screenshots"
+          },
+          {
+            "title": "Controls",
+            "match": "OpenClient/controls"
           }
         ],
         "own_games": {

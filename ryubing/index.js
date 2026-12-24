@@ -34,6 +34,7 @@ const s = {
   folder: null, games: [], extras: 0, pinned: [], names: new Map(),
   saves: new Map(), // in Ryubing: "game:user" or "game:device" -> save
   local: { done: {}, want: {}, skip: {} }, waiting: [], both: [], shots: [],
+  controls: null,
   sources: [], source: null, // other emulators, and the one you're looking at
   cur: null,
 };
@@ -230,6 +231,7 @@ async function loadHome() {
   s.games = games.sort((a, b) => a.name.localeCompare(b.name));
   await loadSaves();
   await settle();
+  await settleControls().catch((e) => { s.error = `Controls: ${e.message}`; });
   s.shots = (await list("user", "screenshots")).filter((f) => /\.(png|jpe?g)$/i.test(f.name)).sort((a, b) => b.time - a.time);
   s.pinned = await call("library.pins", { ids: s.games.map((x) => x.ref) });
 }
@@ -281,6 +283,153 @@ const once = (l) => l.filter((x, i) => l.findIndex((y) => samePath(x, y)) === i)
 async function tellRyubing(root) {
   await setSetting("game_dirs", (l) => [...(l ?? []), `{${root}}`], true);
   await setSetting("game_dirs", (l) => once(l ?? []));
+}
+
+// ------------------------------------------------------------------ the same controls on all your computers
+//
+// Two sets: "pad" for every kind of controller, and "keys" for keyboard and mouse. A set only has the layout: which button
+// does what. The name of the device stays on each computer, because it's different everywhere. Things that only some
+// controllers have, like back buttons and gyro, stay too. The sets are in OpenClient/controls and go in your backup.
+// This part is the same in the modules for Dolphin and Ryubing. readControls and writeControls are different.
+
+const KINDS = { pad: "Controllers and Steam Deck", keys: "Mouse and keyboard" };
+const setFile = (kind) => `OpenClient/controls/${kind}.json`;
+const print = (slots) => JSON.stringify(Object.keys(slots).sort().map((n) => [n, Object.entries(slots[n].keys).sort(([a], [b]) => (a < b ? -1 : 1))]));
+const both = (a, b) => Object.keys(a).filter((n) => b[n]);
+/** Does the same button do something else? Only for players that are in both, and never about what stays on one device. */
+const differ = (a, b) => both(a, b).some((n) => {
+  const x = a[n], y = b[n], own = new Set([...x.own, ...y.own]);
+  return [...new Set([...Object.keys(x.keys), ...Object.keys(y.keys)])].some((k) => !own.has(k) && x.keys[k] !== y.keys[k]);
+});
+
+/** This computer's controls go to the others. What only another device has, stays in the set for that one. */
+async function shareControls(kind, here, there, l) {
+  const slots = { ...there };
+  for (const [n, x] of Object.entries(here)) {
+    const old = there?.[n], keys = { ...x.keys };
+    for (const k of x.own) if (old && k in old.keys) keys[k] = old.keys[k];
+    slots[n] = { keys, own: [...new Set([...x.own, ...(old?.own ?? [])])].filter((k) => !(k in keys)).sort() };
+  }
+  await call("fs.writeText", { root: "user", path: setFile(kind), text: JSON.stringify({ slots }, null, 1) });
+  l[kind] = { ...l[kind], here: print(here), there: print(slots) };
+}
+/** The controls of your other computers come here. */
+async function takeControls(kind, here, there, l) {
+  const old = structuredClone(here), change = {};
+  for (const n of both(here, there)) {
+    const x = here[n], y = there[n], set = {}, gone = [];
+    for (const [k, v] of Object.entries(y.keys)) if (!x.own.includes(k) && x.keys[k] !== v) set[k] = v;
+    for (const k of Object.keys(x.keys)) if (!(k in y.keys) && !y.own.includes(k)) gone.push(k);
+    if (Object.keys(set).length || gone.length) change[n] = { set, gone };
+  }
+  if (Object.keys(change).length) await writeControls(kind, change);
+  const now = (await readControls())?.[kind] ?? here;
+  l[kind] = { ...l[kind], here: print(now), there: print(there), before: old };
+}
+
+/** Looks what changed since the last time, and brings that to the other side. */
+async function settleControls() {
+  const l = (s.local.controls ??= {}), before = JSON.stringify(l);
+  s.controls = { ask: {}, off: !!l.off, has: {}, waits: {}, odd: [] };
+  const all = await readControls();
+  s.controls.odd = all.odd;
+  for (const kind of Object.keys(KINDS)) {
+    const here = all[kind], text = await read("user", setFile(kind)), there = toJson(text)?.slots ?? null;
+    s.controls.has[kind] = Object.keys(here).length > 0;
+    s.controls.waits[kind] = !s.controls.has[kind] && !!there;
+    if (!s.controls.has[kind] || l.off || s.info.running) continue;
+    if (!there) { await shareControls(kind, here, null, l); continue; }
+    if (!differ(here, there)) {
+      if (Object.keys(here).some((n) => !there[n])) await shareControls(kind, here, there, l); else l[kind] = { ...l[kind], here: print(here), there: print(there) };
+      continue;
+    }
+    const was = l[kind], mine = was?.here !== print(here), theirs = was?.there !== print(there);
+    if (!was || (mine && theirs)) s.controls.ask[kind] = true;
+    else if (mine) await shareControls(kind, here, there, l);
+    else await takeControls(kind, here, there, l);
+  }
+  if (JSON.stringify(l) !== before) await saveLocal();
+}
+async function chooseControls(kind, mine) {
+  if (s.info.running) throw new Error(`Close ${APP} first.`);
+  const l = s.local.controls, here = (await readControls())[kind], there = toJson(await read("user", setFile(kind))).slots;
+  if (mine) await shareControls(kind, here, there, l); else await takeControls(kind, here, there, l);
+  await saveLocal(); await settleControls();
+  s.note = mine ? "Your other computers get the controls of this one." : "This computer now has the same controls as your other ones.";
+}
+async function undoControls(kind) {
+  if (s.info.running) throw new Error(`Close ${APP} first.`);
+  const l = s.local.controls, old = l[kind].before, there = toJson(await read("user", setFile(kind)))?.slots;
+  await takeControls(kind, (await readControls())[kind], old, l);
+  if (!l.off) await shareControls(kind, (await readControls())[kind], there, l);
+  await saveLocal(); await settleControls();
+  s.note = "The controls from before are back.";
+}
+
+function controlsTab() {
+  const c = s.controls, l = s.local.controls ?? {}, blocks = [...status(),
+    { type: "toggle", id: "ctloff", label: "Use the same controls on all my computers", value: !c?.off },
+    T(`Change a button in ${APP} on one computer, and your others get it too, after they sync. Every computer keeps using its own controller.`)];
+  if (s.info.running) blocks.push(T(`${APP} is open. Your controls are compared after you close it.`));
+  if (!s.info.backup) blocks.push(T("Your other computers can only get these controls if you choose a backup folder in Settings > Backup."));
+  for (const [kind, title] of c && !c.off ? Object.entries(KINDS) : []) {
+    blocks.push({ type: "heading", text: title });
+    if (c.ask[kind]) blocks.push(T("The controls here are different from those on your other computers. Which ones do you want everywhere?"), B(`ctlmine:${kind}`, "The ones of this computer"), B(`ctltheirs:${kind}`, "The ones of my other computers"));
+    else blocks.push(T(c.has[kind] ? (s.info.running ? "In use on this computer." : "The same on all your computers.") : c.waits[kind] ? WAITS[kind] : "Not used on this computer yet."));
+    if (l[kind]?.before && !c.ask[kind]) blocks.push(B(`ctlundo:${kind}`, "Bring back the controls from before"));
+  }
+  if (c?.odd.length) blocks.push(T(`These stay on this computer, because other devices don't know them: ${c.odd.slice(0, 12).join(", ")}${c.odd.length > 12 ? " and more" : ""}.`));
+  return { id: "controls", title: "Controls", blocks };
+}
+const controlsAction = (what, name, value) => (what === "ctloff" ? work("", async () => { (s.local.controls ??= {}).off = !value; await saveLocal(); await settleControls(); })
+  : what === "ctlundo" ? work("", () => undoControls(name)) : work("", () => chooseControls(name, what === "ctlmine")));
+
+// Ryubing has one list with every player: the device, and what each button does.
+const APP = "Ryubing", toJson = parse;
+const WAITS = { pad: "Your other computers have controls for a controller. Choose your controller once in Ryubing (Options > Settings > Input), and close it. Then they come here.", keys: "Your other computers have controls for a keyboard. Choose the keyboard once in Ryubing's settings, and they come here." };
+/** Belongs to the device itself, like how worn out a stick is. */
+const DEVICE = /^(id|name|version|backend|controller_type|player_index|enable_dynamic_gamepad_swap|deadzone_(left|right)|range_(left|right)|trigger_threshold)$|^(motion|led)\b/;
+const ONLY_SOME = /^(Paddle\d|Misc\d|Touchpad|Single\w+)$/;
+const kindOf = (x) => (/^Gamepad/.test(x.backend) ? "pad" : x.backend === "WindowKeyboard" ? "keys" : "");
+
+/** Where a list in Config.json starts and ends. Brackets inside a text don't count. */
+function listSpot(text, key) {
+  const at = text.match(new RegExp(`^( {2}|\\t)"${key}":[ \\t]*(?=\\[)`, "m"));
+  if (!at) return null;
+  const from = at.index + at[0].length;
+  for (let i = from, depth = 0, quote = false; i < text.length; i++) {
+    const c = text[i];
+    if (quote) { if (c === "\\") i++; else if (c === '"') quote = false; } else if (c === '"') quote = true;
+    else if (c === "[" || c === "{") depth++; else if ((c === "]" || c === "}") && !--depth) return [from, i + 1];
+  }
+  return null;
+}
+async function readControls() {
+  const text = await read("user", "Config.json"), at = listSpot(text, "input_config"), all = at && parse(text.slice(...at)), out = { pad: {}, keys: {}, odd: [] };
+  for (const x of Array.isArray(all) ? all : []) {
+    const kind = kindOf(x), slot = { keys: {}, own: [] };
+    if (!kind) continue;
+    const walk = (o, path) => { for (const [k, v] of Object.entries(o)) {
+      const p = join(path, k).replace("/", ".");
+      if (DEVICE.test(p)) continue;
+      if (v && typeof v === "object") walk(v, p);
+      else if (ONLY_SOME.test(v)) { slot.own.push(p); out.odd.push(`${p.split(".").pop().replace(/_/g, " ")} (${v})`); }
+      else slot.keys[p] = v;
+    } };
+    walk(x, "");
+    out[kind][x.player_index] ??= slot;
+  }
+  return out;
+}
+async function writeControls(kind, change) {
+  const text = await read("user", "Config.json"), at = listSpot(text, "input_config"), all = parse(text.slice(...at));
+  for (const [n, { set }] of Object.entries(change)) {
+    const x = all.find((y) => kindOf(y) === kind && y.player_index === n);
+    for (const [p, v] of Object.entries(set)) { const path = p.split("."), last = path.pop(), o = path.reduce((y, k) => y?.[k], x); if (o && typeof o[last] === typeof v) o[last] = v; }
+  }
+  const next = text.slice(0, at[0]) + JSON.stringify(all, null, 2).replace(/\n/g, "\n  ") + text.slice(at[1]);
+  if (parse(next) === null) throw new Error("Ryubing's settings file has something in it that this module doesn't understand. Nothing was changed.");
+  await call("fs.writeText", { root: "user", path: "Config.json", text: next });
 }
 
 // ------------------------------------------------------------------ other emulators
@@ -413,7 +562,7 @@ function otherTab() {
     const rows = SETTINGS.map((x) => ({ ...x, there: e.old.get(x.from) })).filter((x) => x.there !== undefined).map((x) => ({ ...x, value: x.read(x.there, e), now: getSetting(s.config, x.key) }));
     blocks.push({ type: "heading", text: "Settings" });
     blocks.push(rows.length ? { type: "list", id: "setting", items: rows.map((x) => ({ id: x.key, title: x.title, subtitle: x.value === undefined ? "Ryubing has no setting that's the same. Set this one yourself" : x.value === x.now ? `${shown(x, x.value)}, the same as in Ryubing` : `${e.name}: ${shown(x, x.value)} · Ryubing: ${shown(x, x.now)}`, action: x.value === undefined || x.value === x.now || s.info.running ? "" : "Use this" })) } : T("You didn't change the resolution, language, region, docked mode or full screen there."));
-    blocks.push(T("Controllers work differently in Ryubing. Set those there."));
+    blocks.push(T("Controllers work differently in Ryubing. Set those there, once: your other computers get them too."));
   }
   if (e.dirs.length) {
     const now = getSetting(s.config, "game_dirs") ?? [];
@@ -440,7 +589,7 @@ function gameTabs(g, back) {
 function draw() {
   const open = s.view === "game" && s.cur, n = s.games.length;
   openclient.render({ title: open ? s.cur.name : "", badge: n ? count(n, "game") : "", tiles: s.cur ? { [s.cur.ref]: gameTabs(s.cur) } : {},
-    tabs: open ? gameTabs(s.cur, true) : [gamesTab(), otherTab(), { id: "shots", title: "Screenshots", blocks: [...status(), ...(s.shots.length ? [B("shotsopen", "Open folder")] : [T("No screenshots yet. Make them in Ryubing with F8.")]), { type: "images", id: "shot", items: s.shots.slice(0, 200).map((f) => ({ id: f.name, title: f.name, image: { root: "user", path: `screenshots/${f.name}` }, more: [{ id: "delete", label: "Delete" }] })) }] }] });
+    tabs: open ? gameTabs(s.cur, true) : [gamesTab(), otherTab(), controlsTab(), { id: "shots", title: "Screenshots", blocks: [...status(), ...(s.shots.length ? [B("shotsopen", "Open folder")] : [T("No screenshots yet. Make them in Ryubing with F8.")]), { type: "images", id: "shot", items: s.shots.slice(0, 200).map((f) => ({ id: f.name, title: f.name, image: { root: "user", path: `screenshots/${f.name}` }, more: [{ id: "delete", label: "Delete" }] })) }] }] });
 }
 
 // ------------------------------------------------------------------ actions
@@ -495,6 +644,8 @@ openclient.on("action", ({ id, item, value, action }) => {
       if (action === "there") await putSave(x.other, save); else if (action === "here") await copy(save, copyPath(item)); else return;
       await loadHome();
     });
+
+    case "ctloff": case "ctlmine": case "ctltheirs": case "ctlundo": return controlsAction(what, name, value);
 
     case "play": return work("Starting...", () => start(c));
     case "pin": return work("", () => togglePin(c));

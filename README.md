@@ -11,6 +11,7 @@ A module for [OpenClient](https://github.com/karst/OpenClient), from build 59. I
 - It comes without games and can't download them. Use copies of games that you own.
 - Console keys and firmware are never copied, downloaded or backed up. You add your own in Ryubing itself.
 - Ryubing makes the place for a save when you first start a game. So for a new game: start it once, close it, and the save goes in.
-- Settings and controllers of Ryubing stay on each computer.
+- Controls are the same on all your computers: one set for controllers and Steam Deck, and one for mouse and keyboard. Every computer keeps using its own controller. You can switch this off per computer, on the Controls tab.
+- Other settings of Ryubing stay on each computer.
 
 This module contains no code from any emulator. MIT licensed. Not affiliated with Ryubing, Nintendo or any emulator.
