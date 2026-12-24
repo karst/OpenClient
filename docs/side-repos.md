@@ -167,8 +167,15 @@ List it in `paths` as `"games": { "windows": ["{folder:games}"], "linux": ["{fol
 
 With `"own_games": { "folder": "games", "include": ["**/*.iso"] }` under `backup`, and the permission `games:backup`, the user can copy games to the backup folder one by one:
 
-- `games.list` gives `{ folder, backup, games: [{ path, size, here, saved, busy }] }`
+- `games.list` gives `{ folder, backup, games: [{ path, size, here, saved, saved_size, busy }] }`
 - `games.save { path }` copies one to the backup, `games.forget { path }` removes that copy, `games.get { path }` brings it to this computer
+
+Some games are a small file that needs others, like a `.json` with patches for another game. Copy those together with `games.save { path, pack: { text, with, without } }`:
+
+- `with` is a list of `{ root, path }`: files, or folders with everything in them. `without` leaves things out again, like saves
+- `text` goes in the small file on the other computer. There, `"{name}/...` at the start of a text between quotes becomes the full path of the folder called `name` in `paths`
+
+`fs.size { with, without }` tells how large that is (`{ files, size }`). `fs.writeText` with `fill: true` fills in the same paths. Check `system.info` for `packs: true` first: older versions of OpenClient don't have this.
 
 OpenClient shows a warning before the first copy. This never happens by itself, and deleting a game on one computer doesn't touch the others.
 

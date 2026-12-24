@@ -996,7 +996,7 @@ async fn module_rpc(c: St<'_>, id: String, method: String, params: Value) -> R<V
         rpc::Reply::Value(v) => Ok(v),
         rpc::Reply::Fetch(url, body) => c.module_fetch(&b, m, &url, body.as_ref()).await,
         rpc::Reply::ImageUrl(url) => c.module_image(m, &url).await,
-        rpc::Reply::Info => Ok(json!({ "os": OS, "running": c.running.lock().unwrap().contains(&id), "installed": b.installed.is_some(), "installing": b.installed.is_none() && c.busy.lock().unwrap().contains(&id), "backup": c.backup_folder().is_some() && !b.no_backup })),
+        rpc::Reply::Info => Ok(json!({ "os": OS, "running": c.running.lock().unwrap().contains(&id), "installed": b.installed.is_some(), "installing": b.installed.is_none() && c.busy.lock().unwrap().contains(&id), "backup": c.backup_folder().is_some() && !b.no_backup, "packs": true })),
         rpc::Reply::Secrets => {
             let have = c.module_keys.lock().unwrap();
             Ok(json!(m.def.secrets.keys().map(|n| (n.clone(), have.contains_key(&Core::secret_id(&b, n)))).collect::<HashMap<_, _>>()))
@@ -1010,7 +1010,7 @@ async fn module_rpc(c: St<'_>, id: String, method: String, params: Value) -> R<V
             Ok(json!(true))
         }
         rpc::Reply::Games => { let c = c.inner().clone(); tokio::task::spawn_blocking(move || c.games(&b)).await.map_err(|e| e.to_string())? }
-        rpc::Reply::Game { how, path } => c.game_copy(&b, &how, &path).map(|_| json!(true)),
+        rpc::Reply::Game { how, path, pack } => { let c = c.inner().clone(); tokio::task::spawn_blocking(move || c.game_copy(&b, &how, &path, pack)).await.map_err(|e| e.to_string())?.map(|_| json!(true)) }
         rpc::Reply::BackupItems => items_of(c.inner().clone(), id).await.map(|v| json!(v)),
         rpc::Reply::BackupChoose { item, on } => choose_item(&c, &id, item, on).map(|_| json!(true)),
         rpc::Reply::OpenFolder(p) => open_url(&p.to_string_lossy()).map(|_| json!(true)),

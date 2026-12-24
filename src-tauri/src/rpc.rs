@@ -122,7 +122,7 @@ pub enum Reply {
     Value(Value), Spawn(Vec<String>), Script(usize),
     Fetch(String, /** Sent along, as JSON. */ Option<Value>), OpenUrl(String), Files, Download(Download), Import(Import), Remove { root: String, path: String },
     Info, Secrets, BackupItems, BackupChoose { item: String, on: bool }, OpenFolder(PathBuf), ImageUrl(String),
-    PickFolder { name: String, title: String }, Games, Game { how: String, path: String },
+    PickFolder { name: String, title: String }, Games, Game { how: String, path: String, pack: Option<Pack> },
     /// None = take the tile away again
     Pin { id: String, shortcut: Option<Shortcut> }, Pins,
 }
@@ -146,6 +146,21 @@ pub struct Download {
     pub reference: Value,
 }
 
+/// A small file that only works together with others, like a list of patches for a game. They're copied as one.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Pack {
+    /// What to put in the small file on the other computer. "{name}" stands for a folder there, see `fill_text`.
+    pub text: String,
+    pub with: Vec<Piece>,
+    /// Files and folders in `with` to leave out, like saves: those have their own backup.
+    #[serde(default)]
+    pub without: Vec<Piece>,
+}
+
+/// A file, or a folder with everything in it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Piece { pub root: String, pub path: String }
+
 #[derive(Debug, PartialEq, Deserialize)]
 pub struct Import {
     pub root: String, pub path: String, pub types: Vec<String>, pub folder_with: Option<String>,
@@ -165,6 +180,11 @@ pub fn allowed_url(m: &Module, url: &str) -> R<reqwest::Url> {
 /// Things that your computer would run when you open them. Modules never get to add those.
 const PROGRAMS: [&str; 18] = ["exe", "dll", "com", "scr", "msi", "bat", "cmd", "ps1", "vbs", "lnk", "url", "hta", "sh", "desktop", "so", "dylib", "appimage", "app"];
 
+fn is_program(path: &str) -> bool {
+    let ext = path.rsplit('/').next().and_then(|f| f.rsplit_once('.')).map(|x| x.1.to_lowercase()).unwrap_or_default();
+    PROGRAMS.contains(&ext.as_str())
+}
+
 /// Checks where a module wants to write, and returns the full path.
 pub fn target(m: &Module, at: &Place, root: &str, path: &str) -> R<PathBuf> {
     need(m, &format!("fs:{root}_write"))?;
@@ -172,8 +192,7 @@ pub fn target(m: &Module, at: &Place, root: &str, path: &str) -> R<PathBuf> {
     if !crate::sync::safe(path) { return Err("That path is outside the allowed folder.".into()) }
     // Windows drops dots and spaces at the end, so "a.exe." would become a program after all.
     if path.split('/').any(|p| p.ends_with(['.', ' '])) { return Err("Names can't end with a dot or a space.".into()) }
-    let ext = path.rsplit('/').next().and_then(|f| f.rsplit_once('.')).map(|x| x.1.to_lowercase()).unwrap_or_default();
-    if PROGRAMS.contains(&ext.as_str()) { return Err("Modules can't add programs.".into()) }
+    if is_program(path) { return Err("Modules can't add programs.".into()) }
     let full = base.join(path);
     if crate::sync::escapes(&base, &full) { return Err("That path is outside the allowed folder.".into()) }
     Ok(full)
@@ -187,6 +206,45 @@ pub fn deletable(m: &Module, at: &Place, root: &str, path: &str) -> R<PathBuf> {
     if !crate::sync::safe(path) || crate::sync::escapes(&base, &full) { return Err("That path is outside the allowed folder.".into()) }
     if !full.exists() { return Err(format!("{path} doesn't exist anymore.")) }
     Ok(full)
+}
+
+/// Puts full paths in a text, for files of the app itself that need them. "{roms}/a.iso" becomes "D:/Games/a.iso".
+/// Only between quotes, as in .json. Forward slashes work everywhere, also on Windows.
+pub fn fill_text(m: &Module, at: &Place, text: &str) -> String {
+    let mut text = text.to_string();
+    for name in m.def.paths.keys().filter(|n| need(m, &format!("fs:{n}_read")).is_ok()) {
+        let Some(b) = base(&m.def, name, at) else { continue };
+        let b = b.to_string_lossy();
+        let b = if OS == "windows" { b.replace('\\', "/") } else { b.into_owned() };
+        text = text.replace(&format!("\"{{{name}}}"), json!(b.trim_end_matches('/')).to_string().trim_end_matches('"'));
+    }
+    text
+}
+
+/// The files in these pieces: root, path in it, full path and size.
+pub fn pieces(m: &Module, at: &Place, with: &[Piece], without: &[Piece]) -> R<Vec<(String, String, PathBuf, u64)>> {
+    fn walk(root: &str, base: &Path, rel: &str, depth: u32, skip: &dyn Fn(&str) -> bool, out: &mut Vec<(String, String, PathBuf, u64)>) -> R<()> {
+        let p = base.join(rel);
+        let Ok(meta) = fs::symlink_metadata(&p) else { return Ok(()) };
+        if meta.is_symlink() || skip(rel) || depth > 16 { return Ok(()) }
+        if out.len() >= 50_000 { return Err("That's too many files for one copy.".into()) }
+        if meta.is_file() { out.push((root.into(), rel.into(), p, meta.len())); return Ok(()) }
+        let mut names: Vec<_> = fs::read_dir(&p).map_err(|e| e.to_string())?.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        for n in names { let rel = format!("{rel}/{n}"); if crate::sync::safe(&rel) { walk(root, base, &rel, depth + 1, skip, out)?; } }
+        Ok(())
+    }
+    let mut out = vec![];
+    for w in with {
+        if !crate::sync::safe(&w.path) { return Err("That path is outside the allowed folder.".into()) }
+        readable(m, at, &json!({ "root": w.root, "path": w.path }))?;
+        let base = base(&m.def, &w.root, at).ok_or("That folder doesn't exist.")?;
+        let skip = |rel: &str| without.iter().any(|x| x.root == w.root && rel.to_lowercase() == x.path.to_lowercase()) || is_program(rel);
+        walk(&w.root, &base, &w.path, 0, &skip, &mut out)?;
+    }
+    out.sort();
+    out.dedup();
+    Ok(out)
 }
 
 /// An existing file or folder that the module may read.
@@ -282,7 +340,7 @@ pub fn handle(m: &Module, at: &Place, method: &str, params: &Value) -> R<Reply> 
         }
         "fs.writeText" | "fs.writeBytes" => {
             let p = target(m, at, arg(params, "root")?, arg(params, "path")?)?;
-            let data = if method == "fs.writeText" { arg(params, "text")?.as_bytes().to_vec() } else { STANDARD.decode(arg(params, "data")?).map_err(|_| "\"data\" must be base64.")? };
+            let data = if method == "fs.writeText" { let t = arg(params, "text")?; if params["fill"] == true { fill_text(m, at, t).into_bytes() } else { t.as_bytes().to_vec() } } else { STANDARD.decode(arg(params, "data")?).map_err(|_| "\"data\" must be base64.")? };
             if data.len() > 5 << 20 { return Err("That's too much for one file.".into()) }
             crate::modnet::write(&p, &data)?;
             json!(true)
@@ -380,7 +438,16 @@ pub fn handle(m: &Module, at: &Place, method: &str, params: &Value) -> R<Reply> 
             return Ok(Reply::PickFolder { name: name.into(), title: arg(params, "title").unwrap_or("Choose a folder").chars().take(100).collect() });
         }
         "games.list" => { need(m, "games:backup")?; return Ok(Reply::Games) }
-        "games.save" | "games.forget" | "games.get" => { need(m, "games:backup")?; return Ok(Reply::Game { how: method[6..].into(), path: arg(params, "path")?.into() }) }
+        "games.save" | "games.forget" | "games.get" => { need(m, "games:backup")?;
+            let pack = params.get("pack").filter(|p| !p.is_null()).map(|p| serde_json::from_value(p.clone()).map_err(|e| format!("games.save: {e}"))).transpose()?;
+            return Ok(Reply::Game { how: method[6..].into(), path: arg(params, "path")?.into(), pack });
+        }
+        "fs.size" => {
+            let with: Vec<Piece> = serde_json::from_value(params["with"].clone()).map_err(|e| format!("fs.size: {e}"))?;
+            let without: Vec<Piece> = serde_json::from_value(params.get("without").cloned().unwrap_or(json!([]))).map_err(|e| format!("fs.size: {e}"))?;
+            let all = pieces(m, at, &with, &without)?;
+            json!({ "files": all.len(), "size": all.iter().map(|x| x.3).sum::<u64>() })
+        }
         "library.pins" => { need(m, "library:shortcuts")?; return Ok(Reply::Pins) }
         "files.list" => return Ok(Reply::Files),
         "net.fetch" => { let u = arg(params, "url")?; allowed_url(m, u)?; return Ok(Reply::Fetch(u.into(), params.get("json").filter(|j| !j.is_null()).cloned())) }
