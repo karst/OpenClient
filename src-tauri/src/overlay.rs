@@ -50,6 +50,9 @@ mod windows_only {
         }
     }
 
+    /// For the log of controller presses. It never names another program.
+    pub fn who(h: HWND) -> &'static str { if h.is_invalid() { "behind nothing: no window has the focus" } else if process_of(h) == std::process::id() { "behind another window of its own" } else if is_steam(h) { "behind Steam" } else { "behind another program" } }
+
     /// Puts OpenClient in front of Steam. Big Picture takes a moment to step aside and may push itself in front again, so
     /// this keeps looking for a while. It only ever pushes Steam away, never a game or another program.
     pub fn in_front(w: &tauri::WebviewWindow, seconds: u64) {

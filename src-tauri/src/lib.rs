@@ -1762,7 +1762,7 @@ pub fn run() {
             let data = match home::find(&usual) {
                 Ok(d) => { app.manage(Missing(None)); d }
                 // Starting empty would look as if everything was lost. Explain it instead.
-                Err(gone) => { app.manage(Missing(Some((usual, gone)))); gamepad::start(h); return Ok(()) }
+                Err(gone) => { app.manage(Missing(Some((usual, gone)))); gamepad::start(h, None); return Ok(()) }
             };
             fs::create_dir_all(data.join("artwork"))?;
             app.asset_protocol_scope().allow_directory(data.join("artwork"), true)?;
@@ -1816,7 +1816,7 @@ pub fn run() {
             app.manage(core.clone());
 
             if core.steam_layer() { if let Some(w) = app.get_webview_window("main") { overlay::start(&w); } }
-            gamepad::start(h);
+            gamepad::start(h, Some(&core.data));
 
             tauri::async_runtime::spawn(async move {
                 for name in [SGDB_KEY, GITHUB_KEY] {

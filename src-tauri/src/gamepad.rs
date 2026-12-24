@@ -3,7 +3,7 @@
 
 use gilrs::{Axis, Button, EventType, Gilrs};
 use serde::Serialize;
-use std::{collections::HashMap, sync::atomic::{AtomicBool, Ordering}, time::{Duration, Instant}};
+use std::{collections::HashMap, io::Write, path::Path, sync::atomic::{AtomicBool, Ordering}, time::{Duration, Instant}};
 use tauri::{AppHandle, Emitter, Manager};
 
 #[derive(Clone, Serialize)]
@@ -72,19 +72,63 @@ impl<P: Copy + Eq + std::hash::Hash> Steps<P> {
     fn wait(&self, now: Instant) -> Duration { self.held.map_or(Duration::from_millis(500), |h| h.3.saturating_duration_since(now).max(Duration::from_millis(1))) }
 }
 
+/// Something that a controller did, whichever way we heard about it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Did { Press(&'static str), Release(&'static str), Stick(usize, f32), Gone }
+
+impl<P: Copy + Eq + std::hash::Hash> Steps<P> {
+    fn take(&mut self, pad: P, did: Did, now: Instant) -> Option<&'static str> {
+        match did {
+            Did::Press(n) => self.press(pad, false, n, now),
+            Did::Release(n) => { self.release(pad, false, Some(n)); None }
+            Did::Stick(axis, v) => self.stick(pad, axis, v, now),
+            Did::Gone => { self.gone(pad); None }
+        }
+    }
+}
+
 /// Is OpenClient the window you're using? Asking takes a turn of the window itself, which can be busy drawing.
 /// So that happens here, on the side, and never makes a button wait.
+#[cfg(not(windows))]
 fn watch_focus(app: AppHandle) {
     std::thread::spawn(move || loop {
         FOCUSED.store(app.get_webview_window("main").is_some_and(|w| w.is_focused().unwrap_or(false)), Ordering::Relaxed);
         std::thread::sleep(Duration::from_millis(50));
     });
 }
+#[cfg(not(windows))]
 static FOCUSED: AtomicBool = AtomicBool::new(false);
 
-pub fn start(app: AppHandle) {
+/// The last presses, in "controller.log" next to the database. It starts empty every time, and only has the names of
+/// buttons in it. If a press gets lost, this shows where: did it never arrive here, or did we ignore it?
+struct Log { file: Option<std::fs::File>, lines: u32, start: Instant }
+impl Log {
+    fn new(dir: Option<&Path>) -> Self { Log { file: dir.and_then(|d| std::fs::File::create(d.join("controller.log")).ok()), lines: 0, start: Instant::now() } }
+    fn add(&mut self, text: std::fmt::Arguments) {
+        if self.lines >= 5000 { return }
+        self.lines += 1;
+        if let Some(f) = &mut self.file { let _ = writeln!(f, "{:9.3} {text}", self.start.elapsed().as_secs_f64()); }
+    }
+}
+
+fn style_of(vendor: Option<u16>, name: &str) -> &'static str { if vendor == Some(0x054c) || name.to_lowercase().contains("dualsense") { "playstation" } else { "xbox" } }
+
+fn read(ev: &gilrs::Event) -> Option<Did> {
+    Some(match ev.event {
+        EventType::ButtonPressed(b, _) => Did::Press(name(b)?),
+        EventType::ButtonReleased(b, _) => Did::Release(name(b)?),
+        EventType::AxisChanged(Axis::LeftStickX, v, _) => Did::Stick(0, v),
+        EventType::AxisChanged(Axis::LeftStickY, v, _) => Did::Stick(1, v),
+        EventType::Disconnected => Did::Gone,
+        _ => return None,
+    })
+}
+
+#[cfg(not(windows))]
+pub fn start(app: AppHandle, dir: Option<&Path>) {
+    let mut log = Log::new(dir);
     std::thread::spawn(move || {
-        let mut g = match Gilrs::new() { Ok(g) => g, Err(e) => { eprintln!("No controller support: {e}"); return } };
+        let mut g = match Gilrs::new() { Ok(g) => g, Err(e) => { log.add(format_args!("no controller support: {e}")); return } };
         watch_focus(app.clone());
         let mut steps = Steps::new();
         let mut style = "xbox";
@@ -98,18 +142,10 @@ pub fn start(app: AppHandle) {
             let send = |button, style| { if focused { let _ = app.emit("pad", Pad { button, style }); } };
             // A stick sends hundreds of tiny changes per second. Handle everything that's waiting, or it piles up.
             while let Some(ev) = next {
-                let now = Instant::now();
-                let step = match ev.event {
-                    EventType::ButtonPressed(b, _) => name(b).and_then(|n| steps.press(ev.id, false, n, now)),
-                    EventType::ButtonReleased(b, _) => { if let Some(n) = name(b) { steps.release(ev.id, false, Some(n)); } None }
-                    EventType::AxisChanged(Axis::LeftStickX, v, _) => steps.stick(ev.id, 0, v, now),
-                    EventType::AxisChanged(Axis::LeftStickY, v, _) => steps.stick(ev.id, 1, v, now),
-                    EventType::Disconnected => { steps.gone(ev.id); None }
-                    _ => None,
-                };
-                if let Some(n) = step {
+                if let Some(n) = read(&ev).and_then(|d| steps.take(ev.id, d, Instant::now())) {
                     let pad = g.gamepad(ev.id);
-                    style = if pad.vendor_id() == Some(0x054c) || pad.name().to_lowercase().contains("dualsense") { "playstation" } else { "xbox" };
+                    style = style_of(pad.vendor_id(), pad.name());
+                    log.add(format_args!("{n}{}", if focused { "" } else { " (ignored, OpenClient isn't in front)" }));
                     send(n, style);
                 }
                 next = g.next_event();
@@ -118,6 +154,78 @@ pub fn start(app: AppHandle) {
             if let Some(n) = steps.repeat(Instant::now()) { send(n, style); }
         }
     });
+}
+
+/// Windows has two ways to read controllers. The new one knows every controller, but only works while the focus is in a
+/// window of the program itself. OpenClient's page is drawn by another program, the web view, so presses got lost there.
+/// The old one, XInput, doesn't care about focus, and it's what Steam uses for every controller it handles. So that one goes
+/// first, and the new one is only for controllers without Steam that XInput doesn't know, like those of a PlayStation.
+#[cfg(windows)]
+pub fn start(app: AppHandle, dir: Option<&Path>) {
+    use windows::Win32::UI::{Input::XboxController::{XInputGetState, XINPUT_STATE}, WindowsAndMessaging::GetForegroundWindow};
+    let mut log = Log::new(dir);
+    std::thread::spawn(move || {
+        let main = app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| h.0 as isize);
+        let mut other = Gilrs::new().inspect_err(|e| log.add(format_args!("only XInput: {e}"))).ok();
+        let mut steps: Steps<(bool, usize)> = Steps::new();
+        let (mut style, mut was, mut look) = ("xbox", [None::<Xbox>; 4], Instant::now());
+        let mut in_front = false;
+        loop {
+            let mut did = vec![];
+            // Asking for a controller that isn't there is slow, so only look for new ones every second.
+            let all = Instant::now() >= look;
+            if all { look = Instant::now() + Duration::from_secs(1); }
+            for (i, was) in was.iter_mut().enumerate() {
+                if was.is_none() && !all { continue }
+                let mut x = XINPUT_STATE::default();
+                let is = (unsafe { XInputGetState(i as u32, &mut x) } == 0).then(|| Xbox { buttons: x.Gamepad.wButtons.0, right: x.Gamepad.bRightTrigger, stick: [x.Gamepad.sThumbLX, x.Gamepad.sThumbLY] });
+                if is.is_some() != was.is_some() { log.add(format_args!("XInput {i} {}", if is.is_some() { "connected" } else { "gone" })); }
+                did.extend(changes(was.unwrap_or_default(), is).into_iter().map(|d| ((true, i), d, "xbox")));
+                *was = is;
+            }
+            let xinput = was.iter().any(Option::is_some);
+            while let Some((g, ev)) = other.as_mut().and_then(|g| g.next_event().map(|ev| (g, ev))) {
+                let Some(d) = read(&ev) else { continue };
+                if xinput && d != Did::Gone { if let Did::Press(n) = d { log.add(format_args!("  the other way also saw {n}")); } continue }
+                let pad = g.gamepad(ev.id);
+                did.push(((false, ev.id.into()), d, style_of(pad.vendor_id(), pad.name())));
+            }
+            let there = xinput || other.as_ref().is_some_and(|g| g.gamepads().next().is_some());
+            if CONNECTED.swap(there, Ordering::Relaxed) != there { let _ = app.emit("changed", ()); }
+
+            // While you play a game or use Steam's menu, your presses must not control the launcher behind it.
+            let front = unsafe { GetForegroundWindow() };
+            let focused = main == Some(front.0 as isize);
+            if focused != in_front { in_front = focused; log.add(format_args!("OpenClient is {}", if focused { "in front" } else { crate::overlay::who(front) })); }
+            let send = |button, style| { if focused { let _ = app.emit("pad", Pad { button, style }); } };
+            for (id, d, kind) in did {
+                if let Some(n) = steps.take(id, d, Instant::now()) {
+                    style = kind;
+                    log.add(format_args!("{n}{}", if focused { "" } else { " (ignored, OpenClient isn't in front)" }));
+                    send(n, style);
+                }
+            }
+            if !focused { steps.held = None; }
+            if let Some(n) = steps.repeat(Instant::now()) { send(n, style); }
+            std::thread::sleep(Duration::from_millis(if there { 8 } else { 100 }));
+        }
+    });
+}
+
+/// What XInput tells about a controller, and what changed since the last time.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Xbox { buttons: u16, right: u8, stick: [i16; 2] }
+
+#[cfg(any(windows, test))]
+fn changes(was: Xbox, is: Option<Xbox>) -> Vec<Did> {
+    const NAMES: [(u16, &str); 12] = [(1, "up"), (2, "down"), (4, "left"), (8, "right"), (0x10, "start"), (0x20, "select"), (0x100, "lb"), (0x200, "rb"), (0x1000, "a"), (0x2000, "b"), (0x4000, "x"), (0x8000, "y")];
+    let Some(is) = is else { return if was == Xbox::default() { vec![] } else { vec![Did::Gone] } };
+    let mut v: Vec<Did> = NAMES.iter().filter(|(bit, _)| (was.buttons ^ is.buttons) & bit != 0).map(|(bit, n)| if is.buttons & bit != 0 { Did::Press(n) } else { Did::Release(n) }).collect();
+    // A trigger isn't on or off, but somewhere in between.
+    match (was.right > 127, is.right > 127) { (false, true) => v.push(Did::Press("rt")), (true, false) => v.push(Did::Release("rt")), _ => {} }
+    for i in 0..2 { if was.stick[i] != is.stick[i] { v.push(Did::Stick(i, is.stick[i] as f32 / 32767.0)); } }
+    v
 }
 
 fn direction(n: &str) -> bool { ["up", "down", "left", "right"].contains(&n) }
@@ -178,6 +286,15 @@ mod tests {
         assert_eq!(s.repeat(t + ms(700)), Some("right"), "one that lies still doesn't stop the other");
         s.gone(1);
         assert_eq!(s.repeat(t + ms(2000)), None);
+    }
+
+    #[test]
+    fn reading_an_xbox_controller() {
+        let none = Xbox::default();
+        assert_eq!(changes(none, Some(Xbox { buttons: 0x1001, right: 200, stick: [0, 32767] })), [Did::Press("up"), Did::Press("a"), Did::Press("rt"), Did::Stick(1, 1.0)]);
+        assert_eq!(changes(Xbox { buttons: 0x1001, right: 200, stick: [0, 0] }, Some(Xbox { buttons: 0x1000, right: 90, stick: [0, 0] })), [Did::Release("up"), Did::Release("rt")]);
+        assert_eq!(changes(Xbox { buttons: 1, ..none }, None), [Did::Gone]);
+        assert!(changes(none, Some(none)).is_empty() && changes(none, None).is_empty());
     }
 
     #[test]
