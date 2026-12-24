@@ -514,8 +514,15 @@ impl Core {
             if b.settings.runner == "native" && b.is_contained() { for line in find::fill(&b.data.find, &self.place(&b)) { self.log(id, line); } }
         }
         let layout = self.db.get(id).is_ok_and(|b| self.use_layout(&b, tile.as_deref()));
-        let started = self.db.get(id).and_then(|b| runner::launch(&b, &self.dir(id).current(), extra).map(|c| (b, c)));
-        let (b, mut child) = started.inspect_err(|_| { self.running.lock().unwrap().remove(id); if layout { self.free_layout(); } })?;
+        let started = self.db.get(id).and_then(|b| {
+            // A module that starts a game in its app, like an emulator, also gives it options.
+            let game = !extra.is_empty() || shelves::shelf_of(&b, &self.db.boxes()?, &self.db.repos()?).is_none_or(|s| s == "games");
+            let fill = (overlay::by_steam() || gaming_mode()) && whole_screen(&b.settings.window, game);
+            // The app's own way is the nicest. It's only for this time, so it changes nothing in your settings.
+            let args = if fill { with_fullscreen(&b.data, extra) } else { extra.to_vec() };
+            runner::launch(&b, &self.dir(id).current(), &args).map(|c| (b, c, fill))
+        });
+        let (b, mut child, fill) = started.inspect_err(|_| { self.running.lock().unwrap().remove(id); if layout { self.free_layout(); } })?;
         self.db.edit(id, |b| b.last_played = Some(now()))?;
         if let Some(t) = &tile {
             self.running.lock().unwrap().insert(t.clone());
@@ -531,10 +538,8 @@ impl Core {
             });
         }
         if overlay::by_steam() && !gaming_mode() {
-            // A module that starts a game in its app, like an emulator, also gives it options.
-            let game = !extra.is_empty() || shelves::shelf_of(&b, &self.db.boxes().unwrap_or_default(), &self.db.repos().unwrap_or_default()).is_none_or(|s| s == "games");
             let (me, id) = (self.clone(), id.to_string());
-            screen::follow(self.app.get_webview_window("main"), child.id(), whole_screen(&b.settings.window, game), move |line| me.log(&id, line));
+            screen::follow(self.app.get_webview_window("main"), child.id(), fill, move |line| me.log(&id, line));
         }
         let (me, id, t) = (self.clone(), id.to_string(), Instant::now());
         std::thread::spawn(move || {
@@ -1268,7 +1273,7 @@ async fn module_rpc(c: St<'_>, id: String, method: String, params: Value) -> R<V
         rpc::Reply::Value(v) => Ok(v),
         rpc::Reply::Fetch(url, body) => c.module_fetch(&b, m, &url, body.as_ref()).await,
         rpc::Reply::ImageUrl(url) => c.module_image(m, &url).await,
-        rpc::Reply::Info => Ok(json!({ "os": OS, "running": c.running.lock().unwrap().contains(&id), "installed": b.installed.is_some(), "installing": b.installed.is_none() && c.busy.lock().unwrap().contains(&id), "backup": c.backup_folder().is_some() && !b.no_backup, "packs": true, "copy": true, "fullscreen": (gaming_mode() || overlay::by_steam()) && b.settings.window != "leave", "controller": gamepad::there() })),
+        rpc::Reply::Info => Ok(json!({ "os": OS, "running": c.running.lock().unwrap().contains(&id), "installed": b.installed.is_some(), "installing": b.installed.is_none() && c.busy.lock().unwrap().contains(&id), "backup": c.backup_folder().is_some() && !b.no_backup, "packs": true, "copy": true, "controller": gamepad::there() })),
         rpc::Reply::Secrets => {
             let have = c.module_keys.lock().unwrap();
             Ok(json!(m.def.secrets.keys().map(|n| (n.clone(), have.contains_key(&Core::secret_id(&b, n)))).collect::<HashMap<_, _>>()))
@@ -1659,6 +1664,11 @@ async fn google_sign_out(c: St<'_>) -> R<()> {
     Ok(())
 }
 
+fn with_fullscreen(d: &model::DataDef, extra: &[String]) -> Vec<String> {
+    let new = d.fullscreen.iter().cloned();
+    if d.args_last { extra.iter().cloned().chain(new).collect() } else { new.chain(extra.iter().cloned()).collect() }
+}
+
 /// "Window in Big Picture" in the settings of an app.
 fn whole_screen(choice: &str, game: bool) -> bool { choice == "fill" || (choice != "leave" && game) }
 
@@ -1887,6 +1897,15 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{check_due, short, suggested};
+
+    #[test]
+    fn fills_the_screen_in_big_picture() {
+        use super::{whole_screen, with_fullscreen};
+        assert!(whole_screen("", true) && !whole_screen("", false) && whole_screen("fill", false) && !whole_screen("leave", true));
+        let (x, extra) = (|a: &[&str]| a.iter().map(|a| a.to_string()).collect::<Vec<_>>(), ["-e".to_string(), "a.iso".into()]);
+        assert_eq!(with_fullscreen(&model::DataDef { fullscreen: x(&["-f"]), ..Default::default() }, &extra), x(&["-f", "-e", "a.iso"]));
+        assert_eq!(with_fullscreen(&model::DataDef { fullscreen: x(&["-f"]), args_last: true, ..Default::default() }, &extra), x(&["-e", "a.iso", "-f"]));
+    }
 
     #[test]
     fn a_new_openclient_reads_the_side_repos_again() {

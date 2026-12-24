@@ -284,6 +284,8 @@ pub struct DataDef {
     pub args: Vec<String>, pub env: BTreeMap<String, String>,
     /// Put `args` after everything else, for apps that want a file to open first.
     pub args_last: bool,
+    /// Options that make a game fill the screen, for when you play from Steam's Big Picture or Gaming Mode.
+    pub fullscreen: Vec<String>,
     pub find: Vec<FindDef>,
 }
 

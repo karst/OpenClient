@@ -1,6 +1,6 @@
 //! Finds and starts programs: directly, through Wine, or through Proton.
 
-use crate::model::{AppBox, OS};
+use crate::model::{AppBox, DataDef, OS};
 use serde::Serialize;
 use std::{
     fs,
@@ -147,7 +147,7 @@ pub fn launch(b: &AppBox, dir: &Path, extra_args: &[String]) -> R<Child> {
     if b.is_contained() {
         cmd.envs(b.data.env.iter().map(|(k, v)| (k, fill(v))));
         // No instructions from a side repo? Then try the ways that most apps listen to.
-        if b.data == Default::default() { for (k, v) in own_folders(OS, runner, &data) { let _ = fs::create_dir_all(&v); cmd.env(k, v); } }
+        if b.data == (DataDef { fullscreen: b.data.fullscreen.clone(), ..Default::default() }) { for (k, v) in own_folders(OS, runner, &data) { let _ = fs::create_dir_all(&v); cmd.env(k, v); } }
     }
     let args = shell_words::split(&b.settings.args).map_err(|_| "The launch arguments have an unclosed quote.".to_string())?;
     cmd.args(args.iter().map(|a| fill(a))).envs(&b.settings.env);

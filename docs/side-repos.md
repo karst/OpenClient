@@ -47,6 +47,8 @@ Without it, OpenClient tries the ways many apps listen to: `XDG_DATA_HOME` and f
 
 Does the app take a file to open, with options only after it? Then add `"args_last": true` to `data`.
 
+Does it have an option to fill the screen? Put it in `"fullscreen"`, like `"fullscreen": ["-f"]`. It's only used when you play from Steam's Big Picture or on a Steam Deck in Gaming Mode.
+
 Does it need the files of another game? Then `data.find` fills in where they are, before the app starts. It looks in all Steam folders, in GOG's games and in `folders`, and never changes what's already filled in:
 
 ```json
