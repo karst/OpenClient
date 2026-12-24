@@ -2,7 +2,7 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 
 type Asset = { name: string; size: number };
-export type Settings = { args: string; env: Record<string, string>; cwd: string; auto_update: boolean; runner: string; executable: string | null };
+export type Settings = { args: string; env: Record<string, string>; cwd: string; auto_update: boolean; runner: string; executable: string | null; /** From Steam's Big Picture on Windows. "" = automatic */ window: string };
 export type Appearance = { tint: string | null; radius: number; show_badges: boolean; /** Only for tiles that a module added. */ show_title: boolean };
 export type ArtKind = "grid" | "hero" | "logo" | "icon";
 type Installed = { version: string; asset: string; sha256: string; verified: boolean; executable: string | null; develop: boolean };

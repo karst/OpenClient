@@ -18,6 +18,7 @@ mod programs;
 mod repos;
 mod rpc;
 mod runner;
+mod screen;
 mod secrets;
 mod settings;
 mod find;
@@ -528,6 +529,12 @@ impl Core {
             std::thread::spawn(move || for line in BufReader::new(out).split(b'\n').map_while(Result::ok) {
                 me.log(&id, String::from_utf8_lossy(&line).chars().take(500).collect::<String>());
             });
+        }
+        if overlay::by_steam() && !gaming_mode() {
+            // A module that starts a game in its app, like an emulator, also gives it options.
+            let game = !extra.is_empty() || shelves::shelf_of(&b, &self.db.boxes().unwrap_or_default(), &self.db.repos().unwrap_or_default()).is_none_or(|s| s == "games");
+            let (me, id) = (self.clone(), id.to_string());
+            screen::follow(self.app.get_webview_window("main"), child.id(), whole_screen(&b.settings.window, game), move |line| me.log(&id, line));
         }
         let (me, id, t) = (self.clone(), id.to_string(), Instant::now());
         std::thread::spawn(move || {
@@ -1261,7 +1268,7 @@ async fn module_rpc(c: St<'_>, id: String, method: String, params: Value) -> R<V
         rpc::Reply::Value(v) => Ok(v),
         rpc::Reply::Fetch(url, body) => c.module_fetch(&b, m, &url, body.as_ref()).await,
         rpc::Reply::ImageUrl(url) => c.module_image(m, &url).await,
-        rpc::Reply::Info => Ok(json!({ "os": OS, "running": c.running.lock().unwrap().contains(&id), "installed": b.installed.is_some(), "installing": b.installed.is_none() && c.busy.lock().unwrap().contains(&id), "backup": c.backup_folder().is_some() && !b.no_backup, "packs": true, "copy": true, "controller": gamepad::there() })),
+        rpc::Reply::Info => Ok(json!({ "os": OS, "running": c.running.lock().unwrap().contains(&id), "installed": b.installed.is_some(), "installing": b.installed.is_none() && c.busy.lock().unwrap().contains(&id), "backup": c.backup_folder().is_some() && !b.no_backup, "packs": true, "copy": true, "fullscreen": (gaming_mode() || overlay::by_steam()) && b.settings.window != "leave", "controller": gamepad::there() })),
         rpc::Reply::Secrets => {
             let have = c.module_keys.lock().unwrap();
             Ok(json!(m.def.secrets.keys().map(|n| (n.clone(), have.contains_key(&Core::secret_id(&b, n)))).collect::<HashMap<_, _>>()))
@@ -1651,6 +1658,9 @@ async fn google_sign_out(c: St<'_>) -> R<()> {
     c.changed();
     Ok(())
 }
+
+/// "Window in Big Picture" in the settings of an app.
+fn whole_screen(choice: &str, game: bool) -> bool { choice == "fill" || (choice != "leave" && game) }
 
 /// Steam Deck Gaming Mode runs apps inside "gamescope".
 fn gaming_mode() -> bool {

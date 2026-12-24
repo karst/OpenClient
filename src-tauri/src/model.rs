@@ -116,6 +116,8 @@ pub struct BoxSettings {
     pub runner: String,
     /// Overrides the executable that OpenClient guessed.
     pub executable: Option<String>,
+    /// From Steam's Big Picture on Windows. "" = games fill the screen, "fill" = always, "leave" = never. See screen.rs.
+    pub window: String,
 }
 
 impl Default for BoxSettings {
@@ -127,6 +129,7 @@ impl Default for BoxSettings {
             auto_update: false,
             runner: "native".into(),
             executable: None,
+            window: String::new(),
         }
     }
 }

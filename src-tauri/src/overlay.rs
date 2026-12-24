@@ -36,10 +36,10 @@ mod windows_only {
     /// Did Steam load its overlay into this program?
     pub fn loaded() -> bool { unsafe { GetModuleHandleW(w!("gameoverlayrenderer64.dll")).is_ok() } }
 
-    fn process_of(h: HWND) -> u32 { let mut id = 0; unsafe { GetWindowThreadProcessId(h, Some(&mut id)) }; id }
+    pub fn process_of(h: HWND) -> u32 { let mut id = 0; unsafe { GetWindowThreadProcessId(h, Some(&mut id)) }; id }
 
     /// Is this window one of Steam's own, like Big Picture?
-    fn is_steam(h: HWND) -> bool {
+    pub fn is_steam(h: HWND) -> bool {
         unsafe {
             let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_of(h)) else { return false };
             let (mut path, mut n) = ([0u16; 1024], 1024u32);

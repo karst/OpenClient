@@ -113,7 +113,7 @@ function Before({ box }: { box: Box }) {
 }
 
 export function SettingsTab({ box }: { box: Box }) {
-  const s = box.settings, libs = useStore().data!.libraries;
+  const s = box.settings, data = useStore().data!, libs = data.libraries;
   const [wipe, setWipe] = useState(false);
   const [opt, setOpt] = useState<Awaited<ReturnType<typeof api.launchOptions>> | null>(null), [ask, setAsk] = useState<"rollback" | "uninstall" | "remove" | null>(null);
   useEffect(() => { attempt(api.launchOptions(box.id)).then((o) => o && setOpt(o)); }, [box.id, box.installed?.version]);
@@ -139,6 +139,9 @@ export function SettingsTab({ box }: { box: Box }) {
     <Row title="Launch arguments" hint={isOwn(box) ? "Extra options for the program" : "Extra options for the program. {data} becomes the app's own folder"}><TextField label="Launch arguments" value={s.args} placeholder="--fullscreen" onSave={(args) => save({ args })} /></Row>
     <Row title="Environment variables" hint="One per line"><TextField multiline label="Environment variables" value={Object.entries(s.env).map(([k, v]) => `${k}=${v}`).join("\n")} placeholder="NAME=value" onSave={saveEnv} /></Row>
     <Row title="Working folder" hint="Empty means the program's own folder"><TextField label="Working folder" value={s.cwd} onSave={(cwd) => save({ cwd })} /></Row>
+    {data.os === "windows" && <Row title="Window in Big Picture" hint="When you start OpenClient from Steam. Without a title bar and edges, and always in front">
+      <Choice title="How should its window look in Big Picture?" value={s.window ?? ""} options={[{ id: "", name: "Automatic: games fill the screen" }, { id: "fill", name: "Always fill the screen" }, { id: "leave", name: "Leave it as it is" }]} onPick={(window) => save({ window })} />
+    </Row>}
     <SteamRow box={box} />
     <Layout box={box} />
   </>;
