@@ -1,8 +1,8 @@
 # OpenClient
 
-A launcher that keeps open-source games and apps from GitHub up to date, in the style of Steam Big Picture.
-It starts empty: you add GitHub repositories, and OpenClient installs, updates and launches what's in them.
-Works with mouse, keyboard and controller.
+A launcher for open-source games and apps, in the style of Steam Big Picture.
+Paste the link of a GitHub repository, and OpenClient installs the app, keeps it up to date and launches it.
+It starts empty, so your library only holds what you add. Works with mouse, keyboard and controller, on Windows, Linux (also Steam Deck) and macOS.
 
 ![The OpenClient library: a grid of game covers with a search box, filters and button hints](docs/screenshot.png)
 
@@ -22,13 +22,34 @@ These are test builds and they aren't signed, so Windows and macOS show a warnin
 
 ## What it does
 
+**Your library**
+
+- **Add from GitHub**: any public repository that publishes its app under *Releases*. OpenClient picks the file for your system, and you can choose another one. It handles `.zip`, `.7z`, `.tar.gz`, `.tar.xz`, `.AppImage` and standalone `.exe` files, but not installers.
+- **Launch**: with your own launch arguments, environment variables and working folder. On Linux, Windows apps can run through Proton or Wine if you have those.
+- **Find things**: search, favorites, filters, and sorting by name, last played, recently added or most played.
+- **Artwork**: covers come from SteamGridDB by themselves, once you add your own free API key. You can pick another cover, banner, logo or icon per app, or use your own image.
 - **Play time** for every app, added up over all your computers.
+
+**Updates**
+
+- **One place for all updates**: OpenClient checks when it starts and every 6 hours. Update one app, update everything at once, or let an app update by itself.
+- **Checked downloads**: a file that doesn't match the fingerprint (SHA-256) its project published isn't installed.
+- **Go back**: the previous version stays on your computer, so you can switch back if an update doesn't work.
 - **Develop versions**: a switch per app for betas, snapshots and nightlies.
+
+**Your files**
+
 - **Storage**: apps go in an `OpenClientApps` folder next to OpenClient. Add more locations in the gear menu, and move apps between them.
 - **Own folders**: apps keep their saves and settings next to the program, instead of all over your computer. Not every app without a module listens to that.
-- **Backup and sync**: sign in with your Google account, or choose a folder in Dropbox, another cloud app or on your NAS. Signing in also works on a Steam Deck: do it once in Desktop Mode. It holds your saves, play time, settings and list of repos, and nothing you can download again. You choose per app what goes in, down to a single Minecraft world. On a new computer, choose *Restore a backup* on the first screen, and pick which apps, games and ROMs you want there. The rest waits in *Settings > Backup > Browse your cloud*.
+- **Backup and sync**: sign in with your Google account, or choose a folder that your cloud app syncs or one on your NAS. Signing in also works on a Steam Deck: do it once in Desktop Mode. It holds your saves, play time, settings and list of repos, and normally nothing you can download again. You choose per app what goes in. On a new computer, choose *Restore a backup* on the first screen, and pick which apps and games you want there. The rest waits in *Settings > Backup > Browse your cloud*.
 - **Show in Steam**: a switch in the gear menu, under OpenClient, that adds OpenClient to your Steam library with its own artwork. Handy for Gaming Mode on a Steam Deck. It doesn't work with the Flatpak version of Steam.
-- **Modules** add screens for one app, such as mods or downloads, and can replace the menu sounds. To try some, add `karst/OpenClient@modules`: PrismLauncher, OpenRCT2 and a retro sound set.
+- **Moves in what you already had**: if an app was on your computer before, OpenClient offers to bring over its saves and settings, and to uninstall the old one. This works for apps from a side repo that says where to look.
+
+**Modules**
+
+- **Extra screens for one app**, such as mods, downloads or separate tiles in your library. They use the same design and also work with a controller. A module can replace the menu sounds too.
+- **You decide what a module may do**: it runs in a sealed frame, and you see the permissions it asks for before you turn it on.
+- **Make your own** without changing OpenClient's code: put an `openclient-repo.json` in a GitHub repository, see [Making a side repo](docs/side-repos.md). To try some that exist, add `karst/OpenClient@modules`.
 
 ## Run it from source
 
