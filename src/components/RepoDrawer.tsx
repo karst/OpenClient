@@ -117,6 +117,7 @@ function AppTab({ data }: { data: State }) {
       <Row title="Show in Steam" hint={data.steam.found || data.steam.on ? "Adds OpenClient to your Steam library as a non-Steam game, with its own artwork. Turn this off to remove it, because OpenClient puts it back if you delete it in Steam." : "Steam wasn't found on this computer. Log in to Steam once, then come back."}>
         {(data.steam.found || data.steam.on) && <Toggle label="Show in Steam" on={data.steam.on} onChange={steam} />}
       </Row>
+      {data.steam.layer !== null && data.steam.found && <Row title="Steam's menu over OpenClient" hint="Lets the Steam button open Steam's menu while you're in OpenClient, if you started it from Steam. This is new: turn it off if something looks wrong. It counts from the next start."><Toggle label="Steam's menu over OpenClient" on={data.steam.layer} onChange={(on) => attempt(api.setSteamLayer(on))} /></Row>}
       <p className="mt-3 text-sm text-dim">{!canUpdate ? "Get the new code with git, then build it again." : byHand ? "You installed OpenClient as a system package, so download the new .deb and install it the same way." : "OpenClient closes, replaces itself and starts again. Your apps and settings stay."}</p>
     </>
   );

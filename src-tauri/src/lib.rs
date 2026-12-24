@@ -27,6 +27,7 @@ mod sites;
 mod shortcuts;
 mod sounds;
 mod layouts;
+mod overlay;
 mod steam;
 mod swap;
 mod steamgriddb;
@@ -118,6 +119,7 @@ impl Core {
     }
 
     fn test_builds(&self) -> bool { self.db.setting("test_builds").as_deref() == Some("1") }
+    fn steam_layer(&self) -> bool { self.db.setting("steam_layer").as_deref() != Some("0") }
     fn in_steam(&self) -> bool { self.db.setting("in_steam").as_deref() == Some("1") }
     fn sound_on(&self) -> bool { self.db.setting("sound_on").as_deref() != Some("0") }
     fn volume(&self) -> u8 { self.db.setting("sound_volume").and_then(|v| v.parse().ok()).unwrap_or(70) }
@@ -560,6 +562,8 @@ impl Core {
                 let _ = tauri::async_runtime::block_on(me.sync(Some(&id)));
                 return me.app.exit(0);
             }
+            // Steam likes to jump in after a game. You came from OpenClient, so go back there.
+            if overlay::by_steam() && !gaming_mode() { if let Some(w) = me.app.get_webview_window("main") { overlay::in_front(&w, 6); } }
             me.sync_later(Some(id));
         });
         Ok(())
@@ -781,7 +785,7 @@ fn get_state(c: St) -> R<Value> {
         "syncing": *c.sync_step.lock().unwrap(), "backupLimit": c.backup_limit(), "backupKeys": c.backs_up_keys(), "containedChoice": c.db.setting("contained_choice").as_deref() == Some("ask"),
         "oldRules": { "same": c.old_rule("old_same"), "folder": c.old_rule("old_folder") },
         "sound": { "on": c.sound_on(), "volume": c.volume(), "set": c.db.setting("sound_set").unwrap_or_default() },
-        "steam": { "on": c.in_steam(), "found": steam::found() }, "controller": gamepad::there(),
+        "steam": { "on": c.in_steam(), "found": steam::found(), "layer": (OS == "windows").then(|| c.steam_layer()) }, "controller": gamepad::there(),
         "backup": { "folder": c.backup_folder().map(|f| if c.on_drive() { drive::PLACE.into() } else { f.to_string_lossy().to_string() }), "google": { "ready": drive::app_id().is_some(), "account": c.db.setting("google_account").filter(|a| !a.is_empty()) }, "last": c.db.setting("last_sync").and_then(|s| serde_json::from_str::<Value>(&s).ok()) },
         "app": {
             "version": version(),
@@ -1257,7 +1261,7 @@ async fn module_rpc(c: St<'_>, id: String, method: String, params: Value) -> R<V
         rpc::Reply::Value(v) => Ok(v),
         rpc::Reply::Fetch(url, body) => c.module_fetch(&b, m, &url, body.as_ref()).await,
         rpc::Reply::ImageUrl(url) => c.module_image(m, &url).await,
-        rpc::Reply::Info => Ok(json!({ "os": OS, "running": c.running.lock().unwrap().contains(&id), "installed": b.installed.is_some(), "installing": b.installed.is_none() && c.busy.lock().unwrap().contains(&id), "backup": c.backup_folder().is_some() && !b.no_backup, "packs": true, "copy": true })),
+        rpc::Reply::Info => Ok(json!({ "os": OS, "running": c.running.lock().unwrap().contains(&id), "installed": b.installed.is_some(), "installing": b.installed.is_none() && c.busy.lock().unwrap().contains(&id), "backup": c.backup_folder().is_some() && !b.no_backup, "packs": true, "copy": true, "controller": gamepad::there() })),
         rpc::Reply::Secrets => {
             let have = c.module_keys.lock().unwrap();
             Ok(json!(m.def.secrets.keys().map(|n| (n.clone(), have.contains_key(&Core::secret_id(&b, n)))).collect::<HashMap<_, _>>()))
@@ -1698,6 +1702,14 @@ fn set_in_steam(c: St, on: bool) -> R<()> {
     Ok(())
 }
 
+/// The see-through window where Steam draws its menu. See overlay.rs.
+#[tauri::command]
+fn set_steam_layer(c: St, on: bool) -> R<()> {
+    c.db.set_setting("steam_layer", if on { "1" } else { "0" })?;
+    c.changed();
+    Ok(())
+}
+
 #[tauri::command]
 async fn app_check(c: St<'_>) -> R<()> { c.check_app().await }
 
@@ -1742,8 +1754,10 @@ pub fn run() {
             let test_dir = if cfg!(debug_assertions) { std::env::var_os("OPENCLIENT_DATA") } else { None };
             let usual = test_dir.map(PathBuf::from).unwrap_or(app.path().data_dir()?.join("openclient"));
             // Use the whole screen there.
-            if gaming_mode() {
-                if let Some(w) = app.get_webview_window("main") { let _ = w.set_fullscreen(true); }
+            let by_steam = overlay::by_steam();
+            if let Some(w) = app.get_webview_window("main").filter(|_| gaming_mode() || by_steam) {
+                let _ = w.set_fullscreen(true);
+                if by_steam && !gaming_mode() { overlay::in_front(&w, 20); }
             }
             let data = match home::find(&usual) {
                 Ok(d) => { app.manage(Missing(None)); d }
@@ -1801,6 +1815,7 @@ pub fn run() {
             core.join_twins();
             app.manage(core.clone());
 
+            if core.steam_layer() { if let Some(w) = app.get_webview_window("main") { overlay::start(&w); } }
             gamepad::start(h);
 
             tauri::async_runtime::spawn(async move {
@@ -1853,7 +1868,7 @@ pub fn run() {
             install_box, update_all, rollback_box, uninstall_box, launch_box, own_add, own_locate, program_info, program_folder, program_keep, program_save, program_get, choose_file, launch_options,
             art_auto, art_search, art_images, art_set, module_enable, module_rpc, run_script,
             set_develop, before_look, before_scan, before_later, before_rules, before_move, before_settings, before_redo, before_reset, missing_home, missing_home_solve, move_home, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, cloud_want, cloud_game, cloud_games_folder, backup_set, backup_now, backup_forget_lost, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,
-            play_sound, set_sound, remove_shortcut, set_test_builds, set_in_steam, trust_box, module_delete, set_module_key, agree_own_games, app_check, app_update
+            play_sound, set_sound, remove_shortcut, set_test_builds, set_in_steam, set_steam_layer, trust_box, module_delete, set_module_key, agree_own_games, app_check, app_update
         ])
         .run(tauri::generate_context!())
         .expect("OpenClient couldn't start");

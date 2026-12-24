@@ -133,7 +133,7 @@ A module without one, like a tool or a sound set, isn't in the library. Its tabs
 | Request | Permission | Result |
 |---|---|---|
 | `settings.get` | none | Values from the form that `settings_schema` describes |
-| `system.info` | none | `{ os }` |
+| `system.info` | none | `{ os, controller }`. `controller` tells if one is connected |
 | `fs.list { root, path }` | `fs:<root>_read` | `[{ name, dir }]`, or `null` if the folder doesn't exist |
 | `fs.readText { root, path }` | `fs:<root>_read` | The file's text, up to 1 MB |
 | `fs.download { url, root, path, sha256, sha512, unpack, ref }` | `net:<host>` and `fs:<root>_write` | Saves a file and returns the new paths. The hashes are optional. `replaces` names an older file to delete afterwards. `folder_with: "level.dat"` takes the whole folder with that file out of a zip. With `unpack: ["park"]`, `path` is a folder and only those types come out of the zip |

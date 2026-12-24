@@ -69,7 +69,7 @@ export type State = { boxes: Box[]; repos: Repo[]; os: string; keys: { sgdb: boo
   home: { path: string; usual: boolean };
   libraries: { id: string; path: string }[]; libraryDefault: string;
   sound: { on: boolean; volume: number; set: string };
-  steam: { on: boolean; found: boolean };
+  steam: { on: boolean; found: boolean; /** Room for Steam's menu over OpenClient. Only on Windows. */ layer: boolean | null };
   /** Is there a controller, or is this a Steam Deck? */
   controller: boolean;
   /** folder is DRIVE when it goes to your Google account. */
@@ -170,6 +170,7 @@ export const api = {
   trust: (id: string) => invoke<void>("trust_box", { id }),
   removeShortcut: (id: string) => invoke<void>("remove_shortcut", { id }),
   setTestBuilds: (on: boolean) => invoke<void>("set_test_builds", { on }),
+  setSteamLayer: (on: boolean) => invoke<void>("set_steam_layer", { on }),
   setInSteam: (on: boolean) => invoke<void>("set_in_steam", { on }),
   appCheck: () => invoke<void>("app_check"),
   appUpdate: () => invoke<void>("app_update"),
