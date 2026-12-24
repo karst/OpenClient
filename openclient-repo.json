@@ -33,6 +33,9 @@
         "args": [
           "--root-data-dir",
           "{data}"
+        ],
+        "fullscreen": [
+          "--fullscreen"
         ]
       },
       "backup": {
