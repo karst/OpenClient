@@ -79,7 +79,7 @@ async function identify(path) {
   if (!h || h.length < 0x60) return null;
   const wii = u32(h, 0x18) === 0x5d1c9ea3, cube = u32(h, 0x1c) === 0xc2339f3d, id = ascii(h, 0, 6);
   if (!(wii || cube) || !/^[A-Z0-9]{6}$/.test(id)) return null;
-  return { id, four: id.slice(0, 4), kind: wii ? "Wii" : "GameCube", title: ascii(h, 0x20, 0x60), disc: h[6] };
+  return { id, four: id.slice(0, 4), kind: wii ? "Wii" : "GameCube", title: ascii(h, 0x20, 0x60), disc: h[6], rev: h[7] };
 }
 
 const known = new Map(); // path and size -> what it is, so every file is read only once
@@ -202,7 +202,7 @@ async function loadHome() {
     if (x.here && !mod) continue; // some other .json
     const b = mod?.base;
     // With the .json here but not the rest, the backup can still bring that back.
-    out.push({ ...x, here: x.here && !(mod.lost && x.saved), mod: mod ?? { name: "", with: [], without: [], saves: [], text: "", lost: "", wants: "" }, id: b?.id ?? "", four: b?.four ?? "", kind: b?.kind ?? "", region: b?.region ?? "", disc: 0,
+    out.push({ ...x, here: x.here && !(mod.lost && x.saved), mod: mod ?? { name: "", with: [], without: [], saves: [], text: "", lost: "", wants: "" }, id: b?.id ?? "", four: b?.four ?? "", kind: b?.kind ?? "", rev: b?.rev, region: b?.region ?? "", disc: 0,
       name: mod?.name ?? x.path.split("/").pop().replace(/\.json$/i, "") });
   }
   for (const m of out.filter((x) => x.mod && x.here)) {
@@ -210,6 +210,8 @@ async function loadHome() {
     // You just downloaded this mod. Now we know which game it needs, so bring that too.
     if (s.want.delete(m.path) && m.mod.base && !m.mod.base.here && m.mod.base.saved && !m.mod.base.busy) await call("games.get", { path: m.mod.base.path }).catch((e) => { s.error = e.message; });
   }
+  // Also for tiles on your main page, that start without us. Several mods can share one game.
+  if (!s.info.running) for (const id of new Set(out.filter(hasPad).map((g) => padFile(g)))) await setPad(out.find((g) => hasPad(g) && padFile(g) === id)).catch(() => {});
   s.games = out.sort((a, b) => a.name.localeCompare(b.name));
   s.pinned = await call("library.pins", { ids: s.games.map((x) => x.path) });
 }
@@ -245,6 +247,93 @@ async function change(c, edit) {
   edit(ini);
   await call("fs.writeText", { root: "user", path: iniPath(c), text: write(ini) });
   c.ini = ini;
+}
+
+// ------------------------------------------------------------------ controllers
+//
+// A game can say which controller profile it wants. Your computers share the settings of a game, but not their controllers:
+// a profile for the buttons of a Steam Deck does nothing on a Windows PC. Dolphin also reads a file for the exact version
+// of a game (SMNP01r1.ini), and that one wins. So there we put the controller of this computer. It isn't in the backup.
+// Only for Windows: on a Steam Deck and Linux, the profiles you have there keep working as they did.
+
+const PADS = {
+  sideways: { kind: "Wii", title: "Controller, as a Wii Remote held sideways", lines: {
+    "Buttons/A": "`Shoulder L`", "Buttons/B": "`Trigger L`", "Buttons/1": "`Button X`|`Button B`", "Buttons/2": "`Button A`", "Buttons/-": "Back", "Buttons/+": "Start", "Buttons/Home": "`Thumb R`",
+    "D-Pad/Up": "`Pad N`|`Left Y+`", "D-Pad/Down": "`Pad S`|`Left Y-`", "D-Pad/Left": "`Pad W`|`Left X-`", "D-Pad/Right": "`Pad E`|`Left X+`",
+    "Shake/X": "`Button Y`|`Shoulder R`|`Trigger R`", "Shake/Y": "`Button Y`|`Shoulder R`|`Trigger R`", "Shake/Z": "`Button Y`|`Shoulder R`|`Trigger R`",
+    "Tilt/Left": "`Right X-`", "Tilt/Right": "`Right X+`", "Rumble/Motor": "`Motor L`|`Motor R`", "Options/Sideways Wiimote": "True" } },
+  nunchuk: { kind: "Wii", title: "Controller, as a Wii Remote with Nunchuk", lines: {
+    "Buttons/A": "`Button A`", "Buttons/B": "`Trigger R`|`Button B`", "Buttons/1": "`Button X`", "Buttons/2": "`Button Y`", "Buttons/-": "Back", "Buttons/+": "Start", "Buttons/Home": "`Thumb L`",
+    "D-Pad/Up": "`Pad N`", "D-Pad/Down": "`Pad S`", "D-Pad/Left": "`Pad W`", "D-Pad/Right": "`Pad E`",
+    "IR/Up": "`Right Y+`", "IR/Down": "`Right Y-`", "IR/Left": "`Right X-`", "IR/Right": "`Right X+`", "IR/Recenter": "`Thumb R`", "IR/Relative Input": "True",
+    "Shake/X": "`Shoulder R`", "Shake/Y": "`Shoulder R`", "Shake/Z": "`Shoulder R`", "Rumble/Motor": "`Motor L`|`Motor R`", Extension: "Nunchuk",
+    "Nunchuk/Buttons/C": "`Shoulder L`", "Nunchuk/Buttons/Z": "`Trigger L`", "Nunchuk/Stick/Up": "`Left Y+`", "Nunchuk/Stick/Down": "`Left Y-`", "Nunchuk/Stick/Left": "`Left X-`", "Nunchuk/Stick/Right": "`Left X+`" } },
+  classic: { kind: "Wii", title: "Controller, as a Classic Controller", lines: { Extension: "Classic", "Rumble/Motor": "`Motor L`|`Motor R`",
+    ...Object.fromEntries(Object.entries({ A: "Button B", B: "Button A", X: "Button Y", Y: "Button X", ZL: "Shoulder L", ZR: "Shoulder R", "-": "Back", "+": "Start", Home: "Thumb L" }).map(([k, v]) => [`Classic/Buttons/${k}`, `\`${v}\``])),
+    ...Object.fromEntries(["Left", "Right"].flatMap((x) => [["Up", "Y+"], ["Down", "Y-"], ["Left", "X-"], ["Right", "X+"]].map(([k, v]) => [`Classic/${x} Stick/${k}`, `\`${x} ${v}\``]))),
+    "Classic/Triggers/L": "`Trigger L`", "Classic/Triggers/R": "`Trigger R`", "Classic/Triggers/L-Analog": "`Trigger L`", "Classic/Triggers/R-Analog": "`Trigger R`",
+    "Classic/D-Pad/Up": "`Pad N`", "Classic/D-Pad/Down": "`Pad S`", "Classic/D-Pad/Left": "`Pad W`", "Classic/D-Pad/Right": "`Pad E`" } },
+  gamecube: { kind: "GameCube", title: "Controller, as a GameCube controller", lines: {
+    "Buttons/A": "`Button A`", "Buttons/B": "`Button X`", "Buttons/X": "`Button B`", "Buttons/Y": "`Button Y`", "Buttons/Z": "`Shoulder R`", "Buttons/Start": "Start",
+    ...Object.fromEntries([["Main Stick", "Left"], ["C-Stick", "Right"]].flatMap(([k, x]) => [["Up", "Y+"], ["Down", "Y-"], ["Left", "X-"], ["Right", "X+"]].map(([d, v]) => [`${k}/${d}`, `\`${x} ${v}\``]))),
+    "Triggers/L": "`Trigger L`", "Triggers/R": "`Trigger R`", "Triggers/L-Analog": "`Trigger L`", "Triggers/R-Analog": "`Trigger R`",
+    "D-Pad/Up": "`Pad N`", "D-Pad/Down": "`Pad S`", "D-Pad/Left": "`Pad W`", "D-Pad/Right": "`Pad E`", "Rumble/Motor": "`Motor L`|`Motor R`" } },
+};
+const PAD_OF = { Wii: { key: "WiimoteProfile1", dir: "Config/Profiles/Wiimote", main: "Config/WiimoteNew.ini", first: "Wiimote1", standard: "`Click 0`" }, GameCube: { key: "PadProfile1", dir: "Config/Profiles/GCPad", main: "Config/GCPadNew.ini", first: "GCPad1", standard: "`X`" } };
+/** Kinds of controllers that Windows doesn't have. */
+const elsewhere = (device) => /^(SteamDeck|evdev|XInput2|Quartz|Pipe|Android)\//i.test(device);
+const padFile = (g) => `GameSettings/${g.id}r${g.rev}.ini`;
+/** Can this game have its own controller here? */
+const hasPad = (g) => s.info.os === "windows" && g.here && g.id.length === 6 && g.rev >= 0 && g.rev <= 9 && !!PAD_OF[g.kind];
+/** How a game is held, if we know better than "with a Nunchuk". */
+const usual = (g) => (g.kind === "GameCube" ? "gamecube" : g.id.startsWith("SMN") ? "sideways" : "nunchuk");
+
+/** What Dolphin would use by itself, and if that can work on this computer. */
+async function padNow(g) {
+  const p = PAD_OF[g.kind], name = get(parse(await read("user", iniPath(g))), "Controls", p.key);
+  if (name) {
+    const profile = parse(await read("user", `${p.dir}/${name}.ini`)), device = get(profile, "Profile", "Device");
+    return { name, works: name.includes(",") || !!device && !elsewhere(device) };
+  }
+  const main = parse(await read("user", p.main)), device = get(main, p.first, "Device"), button = get(main, p.first, "Buttons/A");
+  // Dolphin starts out with the keyboard. If you never changed that, a controller that's there is the better choice.
+  const untouched = !device || (/Keyboard Mouse$/.test(device) && (!button || button === p.standard));
+  return { name: "", works: !elsewhere(device) && !(untouched && s.info.controller) };
+}
+/** choice: "" = we decide, "dolphin", one of PADS, or "own:<name>" for a profile you made in Dolphin. */
+async function setPad(g, choice) {
+  const p = PAD_OF[g.kind], path = padFile(g), old = await read("user", path), ini = parse(old);
+  choice ??= get(ini, "OpenClient", "Controller");
+  const now = await padNow(g), use = choice || (now.works ? "dolphin" : usual(g)), pad = PADS[use];
+  const name = pad ? `OpenClient_${use}` : use.startsWith("own:") ? use.slice(4) : "";
+  if (pad) {
+    const file = `${p.dir}/${name}.ini`, text = ["[Profile]", "Device = XInput/0/Gamepad", ...Object.entries(pad.lines).map(([k, v]) => `${k} = ${v}`), ""].join("\n");
+    if ((await read("user", file)) !== text) await call("fs.writeText", { root: "user", path: file, text });
+  }
+  set(ini, "Controls", p.key, name);
+  set(ini, "OpenClient", "Controller", choice);
+  const text = write(ini);
+  if (text.trim() !== old.trim()) await call("fs.writeText", { root: "user", path, text });
+  return { choice, use, now };
+}
+async function loadPad(c) {
+  if (!hasPad(c)) return null;
+  const p = PAD_OF[c.kind], own = [];
+  for (const f of await list("user", p.dir)) {
+    if (f.dir || !/\.ini$/i.test(f.name) || f.name.startsWith("OpenClient_")) continue;
+    if (!elsewhere(get(parse(await read("user", `${p.dir}/${f.name}`)), "Profile", "Device"))) own.push(f.name.slice(0, -4));
+  }
+  return { ...(s.info.running ? { choice: get(parse(await read("user", padFile(c))), "OpenClient", "Controller"), use: "", now: await padNow(c) } : await setPad(c)), own };
+}
+function padBlocks(c) {
+  if (!c.pad) return [];
+  const { choice, use, now, own } = c.pad, what = PADS[use]?.title ?? "As in Dolphin";
+  const options = { "": `Automatic${use ? `: ${what}` : ""}`, ...Object.fromEntries(Object.entries(PADS).filter(([, x]) => x.kind === c.kind).map(([id, x]) => [id, x.title])), dolphin: "As in Dolphin", ...Object.fromEntries(own.map((n) => [`own:${n}`, `Your profile "${n}"`])) };
+  return [
+    { type: "select", id: "pad", label: "Controls on this computer", value: choice in options ? choice : "", options: Object.entries(options).map(([id, title]) => ({ id, title })) },
+    ...(now.name && !now.works ? [T(`This game normally uses your profile "${now.name}", but that's for another kind of device, like a Steam Deck. So it can't work on this computer.`)] : []),
+    ...(PADS[use] ? [T("For an Xbox-like controller. A Steam Controller works too, if you start OpenClient from Steam and choose a Gamepad layout there.")] : []),
+  ];
 }
 
 /** Dolphin's own window then shows your games too. Also keeps it from updating itself: OpenClient does that. */
@@ -310,6 +399,7 @@ async function loadGame(path, part) {
     c.saves = await loadSaves(c);
     c.states = (await list("user", "StateSaves")).filter((f) => new RegExp(`^${c.id}\\.s\\d+$`).test(f.name)).map((f) => ({ path: `StateSaves/${f.name}`, title: `Slot ${Number(f.name.split(".s").pop())}`, about: `${size(f.size)} · ${date(f.time)}` }));
   }
+  if (need("ini")) c.pad = await loadPad(c);
   if (need("shots")) c.shots = (await list("user", `ScreenShots/${c.id}`)).filter((f) => /\.(png|jpe?g)$/i.test(f.name)).sort((a, b) => b.time - a.time);
   if (need("textures")) c.textures = (await list("user", `Load/Textures/${c.id}`)).filter((f) => f.name !== README);
   if (need("notes")) c.notes = await read("user", notesPath(c));
@@ -372,6 +462,7 @@ async function start(path, state) {
   const g = s.games.find((x) => x.path === path), no = problem(g);
   if (no) throw new Error(no);
   await writeMod(g, true);
+  if (hasPad(g)) await setPad(g).catch(() => {});
   await tellDolphin().catch(() => {});
   await call("process.launch", { args: startArgs(g, state) });
 }
@@ -454,7 +545,8 @@ function gameTabs(g, back) {
       { type: "heading", text: "Save states" }, T("A save state is an exact moment, made in Dolphin with Shift+F1 to F8. It often stops working after an update of Dolphin, so also save in the game itself."),
       { type: "list", id: "state", items: c.states.map((x) => ({ id: x.path, title: x.title, subtitle: x.about, action: "Continue here", more: [{ id: "delete", label: "Delete" }] })) },
       ...(s.info.backup ? [T("Saves and save states are in your backup. You can switch that off in Settings > Backup.")] : [])]),
-    tab("settings", "Settings", [...locked, ...status(), T(`These only count for ${c.name}${c.mod ? ` and ${c.mod.base.name}, because Dolphin sees them as the same game` : ""}. Controllers and everything else you set in Dolphin itself: start it with Launch.`),
+    tab("settings", "Settings", [...locked, ...status(), T(`These only count for ${c.name}${c.mod ? ` and ${c.mod.base.name}, because Dolphin sees them as the same game` : ""}. The rest you set in Dolphin itself: start it with Launch.`),
+      ...padBlocks(c),
       ...OPTIONS.map(([name, key, label, options]) => { const v = get(c.ini, name, key); return { type: "select", id: `opt:${name}:${key}`, label, value: v, options: Object.entries(v in options ? options : { ...options, [v]: `Something else (${v})` }).sort(([a], [b]) => (a === "" ? -1 : b === "" ? 1 : 0)).map(([id, title]) => ({ id, title })) }; })]),
     tab("textures", "Textures", [...locked, ...status(),
       { type: "toggle", id: "textures", label: "Use texture packs for this game", value: texturesOn },
@@ -508,6 +600,7 @@ openclient.on("action", ({ id, item, value, action }) => {
     case "backupbase": return work("", async () => { await backup(c.mod.base, value); await loadGame(c.path); });
     case "again": return work("", async () => { await backup(c, true); await loadGame(c.path); });
     case "modopen": return work("", () => call("ui.openFolder", { root: "user", path: MODS }).catch(() => call("ui.openFolder", { root: "user", path: "" })));
+    case "pad": return work("", async () => { closed(); await setPad(c, value); c.pad = await loadPad(c); });
     case "opt": return work("", () => change(c, (ini) => set(ini, name, key, value)));
 
     case "import": return work("Choose a save...", async () => {
