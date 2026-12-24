@@ -421,7 +421,8 @@
           "Load/Textures/**",
           "Config/*.ini",
           "Config/Profiles/**",
-          "OpenClient/notes/**"
+          "OpenClient/notes/**",
+          "Load/Riivolution/**/save*/**"
         ],
         "exclude": [
           "Config/Dolphin.ini",
@@ -451,6 +452,10 @@
           {
             "title": "Wii saves",
             "match": "Wii"
+          },
+          {
+            "title": "Saves of mods",
+            "match": "Load/Riivolution"
           }
         ],
         "own_games": {
@@ -464,7 +469,8 @@
             "**/*.ciso",
             "**/*.wbfs",
             "**/*.wad",
-            "**/*.tgc"
+            "**/*.tgc",
+            "**/*.json"
           ]
         }
       },

@@ -7,7 +7,7 @@ Then pick the ones you want. OpenClient first shows what each module wants to do
 |---|---|
 | **PrismLauncher** | Makes and starts Minecraft instances, and puts them on the main page. Every instance has a page for its version, loader, mods, resource packs, shaders, worlds, servers, screenshots, notes, options and logs. |
 | **OpenRCT2** | Installs plugins from openrct2plugins.org and parks from New Element. Lists parks on RCTgo and opens their page. |
-| **Dolphin** | Shows the GameCube and Wii games in a folder that you choose, and starts them. Every game has a page for its saves, save states, settings, textures, cheats, screenshots and notes. |
+| **Dolphin** | Shows the GameCube and Wii games in a folder that you choose, and starts them. Every game has a page for its saves, save states, settings, textures, cheats, screenshots and notes. Mods with Riivolution patches are in the list too: put the `.json` that Dolphin makes (*Start with Riivolution Patches > Save as Preset*) in your games folder, and the files of the mod in Dolphin's `Load/Riivolution`. |
 | **Retro sounds** | Replaces the menu sounds. An example of a module without code. |
 
 ## No code from other projects

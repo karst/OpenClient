@@ -5,7 +5,8 @@
 // It never downloads games and doesn't link to them: you bring your own.
 //
 //   roms   the folder with your games, which you choose
-//   user   Dolphin's own folder: saves, settings, screenshots
+//          Also mods: a .json that Dolphin made with "Start with Riivolution Patches > Save as Preset"
+//   user   Dolphin's own folder: saves, settings, screenshots, and the files of mods in Load/Riivolution
 //   sys    comes with Dolphin on Windows: names and cheat codes of many games. Elsewhere we read the same
 //          files from Dolphin's page on GitHub.
 
@@ -17,6 +18,7 @@ const TYPES = /\.(iso|gcm|rvz|wia|gcz|ciso|wbfs|wad|tgc)$/i;
 const s = {
   busy: "", error: "", note: "", info: {}, view: "home", query: "",
   folder: null, games: [], hidden: 0, pinned: [], names: null,
+  want: new Set(), // mods that are being downloaded
   cur: null, // the game you're looking at
 };
 
@@ -89,12 +91,102 @@ async function gameNames() {
 }
 const fromFile = (path) => path.split("/").pop().replace(TYPES, "").replace(/\s*[[(].*$/, "").trim() || path;
 
+// ------------------------------------------------------------------ mods (Riivolution patches)
+//
+// A mod is a .json with full paths to a game, and to an .xml that says which files of the game to replace. Those paths
+// stop working when you move something, or on another computer. So we only use the names, find the files ourselves, and
+// give Dolphin a copy with the right paths. Your own .json is never changed.
+
+const MODS = "Load/Riivolution";
+const parts = (p) => String(p ?? "").split(/[\\/]+/).filter(Boolean);
+const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+const up = (p) => p.split("/").slice(0, -1).join("/");
+/** How many names at the end of two paths are the same. */
+const tail = (a, b) => { const x = parts(a).reverse(), y = parts(b).reverse(); let n = 0; while (n < x.length && n < y.length && same(x[n], y[n])) n++; return n; };
+const closest = (all, path, get = (x) => x) => all.map((x) => [tail(get(x), path), x]).filter(([n]) => n).sort((a, b) => b[0] - a[0])[0]?.[1];
+
+/** All .xml files where patches normally are: Load/Riivolution, a folder in it, or "riivolution" in such a folder. */
+async function patchFiles() {
+  const out = [];
+  const look = async (dir, depth) => { for (const f of await list("user", dir)) {
+    if (!f.dir) { if (/\.xml$/i.test(f.name)) out.push(`${dir}/${f.name}`); }
+    else if (depth === 0 || depth === 1 && same(f.name, "riivolution")) await look(`${dir}/${f.name}`, depth + 1);
+  } };
+  await look(MODS, 0);
+  return out;
+}
+
+/** The files and the save folder that a patch uses, from the top of the "SD card". */
+function readPatch(text) {
+  const files = [], saves = [];
+  let disc = "", own = "";
+  for (const [, end, name, rest] of text.replace(/<!--[\s\S]*?-->/g, "").matchAll(/<(\/?)([a-z]+)\b([^>]*)>/gi)) {
+    const at = (k) => rest.match(new RegExp(`\\b${k}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`))?.slice(1).find((v) => v !== undefined);
+    if (name === "patch") { own = end || rest.trim().endsWith("/") ? "" : at("root") ?? ""; continue; }
+    if (end) continue;
+    if (name === "wiidisc") disc = at("root") ?? "";
+    const file = { file: "external", folder: "external", savegame: "external", memory: "valuefile" }[name], ext = file && at(file);
+    if (ext) (name === "savegame" ? saves : files).push(parts(/^[\\/]/.test(ext) ? ext : `${own || disc}/${ext}`).filter((p) => p !== "." && p !== ".."));
+  }
+  return { files: files.filter((p) => p.length), saves: saves.filter((p) => p.length) };
+}
+
+async function findPatch(old, all) {
+  const xml = closest(all, old.xml);
+  if (!xml) return null;
+  const { files, saves } = readPatch(await read("user", xml)), dir = up(xml);
+  // An .xml is usually in a folder "riivolution", next to the folder of the mod. Look which one is right.
+  const roots = (dir === MODS ? [dir] : same(dir.split("/").pop(), "riivolution") ? [up(dir), dir] : [dir, up(dir)]).filter((r) => r === MODS || r.startsWith(`${MODS}/`));
+  let best = { root: roots[0], tops: [] };
+  for (const root of roots) {
+    const here = await list("user", root);
+    // "Others{$__region}" can be a few folders. Dolphin fills that in later, so take them all.
+    const tops = here.filter((f) => files.some(([p]) => (p.includes("{$") ? f.name.toLowerCase().startsWith(p.split("{$")[0].toLowerCase()) : same(p, f.name)))).map((f) => f.name);
+    if (tops.length > best.tops.length) best = { root, tops };
+  }
+  return { ...best, xml, saves, lost: files.length > 0 && !best.tops.length };
+}
+
+async function readMod(x, games, all) {
+  if (x.size > 100000) return null;
+  let j;
+  try { j = JSON.parse(await read("roms", x.path)); } catch { return null; }
+  if (j?.type !== "dolphin-game-mod-descriptor") return null;
+  const base = closest(games, j["base-file"], (g) => g.path), old = Array.isArray(j.riivolution?.patches) ? j.riivolution.patches : [], found = [];
+  for (const p of old) found.push(await findPatch(p, all));
+  const piece = (path) => ({ root: "user", path }), ok = found.filter(Boolean);
+  const text = JSON.stringify({ ...j, "base-file": `{roms}/${base?.path ?? parts(j["base-file"]).pop()}`,
+    riivolution: { ...j.riivolution, patches: old.map((p, i) => (found[i] ? { ...p, root: `{user}/${found[i].root}`, xml: `{user}/${found[i].xml}` } : p)) } }, null, 2);
+  const lost = old.map((p, i) => (!found[i] ? parts(p.xml).pop() || "The patch" : found[i].lost ? `The folder of ${parts(p.xml).pop()}` : "")).find(Boolean) ?? "";
+  return {
+    name: String(j["display-name"] || x.path.split("/").pop().replace(/\.json$/i, "")).slice(0, 200), base, wants: parts(j["base-file"]).pop() ?? "", lost, text,
+    file: `OpenClient/mods/${x.path.replace(/\.json$/i, "").replace(/[^\w-]+/g, "_")}.json`,
+    with: ok.flatMap((f) => [f.xml, ...f.tops.map((t) => `${f.root}/${t}`)]).map(piece),
+    // Saves of the mod sync by themselves, like all saves. An old copy must never come back with the mod.
+    without: ok.flatMap((f) => f.saves.map((p) => { const i = p.findIndex((n) => n.includes("{$")); return `${f.root}/${(i > 0 ? p.slice(0, i) : p).join("/")}`; })).map(piece),
+    saves: ok.flatMap((f) => f.saves.map((p) => `${f.root}/${p.join("/")}`)),
+  };
+}
+const written = new Map();
+/** The copy that Dolphin gets. OpenClient fills in {roms} and {user}. */
+async function writeMod(g, always) {
+  if (!s.info.packs || !g.mod || g.mod.lost || !g.mod.base || (!always && written.get(g.path) === g.mod.text)) return;
+  await call("fs.writeText", { root: "user", path: g.mod.file, text: g.mod.text, fill: true });
+  written.set(g.path, g.mod.text);
+}
+/** Why a mod can't start, if so. */
+const problem = (g) => (!g.mod ? "" : g.mod.lost ? `${g.mod.lost} isn't in Dolphin's folder ${MODS}.` : !g.mod.base ? `This mod needs ${g.mod.wants || "a game"}, and that isn't in your games folder.`
+  : !g.mod.base.here ? `This mod needs ${g.mod.base.name}. ${g.mod.base.busy ? "That's being copied." : "Download that from your backup first."}` : "");
+
+/** The same in a few words, for the list. */
+const short = (g) => (!g.mod ? "" : g.mod.lost ? "files of the mod are missing" : !g.mod.base ? `needs ${g.mod.wants || "a game"}` : !g.mod.base.here ? "its game isn't on this computer" : "");
+
 async function loadHome() {
   s.info = await call("system.info");
   const g = await call("games.list");
   s.folder = g.folder;
   s.hidden = 0;
-  const found = g.games.filter((x) => TYPES.test(x.path)), names = found.length ? await gameNames() : new Map(), out = [];
+  const found = g.games.filter((x) => TYPES.test(x.path)), presets = g.games.filter((x) => /\.json$/i.test(x.path)), names = found.length ? await gameNames() : new Map(), out = [];
   for (const x of found) {
     const key = `${x.path}|${x.size}`;
     if (x.here && !known.has(key)) known.set(key, await identify(x.path).catch(() => null));
@@ -103,6 +195,20 @@ async function loadHome() {
     if (x.here && !k) { s.hidden++; continue; }
     out.push({ ...x, ...(k ?? { id: "", four: "", kind: "", disc: 0 }), region: k ? REGIONS[k.four[3]] ?? "Europe" : "",
       name: (names.get(k?.id) || k?.title || fromFile(x.path)) + (k?.disc ? ` (disc ${k.disc + 1})` : "") });
+  }
+  const patches = presets.some((x) => x.here) ? await patchFiles() : [], games = [...out];
+  for (const x of presets) {
+    const mod = x.here ? await readMod(x, games, patches) : null;
+    if (x.here && !mod) continue; // some other .json
+    const b = mod?.base;
+    // With the .json here but not the rest, the backup can still bring that back.
+    out.push({ ...x, here: x.here && !(mod.lost && x.saved), mod: mod ?? { name: "", with: [], without: [], saves: [], text: "", lost: "", wants: "" }, id: b?.id ?? "", four: b?.four ?? "", kind: b?.kind ?? "", region: b?.region ?? "", disc: 0,
+      name: mod?.name ?? x.path.split("/").pop().replace(/\.json$/i, "") });
+  }
+  for (const m of out.filter((x) => x.mod && x.here)) {
+    if (!s.info.running) await writeMod(m).catch(() => {});
+    // You just downloaded this mod. Now we know which game it needs, so bring that too.
+    if (s.want.delete(m.path) && m.mod.base && !m.mod.base.here && m.mod.base.saved && !m.mod.base.busy) await call("games.get", { path: m.mod.base.path }).catch((e) => { s.error = e.message; });
   }
   s.games = out.sort((a, b) => a.name.localeCompare(b.name));
   s.pinned = await call("library.pins", { ids: s.games.map((x) => x.path) });
@@ -180,7 +286,12 @@ async function loadSaves(c) {
       if (ascii(await bytes("user", path, 0, 4), 0, 4) === c.four) out.push({ path, title: f.name.replace(/\.gci$/i, "").replace(/^..-....-/, ""), about: `${card.name} · ${size(f.size)} · ${date(f.time)}` });
     }
   }
-  if (c.kind === "Wii") for (const group of ["00010000", "00010001", "00010004"]) {
+  // Some mods keep their own save, next to their files.
+  for (const p of c.mod?.saves ?? []) {
+    const path = p.replaceAll("{$__gameid}", c.id.slice(0, 3)).replaceAll("{$__region}", c.id[3]).replaceAll("{$__maker}", c.id.slice(4)), files = await list("user", path);
+    if (files.length) out.push({ path, title: "Save of this mod", about: `${count(files.length, "file")} · ${date(Math.max(...files.map((f) => f.time)))}` });
+  }
+  if (c.kind === "Wii" && !c.mod?.saves.length) for (const group of ["00010000", "00010001", "00010004"]) {
     const path = `Wii/title/${group}/${dir4(c.four)}/data`, files = (await list("user", path)).filter((f) => f.name !== "nocopy" || !f.dir);
     if (files.length) out.push({ path, title: "Wii save", about: `${count(files.length, "file")} · ${date(Math.max(...files.map((f) => f.time)))}` });
   }
@@ -193,6 +304,7 @@ async function loadGame(path, part) {
   const c = (s.cur = { cheats: null, ...(s.cur?.path === path ? s.cur : {}), ...g });
   if (!c.id) return; // only in the backup, so there's nothing to look at yet
   const need = (p) => !part || part === p;
+  if (c.mod && !part) c.pack = s.info.packs && !c.mod.lost ? await call("fs.size", { with: c.mod.with, without: c.mod.without }).catch(() => null) : null;
   if (need("ini")) c.ini = parse(await read("user", iniPath(c)));
   if (need("saves")) {
     c.saves = await loadSaves(c);
@@ -200,9 +312,10 @@ async function loadGame(path, part) {
   }
   if (need("shots")) c.shots = (await list("user", `ScreenShots/${c.id}`)).filter((f) => /\.(png|jpe?g)$/i.test(f.name)).sort((a, b) => b.time - a.time);
   if (need("textures")) c.textures = (await list("user", `Load/Textures/${c.id}`)).filter((f) => f.name !== README);
-  if (need("notes")) c.notes = await read("user", `OpenClient/notes/${c.id}.txt`);
+  if (need("notes")) c.notes = await read("user", notesPath(c));
   if (need("cheats") && c.cheats) await loadCheats(c);
 }
+const notesPath = (c) => `OpenClient/notes/${c.id}${c.mod ? `-${c.mod.file.split("/").pop().replace(/\.json$/, "")}` : ""}.txt`;
 const README = "Put textures here.txt";
 
 /** Codes that come with Dolphin, plus your own. Each one starts with $ and its name. */
@@ -252,21 +365,29 @@ const removeCheat = (c, x) => change(c, (ini) => {
 });
 
 // -b closes Dolphin when you stop the game, so you're back here right away.
-const startArgs = (path, state) => ["-b", "-e", `{roms}/${path}`, ...(state ? ["-s", `{user}/${state}`] : [])];
+const startArgs = (g, state) => ["-b", "-e", g.mod && s.info.packs ? `{user}/${g.mod.file}` : `{roms}/${g.path}`, ...(state ? ["-s", `{user}/${state}`] : [])];
 async function start(path, state) {
   if (!s.info.installed) return installApp();
   if (s.info.running) throw new Error("Dolphin is already open. Close it first.");
+  const g = s.games.find((x) => x.path === path), no = problem(g);
+  if (no) throw new Error(no);
+  await writeMod(g, true);
   await tellDolphin().catch(() => {});
-  await call("process.launch", { args: startArgs(path, state) });
+  await call("process.launch", { args: startArgs(g, state) });
 }
 async function togglePin(g) {
   if (s.pinned.includes(g.path)) await call("library.unpin", { id: g.path });
-  else await call("library.pin", { id: g.path, title: g.name, subtitle: `${g.kind}, in Dolphin`, artwork: g.name.replace(/ \(disc \d+\)$/, ""), args: startArgs(g.path) });
+  else await call("library.pin", { id: g.path, title: g.name, subtitle: g.mod ? "Mod, in Dolphin" : `${g.kind}, in Dolphin`, artwork: g.name.replace(/ \(disc \d+\)$/, ""), args: startArgs(g) });
   s.pinned = await call("library.pins", { ids: s.games.map((x) => x.path) });
+}
+async function getGame(g) {
+  if (g.mod) s.want.add(g.path);
+  await call("games.get", { path: g.path });
 }
 /** OpenClient shows a warning the first time, and nothing happens until you agree. */
 async function backup(g, on) {
-  await call(on ? "games.save" : "games.forget", { path: g.path });
+  if (on && g.mod && problem(g) && (g.mod.lost || !g.mod.base)) throw new Error(problem(g));
+  await call(on ? "games.save" : "games.forget", { path: g.path, ...(on && g.mod ? { pack: { text: g.mod.text, with: g.mod.with, without: g.mod.without } } : {}) });
   await loadHome();
 }
 
@@ -277,7 +398,7 @@ const installApp = () => call("ui.install").catch(() => { throw new Error("Press
 const setup = () => (s.info.installed ? [] : s.info.installing ? [T("Installing Dolphin...")] : [B("install", "Install Dolphin", { main: true })]);
 const LAST = (g) => `${g.name} isn't on this computer. If you don't have it anywhere else, this deletes your last copy. That can't be undone.`;
 const status = () => [...(s.busy ? [T(s.busy)] : []), ...(s.error ? [T(`⚠ ${s.error}`)] : []), ...(s.note ? [T(s.note)] : [])];
-const about = (g) => [g.kind, g.region, size(g.size), g.busy ? "copying..." : g.saved ? "in your backup" : "", g.here ? "" : "not on this computer"].filter(Boolean).join(" · ");
+const about = (g) => [...(g.mod ? [g.mod.base ? `Mod of ${g.mod.base.name}` : "Mod", g.saved && !g.here ? size(g.saved_size ?? g.size) : ""] : [g.kind, g.region, size(g.size)]), g.busy ? "copying..." : g.saved ? "in your backup" : "", g.here ? short(g) : "not on this computer"].filter(Boolean).join(" · ");
 const canPin = (g) => (s.pinned.includes(g.path) ? "Remove from main page" : "Add to main page");
 
 function homeTabs() {
@@ -293,25 +414,39 @@ function homeTabs() {
     ...(s.games.length > 8 ? [{ type: "input", id: "search", label: "Search your games", value: s.query }] : []),
     ...(s.games.length ? [] : [T(`No GameCube or Wii games found in ${s.folder}.`)]),
     { type: "list", id: "game", items: shown.slice(0, 500).map((g) => ({
-      id: g.path, title: g.name, subtitle: about(g), action: g.here ? (s.info.installed ? "Play" : "") : g.busy ? "" : "Download",
+      id: g.path, title: g.name, subtitle: about(g), action: g.here ? (s.info.installed && !problem(g) ? "Play" : "") : g.busy ? "" : "Download",
       more: g.here ? [{ id: "edit", label: "Details" }, { id: "pin", label: canPin(g) }] : g.busy ? [] : [{ id: "forget", label: "Remove from backup", confirm: LAST(g) }],
-      ...(s.info.backup && g.here && !g.busy ? { on: g.saved, onLabel: "Back up" } : {}),
+      ...(s.info.backup && g.here && !g.busy && (!g.mod || s.info.packs) ? { on: g.saved, onLabel: "Back up" } : {}),
     })) },
     ...(s.hidden ? [T(`${count(s.hidden, "other file")} in this folder ${s.hidden === 1 ? "isn't" : "aren't"} a GameCube or Wii game.`)] : []),
-    ...(saved.length ? [T(`${count(saved.length, "game")} in your backup, together ${size(saved.reduce((n, g) => n + g.size, 0))}. Never share that folder.`)] : []),
+    ...(saved.length ? [T(`${count(saved.length, "game")} in your backup, together ${size(saved.reduce((n, g) => n + (g.saved_size ?? g.size), 0))}. Never share that folder.`)] : []),
     ...(s.info.backup ? [] : [T("Choose a backup folder in Settings > Backup to also copy games to it.")]),
   ] }];
 }
 
+/** A mod needs two things in your backup: its own files, and the game itself. */
+function modBackup(c) {
+  if (!s.info.backup) return [];
+  if (!s.info.packs) return [T("Update OpenClient to also back up mods.")];
+  const b = c.mod.base;
+  return [
+    c.busy ? T("This mod is being copied. You can keep using OpenClient.") : { type: "toggle", id: "backup", label: `Keep a copy of this mod in your backup${c.pack ? ` (${size(c.pack.size)})` : ""}`, value: c.saved },
+    ...(b.busy ? [T(`${b.name} is being copied.`)] : b.here ? [{ type: "toggle", id: "backupbase", label: `Also keep a copy of ${b.name}, which it needs (${size(b.size)})`, value: b.saved }] : []),
+    ...(c.saved && !c.busy ? [B("again", "Update the copy of this mod"), T(`The copy doesn't change by itself. Press this after you install a newer version of the mod.${b.saved ? "" : ` On another computer you also need ${b.name}.`}`)] : []),
+  ];
+}
+
 function gameTabs(g, back) {
   const c = g, tab = (id, title, blocks) => ({ id, title, blocks }), top = back ? [B("home", "‹ Back to games")] : [];
-  if (!c.here || !c.ini) return [tab("info", "Game", [...top, ...(c.here || c.busy ? [] : [B("get", "Download from your backup", { main: true }), B("forget", "Remove from backup", { confirm: LAST(c) })]), ...status(), T(about(c))])];
+  if (!c.here || !c.ini) return [tab("info", "Game", [...top, ...(c.here || c.busy ? [] : [B("get", "Download from your backup", { main: true }), B("forget", "Remove from backup", { confirm: LAST(c) })]), ...status(), T(about(c)), ...(c.here && problem(c) ? [T(problem(c)), B("modopen", "Open Dolphin's folder")] : [])])];
   const locked = s.info.running ? [T("Dolphin is open. Close it to change something here.")] : [];
   const texturesOn = get(c.ini, "Video_Settings", "HiresTextures") === "True";
   return [
-    tab("info", "Game", [...top, ...(s.info.installed ? [B("play", "Play", { main: true })] : setup()), B("pin", canPin(c)), ...status(),
-      T([`${c.kind} · ${c.region} · ${c.id}`, `${c.path} · ${size(c.size)}`].join("\n")),
-      ...(s.info.backup ? [c.busy ? T("This game is being copied. You can keep using OpenClient.") : { type: "toggle", id: "backup", label: `Keep a copy in your backup (${size(c.size)})`, value: c.saved }] : [])]),
+    tab("info", "Game", [...top, ...(!s.info.installed ? setup() : problem(c) ? [] : [B("play", "Play", { main: true })]), B("pin", canPin(c)), ...status(),
+      ...(c.mod && problem(c) ? [T(`⚠ ${problem(c)}`)] : []),
+      T([c.mod ? `Mod of ${c.mod.base.name} · ${c.region} · ${c.id}` : `${c.kind} · ${c.region} · ${c.id}`, c.mod ? `${c.path}${c.pack ? ` · ${count(c.pack.files, "file")}, ${size(c.pack.size)}` : ""}` : `${c.path} · ${size(c.size)}`].join("\n")),
+      ...(c.mod ? modBackup(c) : []),
+      ...(s.info.backup && !c.mod ? [c.busy ? T("This game is being copied. You can keep using OpenClient.") : { type: "toggle", id: "backup", label: `Keep a copy in your backup (${size(c.size)})`, value: c.saved }] : [])]),
     tab("saves", "Saves", [
       ...(c.kind === "GameCube" ? [B("import", "Add a downloaded save (.gci)")] : []), ...status(),
       ...(c.saves.length ? [] : [T("No saves yet. They appear here after you save in the game.")]),
@@ -319,7 +454,7 @@ function gameTabs(g, back) {
       { type: "heading", text: "Save states" }, T("A save state is an exact moment, made in Dolphin with Shift+F1 to F8. It often stops working after an update of Dolphin, so also save in the game itself."),
       { type: "list", id: "state", items: c.states.map((x) => ({ id: x.path, title: x.title, subtitle: x.about, action: "Continue here", more: [{ id: "delete", label: "Delete" }] })) },
       ...(s.info.backup ? [T("Saves and save states are in your backup. You can switch that off in Settings > Backup.")] : [])]),
-    tab("settings", "Settings", [...locked, ...status(), T(`These only count for ${c.name}. Controllers and everything else you set in Dolphin itself: start it with Launch.`),
+    tab("settings", "Settings", [...locked, ...status(), T(`These only count for ${c.name}${c.mod ? ` and ${c.mod.base.name}, because Dolphin sees them as the same game` : ""}. Controllers and everything else you set in Dolphin itself: start it with Launch.`),
       ...OPTIONS.map(([name, key, label, options]) => { const v = get(c.ini, name, key); return { type: "select", id: `opt:${name}:${key}`, label, value: v, options: Object.entries(v in options ? options : { ...options, [v]: `Something else (${v})` }).sort(([a], [b]) => (a === "" ? -1 : b === "" ? 1 : 0)).map(([id, title]) => ({ id, title })) }; })]),
     tab("textures", "Textures", [...locked, ...status(),
       { type: "toggle", id: "textures", label: "Use texture packs for this game", value: texturesOn },
@@ -363,13 +498,16 @@ openclient.on("action", ({ id, item, value, action }) => {
       if (action === "pin") return work("", () => togglePin(g));
       if (action === "forget") return work("", () => backup(g, false));
       if (action === "edit") return work("Reading...", async () => { if (s.cur?.path !== item) s.cur = null; await loadGame(item); s.view = "game"; });
-      return g.here ? work("Starting...", () => start(item)) : work("", async () => { await call("games.get", { path: item }); await loadHome(); });
+      return g.here ? work("Starting...", () => start(item)) : work("", async () => { await getGame(g); await loadHome(); });
 
     case "play": return work("Starting...", () => start(c.path));
     case "pin": return work("", () => togglePin(c));
-    case "get": return work("", async () => { await call("games.get", { path: c.path }); await loadHome(); await loadGame(c.path); });
+    case "get": return work("", async () => { await getGame(c); await loadHome(); await loadGame(c.path); });
     case "forget": return work("", async () => { await backup(c, false); s.cur = null; s.view = "home"; });
     case "backup": return work("", async () => { await backup(c, value); await loadGame(c.path); });
+    case "backupbase": return work("", async () => { await backup(c.mod.base, value); await loadGame(c.path); });
+    case "again": return work("", async () => { await backup(c, true); await loadGame(c.path); });
+    case "modopen": return work("", () => call("ui.openFolder", { root: "user", path: MODS }).catch(() => call("ui.openFolder", { root: "user", path: "" })));
     case "opt": return work("", () => change(c, (ini) => set(ini, name, key, value)));
 
     case "import": return work("Choose a save...", async () => {
@@ -409,7 +547,7 @@ openclient.on("action", ({ id, item, value, action }) => {
 
     case "shotsopen": return work("", () => call("ui.openFolder", { root: "user", path: `ScreenShots/${c.id}` }));
     case "shot": return work("Deleting...", async () => { if (await remove(`ScreenShots/${c.id}/${item}`)) await loadGame(c.path, "shots"); });
-    case "notes": return work("", async () => { await call("fs.writeText", { root: "user", path: `OpenClient/notes/${c.id}.txt`, text: value }); c.notes = value; });
+    case "notes": return work("", async () => { await call("fs.writeText", { root: "user", path: notesPath(c), text: value }); c.notes = value; });
   }
 });
 
