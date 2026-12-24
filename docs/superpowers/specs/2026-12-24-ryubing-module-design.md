@@ -22,7 +22,7 @@ Everything marked *(our call)* can still change. Not approved yet.
 - **Otherwise:** per game. Ryujinx and Ryubing number their save folders, and the number for a game differs per computer. `ExtraData0` in each folder says which game and which user it belongs to. Yuzu and similar use the id of the game as the folder name.
 - Ryubing has to be closed. The save that's replaced goes to `save-backups` first, the copy is checked, and only then it takes its place. If something fails, the old one is put back.
 - More than one user in the old emulator? Then you choose which one.
-- **Never started in Ryubing:** the module asks, per game: "Start it once now", "Later", or "Leave it out". After you close the game, its save goes in. The module never writes in Ryubing's list of saves (`imkvdb.arc`) itself. *(our call: a mistake there can break other saves, and it can't be tested here)*
+- **Never started in Ryubing:** the module asks, per game: "Start it once now", "Later", or "Leave it out". After you close the game, its save goes in. Opening the game's save folder from Ryubing's own menu also makes the place, without starting the game. The module never writes in Ryubing's list of saves (`imkvdb.arc`) itself. *(our call: a mistake there can break other saves, and it can't be tested here)*
 
 ## Settings
 
