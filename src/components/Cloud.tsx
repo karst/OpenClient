@@ -5,6 +5,7 @@ import { api, type Backup, type State } from "../api";
 import { playtime } from "../format";
 import { attempt, toast, useStore } from "../state/store";
 import { addLocation } from "./Folders";
+import { locate } from "./OwnApp";
 import { Btn, Choice, Dialog, Row, size, Toggle } from "./ui";
 
 type Game = NonNullable<Backup["games"]>[number];
@@ -38,7 +39,15 @@ export function CloudList({ folder, first, connected, onClose }: { folder: strin
       if (missing.length) await api.cloudWant(missing);
       if (!linked) { await api.backupSet(folder); setLinked(true); } else if (missing.length) await api.backupNow();
     } catch (e) { toast(String(e), true); return setJob(""); }
+    const later: string[] = [];
     for (const [i, a] of chosen.entries()) {
+      // Not from a Git site. Use the copy of the whole program if there is one, or ask where it is.
+      if (a.own) {
+        setJob(`Setting up ${a.name}...`);
+        if (a.program != null) await api.programGet(a.id, where[a.id] ?? data.libraryDefault).catch((e) => failed.push(`${a.name}: ${e}`));
+        else if (!(await locate(a, data.os))) later.push(a.name);
+        continue;
+      }
       setJob(`Installing ${a.name} (${i + 1} of ${chosen.length})...`);
       await api.install(a.id, where[a.id] ?? data.libraryDefault).catch((e) => failed.push(`${a.name}: ${e}`));
     }
@@ -47,6 +56,7 @@ export function CloudList({ folder, first, connected, onClose }: { folder: strin
     setApps([]);
     setGames([]);
     if (failed.length) toast(failed.join("\n"), true);
+    else if (later.length) toast(`Open ${later.join(" and ")} on your main page to say where the program is.`);
     else toast(picked.length ? "Your games are downloading. The icon next to the gear shows how far it is" : chosen.length ? "Your apps are here" : "Your backup is connected");
     // An app that just arrived may have games in the cloud too. Then stay, so you can choose those.
     const now = failed.length || chosen.some((a) => all.some((g) => g.box === a.id)) ? await refresh() : null;
@@ -65,9 +75,9 @@ export function CloudList({ folder, first, connected, onClose }: { folder: strin
       {!!list.length && <h3 className="font-bold">Apps</h3>}
       <div>
         {list.map((a, i) => (
-          <Row key={a.id} title={a.name} hint={`${playtime(a.playtime)}, ${a.saves ? `${a.saves} save files (${size(a.size)})` : "no saves"}`}>
+          <Row key={a.id} title={a.name} hint={`${a.own ? (a.program != null ? `Your own app, ${size(a.program)}. ` : "Your own app. It isn't in the cloud, so you choose where it is on this computer. ") : ""}${playtime(a.playtime)}, ${a.saves ? `${a.saves} save files (${size(a.size)})` : "no saves"}`}>
             {box(a.id)?.installed ? <span className="text-dim">Already installed</span> : <>
-              {apps.includes(a.id) && data.libraries.length > 1 && <Choice title={`Where should ${a.name} go?`} value={where[a.id] ?? data.libraryDefault} options={data.libraries.map((l) => ({ id: l.id, name: l.path }))} onPick={(id) => setWhere((w) => ({ ...w, [a.id]: id }))} />}
+              {apps.includes(a.id) && (!a.own || a.program != null) && data.libraries.length > 1 && <Choice title={`Where should ${a.name} go?`} value={where[a.id] ?? data.libraryDefault} options={data.libraries.map((l) => ({ id: l.id, name: l.path }))} onPick={(id) => setWhere((w) => ({ ...w, [a.id]: id }))} />}
               <Toggle first={i === 0} label={`Download ${a.name}`} on={apps.includes(a.id)} onChange={(on) => !job && setApps((x) => flip(x, a.id, on))} />
             </>}
           </Row>

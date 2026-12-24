@@ -10,3 +10,15 @@ export function when(time: number | null, now = Date.now()): string {
   const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(time * 1000).setHours(0, 0, 0, 0)) / 86400000);
   return days <= 0 ? "Today" : days === 1 ? "Yesterday" : days < 7 ? `${days} days ago` : new Date(time * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 }
+
+/** A name for a program, from its path. Many games just call theirs "game" or "start", so then the folder says more. */
+export function programName(path: string) {
+  const parts = path.split(/[\\/]/).filter(Boolean);
+  const clean = (s: string) => s.replace(/\.(exe|bat|cmd|sh|app|appimage|x86_64|x86)$/i, "").replace(/[-_ ](v?\d+(\.\d+)+|x64|x86_64|win64|win32|linux|setup|portable)\b.*$/i, "").replace(/[_-]+/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").trim();
+  let name = "";
+  for (let i = parts.length - 1; i >= Math.max(parts.length - 4, 0); i--) {
+    name = clean(parts[i]);
+    if (name && !/^(game|start|run|launch|launcher|play|main|app|bin|x64|x86|win64|win32|binaries|build|release|client)$/i.test(name)) return name;
+  }
+  return clean(parts[parts.length - 1] ?? "");
+}

@@ -5,9 +5,11 @@ import { Layer } from "../input/input";
 import { attempt, toast, useStore } from "../state/store";
 import { BackupTab } from "./Backup";
 import { StorageTab } from "./Folders";
+import { AddOwn } from "./OwnApp";
+import { RemoveRepo } from "./RemoveRepo";
 import { PickShelf } from "./Shelf";
 import { ModuleBrowser, ModulesTab } from "./Modules";
-import { Btn, Choice, Confirm, fileName, Row, size, TextField, Toggle } from "./ui";
+import { Btn, Choice, fileName, Row, size, TextField, Toggle } from "./ui";
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return <section className="mt-7"><h3 className="mb-2 text-lg font-bold">{title}</h3>{children}</section>;
@@ -126,7 +128,8 @@ export function RepoDrawer({ onClose, start }: { onClose: () => void; start: Gea
   const step = (n: number) => setTab(names[(names.indexOf(tab) + n + names.length) % names.length]);
   const [job, setJob] = useState(""), [remove, setRemove] = useState<Repo | null>(null);
   const updates = data.boxes.filter((b) => b.has_update);
-  const [browse, setBrowse] = useState<string | null>(null);
+  const [browse, setBrowse] = useState<string | null>(null); // "" = everything, starting with the apps
+  const own = data.repos.filter((r) => r.mode === "local"), repos = data.repos.filter((r) => r.mode !== "local");
   const run = async (name: string, work: () => Promise<string[]>, done: string) => {
     setJob(name);
     const problems = await attempt(work());
@@ -142,7 +145,11 @@ export function RepoDrawer({ onClose, start }: { onClose: () => void; start: Gea
         </div>
         {tab !== "repos" && <div className="pt-5">{tab === "modules" ? <ModulesTab data={data} /> : tab === "storage" ? <StorageTab data={data} /> : tab === "backup" ? <BackupTab data={data} /> : tab === "sound" ? <SoundTab data={data} /> : <AppTab data={data} />}</div>}
         {tab === "repos" && <>
-        <Section title="Add from a Git site"><AddRepo browse={setBrowse} /></Section>
+        <Section title="Add from a Git site"><AddRepo browse={setBrowse} /><Btn className="mt-3" onClick={() => setBrowse("")}>Search for apps and games</Btn></Section>
+        <Section title="Your own apps">
+          <AddOwn data={data} />
+          {own.map((r) => <Row key={r.id} title={r.title} hint={<span className="break-all">{data.boxes.find((b) => b.id === r.id)?.program ?? (data.boxes.find((b) => b.id === r.id)?.installed ? "A copy from your backup" : "Not on this computer yet")}</span>}><Btn onClick={() => setRemove(r)}>Remove</Btn></Row>)}
+        </Section>
 
         <Section title="Updates">
           <Row title={updates.length ? `${updates.length} update${updates.length > 1 ? "s" : ""} ready` : "Everything is up to date"}
@@ -154,14 +161,14 @@ export function RepoDrawer({ onClose, start }: { onClose: () => void; start: Gea
         </Section>
 
         <Section title="Your repositories">
-          {data.repos.length === 0 && <p className="text-dim">None yet. Add your first one above.</p>}
+          {repos.length === 0 && <p className="text-dim">None yet. Add your first one above.</p>}
           {data.boxes.filter((b) => b.source && b.id !== b.repo_id).map((b) => (
             // Apps that came with a side repo. They're ordinary repos too, so they belong in this list.
             <Row key={b.id} title={b.name} hint={<>{place(b.source!)}<span className="block">{b.module ? "With a module from" : "From"} {data.repos.find((r) => r.id === b.repo_id)?.title}</span></>}>
               <Btn disabled={!!job} onClick={() => run(b.id, () => api.check(b.repo_id), `Refreshed ${b.name}`)}>{job === b.id ? "Refreshing..." : "Refresh"}</Btn>
             </Row>
           ))}
-          {data.repos.map((r) => (
+          {repos.map((r) => (
             <Row key={r.id} title={r.title} hint={<>{place(fullName(r))}{r.error && <span className="block text-bad">{r.error}</span>}</>}>
               <Btn disabled={!!job} onClick={() => run(r.id, () => api.check(r.id), `Refreshed ${r.title}`)}>{job === r.id ? "Refreshing..." : "Refresh"}</Btn>
               {r.entries.length + r.apps.length > 0 && <Btn onClick={() => setBrowse(r.id)}>Browse</Btn>}
@@ -176,14 +183,8 @@ export function RepoDrawer({ onClose, start }: { onClose: () => void; start: Gea
         </Section>
         </>}
       </Layer>
-      {browse !== null && <ModuleBrowser data={data} repo={browse} onClose={() => setBrowse(null)} />}
-      {remove && (
-        <Confirm title={`Remove ${remove.title}?`} yes={remove.mode === "manifest" ? "Remove" : "Remove and delete"} onClose={() => setRemove(null)} onYes={async () => { if ((await attempt(api.removeRepo(remove.id))) !== undefined) toast(`Removed ${remove.title}`); }}>
-          {remove.mode === "manifest"
-            ? <p>Its modules and their tiles go away. Apps you installed from it stay, with their saves, as normal repositories.</p>
-            : <p>This deletes the app, its artwork and the saves it keeps in its own folder. {data.backup.folder ? "Your backup keeps a copy of those saves." : "It can't be undone."}</p>}
-        </Confirm>
-      )}
+      {browse !== null && <ModuleBrowser data={data} repo={browse || undefined} apps={!browse} onClose={() => setBrowse(null)} />}
+      {remove && <RemoveRepo {...remove} onClose={() => setRemove(null)} />}
     </div>
   );
 }

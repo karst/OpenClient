@@ -1,6 +1,6 @@
 // The Modules tab in the settings: everything about turning modules on and off, in one place.
 import { useState, type ReactNode } from "react";
-import { api, fullName, standalone, type Box, type State, type Suggested } from "../api";
+import { api, fullName, place, site, standalone, type Box, type Hit, type State, type Suggested } from "../api";
 import { Blocks, Secret } from "../modules/Blocks";
 import { attempt, set, toast, useStore } from "../state/store";
 import { ModuleSettings } from "./SettingsTab";
@@ -16,8 +16,8 @@ export function ModulesTab({ data }: { data: State }) {
   const offers = data.repos.flatMap((x) => x.entries), more = offers.filter((e) => e.here && !data.boxes.some((b) => b.id === e.id)).length, apps = data.repos.flatMap((x) => x.apps).filter((a) => a.here && !hasApp(data, a)).length;
   return (
     <>
-      <Row title="Module browser" hint={!data.repos.some(offersAny) ? "Add a repository with modules first, under Repositories" : more + apps ? `${more} more modules, and ${apps} apps and games` : "You have them all"}>
-        <Btn kind={list.length ? "" : "main"} disabled={!data.repos.some(offersAny)} onClick={() => setBrowse(true)}>Browse</Btn>
+      <Row title="App and module browser" hint={!data.repos.some(offersAny) ? "Search for apps and games on Git sites. For modules, first add a repository that has them, under Repositories" : more + apps ? `${more} more modules, and ${apps} apps and games` : "You have them all"}>
+        <Btn kind={list.length ? "" : "main"} onClick={() => setBrowse(true)}>Browse</Btn>
       </Row>
       {!list.length && <p className="mt-3 text-dim">No modules yet. They add things like mods, downloads or sounds.</p>}
       {list.map((b) => {
@@ -47,24 +47,41 @@ const hasSettings = (b: Box) => !!b.secrets?.length || Object.keys((b.module!.de
 
 const offersAny = (r: State["repos"][number]) => r.entries.length + r.apps.length > 0;
 /** Do you have this repo already, by itself or through a module? */
-const hasApp = (data: State, a: Suggested) => {
+const hasApp = (data: State, a: Pick<Suggested, "repo">) => {
   const name = a.repo.toLowerCase();
   return data.repos.some((r) => fullName(r).toLowerCase() === name) || data.boxes.some((b) => !b.pinned_tag && b.source?.toLowerCase() === name);
 };
 
 /** Everything your side repos offer. You pick what you want, the rest stays out of the way. */
-export function ModuleBrowser({ data, repo, onClose }: { data: State; repo?: string; onClose: () => void }) {
+export function ModuleBrowser({ data, repo, apps, onClose }: { data: State; repo?: string; /** Start with the apps. */ apps?: boolean; onClose: () => void }) {
   const [busy, setBusy] = useState(""), [fresh, setFresh] = useState(""), [remove, setRemove] = useState("");
   const all = data.repos.filter((r) => offersAny(r) && (!repo || r.id === repo));
   // Worked out every time, because right after adding a repo its list may still be on its way.
-  const [picked, setKind] = useState<"entries" | "apps" | null>(null), [query, setQuery] = useState("");
-  const kind = picked ?? (all.some((r) => r.entries.length) || !all.length ? "entries" : "apps");
-  const both = all.some((r) => r.entries.length) && all.some((r) => r.apps.length), q = query.trim().toLowerCase();
+  const [picked, setKind] = useState<"entries" | "apps" | null>(apps ? "apps" : null), [query, setQuery] = useState("");
+  const kind = picked ?? (all.some((r) => r.entries.length) || (repo && !all.length) ? "entries" : "apps");
+  const sites = !repo && kind === "apps"; // not for one repo: that only shows its own list
+  const both = all.some((r) => r.entries.length) && (!repo || all.some((r) => r.apps.length)), q = query.trim().toLowerCase();
   const match = (x: { name: string; author: string; about: string }) => !q || `${x.name} ${x.author} ${x.about}`.toLowerCase().includes(q);
   const count = all.reduce((n, r) => n + r[kind].length, 0), repos = all.filter((r) => r[kind].some(match));
   const addApp = async (a: Suggested) => {
     setBusy(a.repo);
     if (await attempt(api.add(a.repo, undefined, a.name).then(() => true))) toast(`Added ${a.name}. You can install it from your main page.`);
+    setBusy("");
+  };
+  const [found, setFound] = useState<{ for: string; hits: Hit[]; problems: string[] } | null>(null), [looking, setLooking] = useState(false);
+  const search = async () => {
+    if (looking || q.length < 2) return;
+    setLooking(true);
+    const r = await attempt(api.searchSites(q));
+    if (r) setFound({ for: q, ...r });
+    setLooking(false);
+  };
+  // Nobody checked these, so first look if there's something in it for this computer.
+  const addHit = async (h: Hit) => {
+    setBusy(h.repo);
+    const p = await attempt(api.preview(h.repo));
+    if (p?.mode === "bare" && !p.suggested) toast(`${h.name} has no download that seems made for this computer. To choose one yourself, paste its link under Repositories.`, true);
+    else if (p && (await attempt(api.add(h.repo).then(() => true)))) toast(`Added ${h.name}. You can install it from your main page.`);
     setBusy("");
   };
   const box = (id: string) => data.boxes.find((b) => b.id === id);
@@ -75,19 +92,20 @@ export function ModuleBrowser({ data, repo, onClose }: { data: State; repo?: str
   };
   const ask = box(fresh), gone = box(remove);
   return (
-    <Dialog wide title={all.length === 1 ? all[0].title : "Module browser"} onClose={onClose} foot={<Btn onClick={onClose}>Close</Btn>}>
-      {(both || count > 8) && (
+    <Dialog wide title={repo && all.length === 1 ? all[0].title : "App and module browser"} onClose={onClose} foot={<Btn onClick={onClose}>Close</Btn>}>
+      {(both || count > 8 || sites) && (
         <div className="flex flex-wrap items-center gap-2">
           {both && <div role="tablist" className="flex gap-1">{([["entries", "Modules"], ["apps", "Apps and games"]] as const).map(([k, t]) => <button key={k} data-f type="button" role="tab" aria-selected={k === kind} onClick={() => setKind(k)} className={`rounded-full px-3.5 py-1.5 text-sm font-bold ${k === kind ? "bg-ink text-bg" : "text-dim focus:text-ink"}`}>{t}</button>)}</div>}
-          {count > 8 && <input data-f className="field ml-auto max-w-64" placeholder="Search" aria-label="Search this list" value={query} spellCheck={false} onChange={(e) => setQuery(e.target.value)} />}
+          {(count > 8 || sites) && <input data-f data-first={sites || undefined} className="field ml-auto max-w-64" placeholder={sites ? "Search, then press Enter" : "Search"} aria-label="Search" value={query} spellCheck={false} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => e.key === "Enter" && sites && search()} />}
+          {sites && <Btn disabled={looking || q.length < 2} onClick={search}>{looking ? "Searching..." : "Search Git sites"}</Btn>}
         </div>
       )}
-      {!repos.length && <p className="text-dim">{q ? `Nothing matches "${query}".` : "Loading the list..."}</p>}
+      {!repos.length && !sites && <p className="text-dim">{q ? `Nothing matches "${query}".` : "Loading the list..."}</p>}
       {repos.map((r) => (
         <div key={r.id}>
-          {all.length > 1 && <h3 className="mt-2 mb-1 font-bold text-accent">{r.title}</h3>}
+          {(all.length > 1 || sites) && <h3 className="mt-2 mb-1 font-bold text-accent">{r.title}</h3>}
           {kind === "apps" && r.apps.filter(match).map((a) => (
-            <Line key={a.repo} {...a}>
+            <Line key={a.repo} {...a} from={site(a.repo)}>
               {hasApp(data, a) ? <span className="text-sm text-dim">Added</span>
                 : <Btn kind="main" disabled={!!busy} aria-label={`Add ${a.name}`} onClick={() => addApp(a)}>{busy === a.repo ? "Adding..." : "Add"}</Btn>}
             </Line>
@@ -100,6 +118,19 @@ export function ModuleBrowser({ data, repo, onClose }: { data: State; repo?: str
           ))}
         </div>
       ))}
+      {sites && (
+        <div>
+          <h3 className="mt-2 mb-1 font-bold text-accent">From Git sites</h3>
+          <p className="text-sm text-dim">{!found ? "Searches GitLab, Codeberg, and other sites that you already have an app from." : found.hits.length ? `Projects with downloads for "${found.for}". Nobody picked these for you, so look at a project's page before you add it.` : `No projects with downloads found for "${found.for}".`}</p>
+          {found?.problems.map((p) => <p key={p} className="mt-1 text-sm text-warn">{p}</p>)}
+          {found?.hits.map((h) => (
+            <Line key={h.repo} {...h} here from={`${site(h.repo)}${h.stars ? `, ★ ${h.stars}` : ""}`}>
+              <Btn aria-label={`Open the page of ${h.name}`} title={place(h.repo)} onClick={() => attempt(api.openPage(h.repo))}>Page</Btn>
+              {hasApp(data, h) ? <span className="text-sm text-dim">Added</span> : <Btn kind="main" disabled={!!busy} aria-label={`Add ${h.name}`} onClick={() => addHit(h)}>{busy === h.repo ? "Adding..." : "Add"}</Btn>}
+            </Line>
+          ))}
+        </div>
+      )}
       {/* A new module only stays if you allow what it asks for. */}
       {ask?.module && !ask.module.enabled && <Review box={ask} onClose={() => setFresh("")} onNo={() => attempt(api.unpickModule(ask.id))} />}
       {gone && <RemoveModule box={gone} onClose={() => setRemove("")} />}
@@ -107,11 +138,11 @@ export function ModuleBrowser({ data, repo, onClose }: { data: State; repo?: str
   );
 }
 
-function Line({ name, author, about, here, children }: { name: string; author: string; about: string; here: boolean; children: ReactNode }) {
+function Line({ name, author, about, here, from, children }: { name: string; author: string; about: string; here: boolean; from?: string; children: ReactNode }) {
   return (
     <div className="flex items-center gap-4 border-b border-line py-3 last:border-0">
       <div className="min-w-0 flex-1">
-        <div><b className="text-lg">{name}</b> <b className="text-sm text-dim">by {author}</b></div>
+        <div><b className="text-lg">{name}</b> <b className="text-sm text-dim">by {author}</b>{from && <span className="ml-2 text-sm text-dim">{from}</span>}</div>
         <div className="text-sm break-words text-dim">{about}</div>
       </div>
       {here ? children : <span className="text-sm text-dim">Not for this system</span>}

@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
-import { api, type Box, type Item, type Settings } from "../api";
+import { api, isOwn, type Box, type Item, type Settings } from "../api";
 import { fields } from "../modules/ui";
 import { attempt, toast, useStore } from "../state/store";
 import { pickFolder } from "./Folders";
+import { OwnProgram, WholeProgram } from "./OwnApp";
+import { RemoveRepo } from "./RemoveRepo";
 import { PickShelf } from "./Shelf";
 import { Btn, Choice, Confirm, Dialog, fileName, Row, size, TextField, Toggle } from "./ui";
 
@@ -69,7 +71,7 @@ function Saves({ box }: { box: Box }) {
     <>
       <Row title="Back up saves" hint={data!.backup.folder ? "You choose what. New things are added by themselves, and large ones ask first" : "Starts once you choose a backup folder in the Gear menu"}>{!box.no_backup && <Btn onClick={() => setChoose(true)}>Choose what</Btn>}<Toggle label="Back up saves" on={!box.no_backup} onChange={(on) => attempt(api.edit(box.id, { no_backup: !on }))} /></Row>
       {!box.no_backup && (
-        <Row title="Save folders" hint={[...new Set(box.save_folders)].map((f) => <span key={f} className="block break-all">{f}</span>)}>
+        <Row title="Save folders" hint={box.save_folders.length || !isOwn(box) ? [...new Set(box.save_folders)].map((f) => <span key={f} className="block break-all">{f}</span>) : "None yet. Add the folder where it keeps its saves, or they won't be backed up"}>
           {own.map(([name, where]) => <Btn key={name} onClick={() => remove(name)} title={where[os]}>Remove {name}{where[os] ? "" : " (not set on this computer)"}</Btn>)}
           <Btn onClick={add}>Add a folder</Btn>
         </Row>
@@ -97,7 +99,7 @@ function Layout({ box }: { box: Box }) {
 export function SettingsTab({ box }: { box: Box }) {
   const s = box.settings, libs = useStore().data!.libraries;
   const [wipe, setWipe] = useState(false);
-  const [opt, setOpt] = useState<Awaited<ReturnType<typeof api.launchOptions>> | null>(null), [ask, setAsk] = useState<"rollback" | "uninstall" | null>(null);
+  const [opt, setOpt] = useState<Awaited<ReturnType<typeof api.launchOptions>> | null>(null), [ask, setAsk] = useState<"rollback" | "uninstall" | "remove" | null>(null);
   useEffect(() => { attempt(api.launchOptions(box.id)).then((o) => o && setOpt(o)); }, [box.id, box.installed?.version]);
   const save = (patch: Partial<Settings>) => attempt(api.edit(box.id, { settings: { ...s, ...patch } }));
   const saveEnv = (text: string) => {
@@ -111,6 +113,18 @@ export function SettingsTab({ box }: { box: Box }) {
     <Layout box={box} />
     <Row title="On your main page" hint="A tile that a module added. Removing it changes nothing in the app itself."><Btn onClick={() => attempt(api.removeShortcut(box.id))}>Remove from main page</Btn></Row>
   </>;
+  const runner = opt && opt.runners.length > 1 && (
+    <Row title="Runner" hint="Native is for apps made for this system. Use Proton or Wine for Windows apps.">
+      <Choice title="How should it run?" value={s.runner} options={opt.runners} onPick={(runner) => save({ runner })} />
+    </Row>
+  );
+  const start = <>
+    <Row title="Launch arguments" hint={isOwn(box) ? "Extra options for the program" : "Extra options for the program. {data} becomes the app's own folder"}><TextField label="Launch arguments" value={s.args} placeholder="--fullscreen" onSave={(args) => save({ args })} /></Row>
+    <Row title="Environment variables" hint="One per line"><TextField multiline label="Environment variables" value={Object.entries(s.env).map(([k, v]) => `${k}=${v}`).join("\n")} placeholder="NAME=value" onSave={saveEnv} /></Row>
+    <Row title="Working folder" hint="Empty means the program's own folder"><TextField label="Working folder" value={s.cwd} onSave={(cwd) => save({ cwd })} /></Row>
+    <Layout box={box} />
+  </>;
+  if (isOwn(box)) return <>{shelf}<OwnProgram box={box} />{runner}<Saves box={box} /><WholeProgram box={box} />{start}<Row title="Remove" hint="Takes it off your main page. A program that you added stays on your computer"><Btn disabled={box.running || box.busy} onClick={() => setAsk("remove")}>Remove</Btn></Row>{ask === "remove" && <RemoveRepo id={box.repo_id} title={box.name} mode="local" onClose={() => setAsk(null)} />}</>;
   if (!box.source) return <p className="text-dim">This box has nothing to install, so there is nothing to set up here.</p>;
   return (
     <>
@@ -126,15 +140,8 @@ export function SettingsTab({ box }: { box: Box }) {
       <Row title="Program" hint="What starts when you press Launch">
         <Choice title="Which program should start?" value={s.executable ?? box.installed?.executable ?? ""} options={(opt?.executables ?? []).map((x) => ({ id: x, name: x }))} onPick={(executable) => save({ executable })} />
       </Row>
-      {opt && opt.runners.length > 1 && (
-        <Row title="Runner" hint="Native is for apps made for this system. Use Proton or Wine for Windows apps.">
-          <Choice title="How should it run?" value={s.runner} options={opt.runners} onPick={(runner) => save({ runner })} />
-        </Row>
-      )}
-      <Row title="Launch arguments" hint="Extra options for the program. {data} becomes the app's own folder"><TextField label="Launch arguments" value={s.args} placeholder="--fullscreen" onSave={(args) => save({ args })} /></Row>
-      <Row title="Environment variables" hint="One per line"><TextField multiline label="Environment variables" value={Object.entries(s.env).map(([k, v]) => `${k}=${v}`).join("\n")} placeholder="NAME=value" onSave={saveEnv} /></Row>
-      <Row title="Working folder" hint="Empty means the program's own folder"><TextField label="Working folder" value={s.cwd} onSave={(cwd) => save({ cwd })} /></Row>
-      <Layout box={box} />
+      {runner}
+      {start}
       <OwnFolder box={box} />
       <Saves box={box} />
       {box.previous && <Row title="Other version" hint={`${box.previous.version} is kept on this computer`}><Btn disabled={box.busy || box.running} onClick={() => setAsk("rollback")}>Switch to {box.previous.version}</Btn></Row>}

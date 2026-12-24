@@ -30,6 +30,10 @@ export type Box = {
   favorite: boolean; added_at: number; last_played: number | null;
   settings: Settings; appearance: Appearance; artwork: Partial<Record<ArtKind, string>>; module: ModuleInfo | null;
   has_update: boolean; busy: boolean; running: boolean;
+  /** Only for a program that you added yourself (kind "own"): its full path. null = not here yet, or it's a copy from the backup. */
+  program: string | null; keeps_program: number | null;
+  /** system -> the copy of the whole program in the backup. No device = it's gone. */
+  programs: Record<string, { time: number; value: { device: string; by: string; size: number } }>;
   /** Where it goes on the main page. null = nobody knows, so we ask. */
   on_shelf: ShelfId | null;
 };
@@ -40,6 +44,11 @@ export const place = (repo: string) => (repo.includes("://") ? repo.split("://")
 export const site = (repo: string) => place(repo).split("/")[0];
 /** How a repo is written everywhere: as above, with the version it stays on. */
 export const fullName = (r: Pick<Repo, "host" | "owner" | "name" | "git_ref">) => `${r.host ? `https://${r.host}/` : ""}${r.owner}/${r.name}${r.git_ref ? `@${r.git_ref}` : ""}`;
+/** Did you add this program yourself, from this computer? */
+export const isOwn = (b: Box) => b.kind === "own";
+export type ProgramInfo = { keeps: boolean; backup: boolean; size?: number; files?: number; folder?: string; problem?: string; copy?: { by: string; mine: boolean; size: number; time: number; there: boolean } };
+/** A project found on a Git site. `repo` is the whole link. */
+export type Hit = { repo: string; name: string; author: string; about: string; stars: number };
 export type Repo = { id: string; /** null = GitHub */ host: string | null; owner: string; name: string; git_ref: string | null; mode: string; title: string; error: string | null; entries: Offered[]; apps: Suggested[] };
 /** Another repo that a side repo suggests. */
 export type Suggested = { repo: string; name: string; author: string; about: string; here: boolean };
@@ -61,7 +70,7 @@ export type State = { boxes: Box[]; repos: Repo[]; os: string; keys: { sgdb: boo
 type SyncStatus = { time: number; error?: string; up?: number; down?: number; conflicts?: string[]; waiting?: number; lost?: string[]; skipped?: string[]; ask?: Ask[] };
 export type Item = { id: string; title: string; size: number; files: number; on: boolean | null };
 export type Ask = { box: string; name: string; item: Item };
-export type Backup = { found: boolean; repos?: number; apps?: { id: string; name: string; playtime: number; installed: boolean; saves: number; size: number }[]; devices?: { name: string; os: string; time: number }[];
+export type Backup = { found: boolean; repos?: number; apps?: { id: string; name: string; playtime: number; installed: boolean; /** A program that isn't from a Git site. */ own: boolean; /** Size of the copy for this system, if there is one. */ program: number | null; saves: number; size: number }[]; devices?: { name: string; os: string; time: number }[];
   /** Your own games in the backup, and per app what has to happen before they can come here. */
   games?: { box: string; path: string; size: number }[]; needs?: Record<string, { need: "" | "app" | "module" | "folder"; here: string[] }> };
 export type Preview =
@@ -87,6 +96,14 @@ export const api = {
   setCheckOnStart: (on: boolean) => invoke<void>("set_check_on_start", { on }),
   setKey: (which: "sgdb" | "github", value: string) => invoke<string>("set_key", { which, value }),
   preview: (input: string) => invoke<Preview>("preview_repo", { input }),
+  searchSites: (query: string) => invoke<{ hits: Hit[]; problems: string[] }>("search_sites", { query }),
+  ownAdd: (path: string, name: string, shelf: ShelfId, saves: string | null) => invoke<string>("own_add", { path, name, shelf, saves }),
+  ownLocate: (id: string, path: string) => invoke<void>("own_locate", { id, path }),
+  programInfo: (id: string) => invoke<ProgramInfo>("program_info", { id }),
+  programFolder: (id: string, path: string) => invoke<void>("program_folder", { id, path }),
+  programKeep: (id: string, on: boolean) => invoke<void>("program_keep", { id, on }),
+  programSave: (id: string) => invoke<void>("program_save", { id }),
+  programGet: (id: string, library?: string) => invoke<void>("program_get", { id, library }),
   openPage: (input: string) => invoke<void>("open_page", { input }),
   add: (input: string, asset?: string, name?: string, shelf?: ShelfId) => invoke<void>("add_repo", { input, asset, name, shelf }),
   pickModule: (repo: string, id: string) => invoke<void>("pick_module", { repo, id }),

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, origin, fileUrl, type Box } from "../api";
+import { api, isOwn, origin, fileUrl, type Box } from "../api";
 import { Layer, type Action } from "../input/input";
 import { Blocks } from "../modules/Blocks";
 import { tell } from "../modules/ModuleHost";
@@ -8,6 +8,7 @@ import { playtime, when } from "../format";
 import { play } from "../sound";
 import { AppearanceTab } from "./Appearance";
 import { InstallWhere } from "./Folders";
+import { copyOf, locate } from "./OwnApp";
 import { SettingsTab } from "./SettingsTab";
 import { Btn, Confirm, Pad } from "./ui";
 
@@ -24,6 +25,12 @@ function Overview({ box }: { box: Box }) {
           <dt className="text-dim">Installed</dt><dd>{box.installed?.version ?? "No"}</dd>
           <dt className="text-dim">Newest</dt><dd>{box.latest?.tag ?? "No releases found"}{box.prerelease && <span className="text-dim"> (develop versions are on)</span>}{box.skipped && box.skipped === box.latest?.tag && <span className="text-dim"> (skipped, because you went back from it)</span>}</dd>
           {box.installed && <><dt className="text-dim">SHA-256</dt><dd className="text-sm break-all">{box.installed.sha256} <span className="text-dim">{box.installed.verified ? "(matches the published hash)" : "(the project publishes no hash to compare with)"}</span></dd></>}
+        </dl>
+      )}
+      {isOwn(box) && (
+        <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5">
+          <dt className="text-dim">Source</dt><dd>Added by you</dd>
+          <dt className="text-dim">Program</dt><dd className="break-all">{box.program ?? (box.installed ? `A copy from your backup, in ${box.folder}` : "Not on this computer yet")}</dd>
         </dl>
       )}
       <Btn className="mt-4" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Hide log" : "Show log"}</Btn>
@@ -69,12 +76,14 @@ export function BoxModal({ box, start, onClose }: { box: Box; start: string; onC
     if (await attempt(api.openLayout(box.id).then(() => true))) toast(`Opening ${box.name} in Steam. Nothing to see? In Steam's library, open ${box.name} and press the controller icon.`);
     setAsking(false);
   };
+  const mine = isOwn(box), copy = mine && copyOf(box, data!.os), plays = !!box.source || !!box.shortcut || mine;
   const install = () => (data!.libraries.length > 1 ? setWhere(true) : attempt(api.install(box.id)));
   const primary: { label: string; kind: "main" | "play" | ""; run?: () => void } =
     box.busy ? { label: p?.stage ? `${p.stage}${p.stage === "Downloading" ? ` ${pct}%` : "..."}` : "Working...", kind: "" }
     : box.running ? { label: "Running", kind: "" }
     : starting ? { label: box.installed || box.shortcut ? "Starting..." : "Checking...", kind: "" }
     : box.shortcut ? (parent?.installed ? { label: "Launch", kind: "play", run: () => launch(false) } : parent?.busy ? { label: `Installing ${parent.name}...`, kind: "" } : { label: `Install ${parent?.name ?? "its app"}`, kind: "main", run: () => { if (parent) set({ install: parent.id }); } })
+    : mine && !box.installed ? (copy ? { label: "Get it from your backup", kind: "main", run: () => attempt(api.programGet(box.id)) } : { label: "Choose the program", kind: "main", run: () => void locate(box, data!.os) })
     // Not knowing any version is something else than having none for this computer. Usually the check failed.
     : !box.installed && !box.latest ? { label: "Look for a download", kind: "main", run: look }
     : !box.installed ? { label: box.file ? "Install" : "No download for this system", kind: box.file ? "main" : "", run: box.file ? install : undefined }
@@ -94,17 +103,18 @@ export function BoxModal({ box, start, onClose }: { box: Box; start: string; onC
           <div className="absolute inset-0 bg-linear-to-t from-panel to-panel/20" />
           <div className="relative">{inside ? <h2 className="text-4xl font-extrabold">{inside}<span className="ml-3 text-lg font-semibold text-dim">in {box.name}</span></h2> : box.artwork.logo ? <img src={fileUrl(box.artwork.logo)} alt={box.name} className="h-20 max-w-md object-contain object-left drop-shadow-lg" /> : <h2 className="text-4xl font-extrabold">{box.name}</h2>}</div>
           <div className="relative flex flex-wrap gap-3">
-            {(box.source || box.shortcut) && !inside && <Btn data-first kind={primary.kind} disabled={!primary.run} onClick={primary.run} className="min-w-44 !py-3 text-lg">{primary.label}</Btn>}
+            {plays && !inside && <Btn data-first kind={primary.kind} disabled={!primary.run} onClick={primary.run} className="min-w-44 !py-3 text-lg">{primary.label}</Btn>}
             {box.has_update && !box.busy && !box.running && !inside && <Btn onClick={() => launch(false)}>Launch {box.installed!.version}</Btn>}
             {data!.controller && data!.steam.found && (box.installed || parent?.installed) && !inside && <Btn disabled={asking} onClick={buttons} title="Choose its buttons in Steam" className="flex items-center gap-2"><Pad />{asking ? "Asking Steam..." : "Controller"}</Btn>}
             {!inside && <Btn onClick={() => attempt(api.edit(box.id, { favorite: !box.favorite }))}>{box.favorite ? "★ Favorite" : "☆ Add to favorites"}</Btn>}
-            {(box.source || box.shortcut) && !inside && (
+            {copy && !box.installed && !box.busy && <Btn onClick={() => locate(box, data!.os)}>It's already on this computer</Btn>}
+            {plays && !inside && (
               <dl className="ml-auto flex items-center gap-6 text-sm">
                 <div><dt className="text-xs font-bold tracking-wide text-dim uppercase">Play time</dt><dd className="font-semibold">{playtime(box.played)}</dd></div>
                 <div><dt className="text-xs font-bold tracking-wide text-dim uppercase">Last played</dt><dd className="font-semibold">{when(box.last_played)}</dd></div>
               </dl>
             )}
-            <Btn className={(box.source || box.shortcut) && !inside ? "" : "ml-auto"} onClick={onClose}>Close</Btn>
+            <Btn className={plays && !inside ? "" : "ml-auto"} onClick={onClose}>Close</Btn>
           </div>
           {box.copying.length > 0 && p?.stage && <p className="relative mb-2 text-sm text-dim">{p.stage} {pct}%{box.copying.length > 1 ? `, and ${box.copying.length - 1} more after this` : ""}</p>}
           <div className="relative h-1 rounded bg-line/60">{(box.busy || box.copying.length > 0) && <div className="h-full rounded bg-accent" style={{ width: `${pct}%` }} />}</div>
@@ -125,7 +135,7 @@ export function BoxModal({ box, start, onClose }: { box: Box; start: string; onC
       {where && <InstallWhere box={box} onClose={() => setWhere(false)} />}
       {trust && (
         <Confirm title={`Run ${parent?.name ?? box.name}?`} yes="Run it" onClose={() => setTrust(false)} onYes={() => launch(true)}>
-          <p>This program was downloaded from {origin(parent ?? box)}. It can do anything on this computer that you can. Only run it if you trust that project.</p>
+          <p>{mine ? "This program came out of your own backup." : `This program was downloaded from ${origin(parent ?? box)}.`} It can do anything on this computer that you can. Only run it if you trust {mine ? "it" : "that project"}.</p>
           <p>OpenClient asks this once per app.</p>
         </Confirm>
       )}
