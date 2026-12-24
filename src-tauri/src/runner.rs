@@ -102,10 +102,14 @@ pub fn inside(root: &Path, rel: &str) -> R<PathBuf> {
 
 pub fn launch(b: &AppBox, dir: &Path, extra_args: &[String]) -> R<Child> {
     let inst = b.installed.as_ref().ok_or("This app isn't installed yet.")?;
-    let rel = b.settings.executable.as_ref().or(inst.executable.as_ref())
+    // For your own programs only the place on this computer counts. The other setting may come from the backup.
+    let chosen = if b.is_own() { None } else { b.settings.executable.as_ref() };
+    let rel = chosen.or(inst.executable.as_ref())
         .ok_or("OpenClient couldn't find a program to start. Pick one in Settings > Program.")?;
-    let exe = inside(dir, rel)?;
-    crate::installer::make_executable(&exe);
+    let exe = match b.own_program() {
+        Some(p) => { crate::Core::own_there(b)?; crate::own::allow_start(&p); p }
+        None => { let p = inside(dir, rel)?; crate::installer::make_executable(&p); p }
+    };
 
     let runner = b.settings.runner.as_str();
     let mut cmd = match runner {

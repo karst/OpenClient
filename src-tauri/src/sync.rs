@@ -103,6 +103,8 @@ pub struct BoxEntry {
     pub modules: BTreeMap<String, Timed<String>>,
     /// Did you pick this one in the module browser? Time 0 = written by an older version, that doesn't say.
     pub picked: Timed<bool>,
+    /// system -> a copy of the whole program, see programs.rs
+    pub programs: BTreeMap<String, Timed<crate::model::ProgramCopy>>,
     /// For a tile that a module added. Empty = it was taken away.
     pub shortcut: Timed<Option<Shortcut>>,
 }
@@ -140,6 +142,7 @@ pub fn merge(files: &[DeviceFile]) -> DeviceFile {
             merge_map(&mut o.files, &b.files);
             merge_map(&mut o.fetched, &b.fetched);
             merge_map(&mut o.items, &b.items);
+            merge_map(&mut o.programs, &b.programs);
             merge_map(&mut o.modules, &b.modules);
             o.shortcut.merge(&b.shortcut);
             o.picked.merge(&b.picked);
@@ -352,7 +355,7 @@ pub fn glob(p: &str) -> Regex {
 }
 
 /// Programs, archives and game data. These aren't saves, and may be somebody's copyright.
-fn looks_like_content(name: &str) -> bool {
+pub fn looks_like_content(name: &str) -> bool {
     let ext = name.rsplit_once('.').map(|x| x.1.to_lowercase()).unwrap_or_default();
     ["exe", "dll", "so", "dylib", "jar", "msi", "bat", "cmd", "com", "scr", "ps1", "vbs", "sh", "desktop", "appimage", "zip", "7z", "rar", "tar", "gz", "xz",
      "iso", "bin", "cue", "chd", "img", "rom", "nes", "sfc", "smc", "gb", "gbc", "gba", "nds", "3ds", "cia", "z64", "n64", "v64", "gcm", "wbfs", "rvz", "xci", "nsp",

@@ -16,7 +16,7 @@ pub struct Repo {
     pub owner: String,
     pub name: String,
     pub git_ref: Option<String>,
-    /// "manifest" when the repo has an openclient-repo.json, otherwise "bare".
+    /// "manifest" when the repo has an openclient-repo.json, "local" for a program of your own, otherwise "bare".
     pub mode: String,
     pub title: String,
     pub error: Option<String>,
@@ -153,7 +153,7 @@ impl Default for Appearance {
 pub struct AppBox {
     pub id: String,
     pub repo_id: String,
-    /// "app", "integration" or "module".
+    /// "app", "integration", "module", or "own" for a program that you added yourself, see own.rs.
     pub kind: String,
     pub name: String,
     pub description: String,
@@ -224,8 +224,27 @@ pub struct AppBox {
     pub own_shelf: Option<String>,
     /// Set for a tile that a module added: it starts another box with extra options.
     pub shortcut: Option<Shortcut>,
+    /// Only for your own programs, on this computer: the folder of the whole program, if you chose another one than usual.
+    pub program_dir: Option<String>,
+    /// This computer keeps a copy of the whole program in the backup, since this moment. See programs.rs.
+    pub keeps_program: Option<i64>,
+    /// system -> the copy in the backup
+    pub programs: BTreeMap<String, Timed<ProgramCopy>>,
     /// When the settings last changed, so that sync knows which computer has the newest ones.
     pub changed_at: i64,
+}
+
+/// A whole program in the backup. No `device` = there was one, but it's gone.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProgramCopy {
+    pub device: String,
+    /// The name of that computer.
+    pub by: String,
+    pub size: u64,
+    pub sha: String,
+    /// Changes when the program itself changes.
+    pub print: String,
 }
 
 /// A file that a module downloaded. It can be downloaded again, so backups skip it.

@@ -33,7 +33,7 @@ pub fn check_permission_name(p: &str, def: &ModuleDef) -> R<()> {
     if ok { Ok(()) } else { Err(format!("openclient-repo.json: permission \"{p}\" is unknown, or what it refers to isn't declared.")) }
 }
 
-fn home() -> Option<PathBuf> {
+pub fn home() -> Option<PathBuf> {
     std::env::var_os(if OS == "windows" { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
 }
 

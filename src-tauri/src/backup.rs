@@ -82,10 +82,13 @@ impl Core {
         if !include.is_empty() { include.extend(by_hand.iter().map(|(re, _)| re.clone())); }
         let mut out = vec![];
         if b.installed.is_some() && app.is_dir() {
-            if !b.backup.skip_app_folder {
+            // Of a program that you added yourself, OpenClient can't tell which files are saves. You choose the folder.
+            if !b.backup.skip_app_folder && !b.is_own() {
                 let only = Some(installer::user_files(&app, &dir.list("current")).into_iter().collect());
                 out.push(Folder { key: "app".into(), root: app.clone(), include: vec![], exclude: exclude.clone(), only, items: vec![], by_hand: vec![], depth: 1 });
             }
+        }
+        if b.installed.is_some() && (b.is_own() || app.is_dir()) {
             // Proton gives each Windows game its own pretend user folder.
             let user = dir.0.join("proton-prefix/pfx/drive_c/users/steamuser");
             if user.is_dir() {
@@ -107,7 +110,8 @@ impl Core {
             }
         }
         for (name, per_os) in &b.save_dirs {
-            if let Some(root) = per_os.get(OS).and_then(|p| rpc::expand(p, &at)).and_then(save_root) {
+            // Without the program there's no {app} yet.
+            if let Some(root) = per_os.get(OS).filter(|p| b.installed.is_some() || !p.starts_with("{app}")).and_then(|p| rpc::expand(p, &at)).and_then(save_root) {
                 out.push(Folder { key: format!("own-{}", crate::repos::slug(name)), root, include: vec![], exclude: vec![], only: None, items: vec![], by_hand: vec![], depth: 1 });
             }
         }
@@ -169,6 +173,7 @@ impl Core {
         }
         self.db.set_setting("last_sync", &status.to_string())?;
         self.changed();
+        if result.is_ok() { let me = self.clone(); std::thread::spawn(move || me.programs_update()); }
         result
     }
 
@@ -244,7 +249,11 @@ impl Core {
             }
             let mut added = false;
             for (id, r) in todo.add {
-                match self.add(&r.input, None, Some(r.title), None).await {
+                let done = match r.input.strip_prefix(crate::own::INPUT) {
+                    Some(name) => self.own_add(name, None, None, None).map(|_| ()),
+                    None => self.add(&r.input, None, Some(r.title), None).await,
+                };
+                match done {
                     Ok(()) => added = true,
                     Err(e) => total.skipped.push(format!("{id}: {e}")),
                 }
@@ -358,7 +367,7 @@ impl Core {
             for (d, n) in &b.playtime { let x = e.playtime.entry(d.clone()).or_default(); *x = (*x).max(*n); }
             e.last_played = e.last_played.max(b.last_played);
             e.installed = b.installed.is_some();
-            e.app = b.source.is_some();
+            e.app = b.source.is_some() || b.is_own();
             for (k, f) in &b.fetched { e.fetched.entry(k.clone()).and_modify(|x| x.merge(f)).or_insert_with(|| f.clone()); }
             if let Some(module) = &b.module {
                 let on = if module.enabled { module.fingerprint() } else { String::new() };
@@ -368,12 +377,14 @@ impl Core {
                 later.push((format!("module_elsewhere:{}", b.id), serde_json::to_string(&elsewhere).unwrap_or_default()));
             }
             for (k, i) in &b.backup_items { e.items.entry(k.clone()).and_modify(|x| x.merge(i)).or_insert_with(|| i.clone()); }
-            let (play, last, fetched) = (e.playtime.clone(), e.last_played, e.fetched.clone());
+            for (k, c) in &b.programs { e.programs.entry(k.clone()).and_modify(|x| x.merge(c)).or_insert_with(|| c.clone()); }
+            let (play, last, fetched, programs) = (e.playtime.clone(), e.last_played, e.fetched.clone(), e.programs.clone());
             let meta_after = serde_json::to_string(&(&s, &os)).map_err(|e| e.to_string())?;
             let edited = self.db.edit(&b.id, |b| {
                 for (d, n) in play { let x = b.playtime.entry(d).or_default(); *x = (*x).max(n); }
                 b.last_played = b.last_played.max(last);
                 for (k, f) in fetched { b.fetched.entry(k).and_modify(|x| x.merge(&f)).or_insert(f); }
+                for (k, c) in programs { b.programs.entry(k).and_modify(|x| x.merge(&c)).or_insert(c); }
                 // Did you change something in the last second, while we were busy? Then leave it for the next sync.
                 if shared(b) == mine { apply_shared(b, &s); }
                 if per_os(b) == mine_os { apply_os(b, &os); }
@@ -558,14 +569,14 @@ pub fn inspect(folder: &Path) -> R<Value> {
     let m = merge(&all);
     let apps: Vec<Value> = m.boxes.iter().filter(|(id, b)| b.app && (m.repos.contains_key(*id) || b.picked.value || (b.picked.time == 0 && (b.installed || !b.files.is_empty()))) && m.repos.iter().any(|(r, e)| e.value.present && (belongs(id, r)))).map(|(id, b)| {
         let files: Vec<&Entry> = b.files.values().map(|f| &f.value).filter(|f| f.sha.is_some()).collect();
-        json!({ "id": id, "name": b.name, "playtime": b.playtime.values().sum::<u64>(), "installed": b.installed, "saves": files.len(), "size": files.iter().map(|f| f.size).sum::<u64>() })
+        json!({ "id": id, "name": b.name, "playtime": b.playtime.values().sum::<u64>(), "installed": b.installed, "own": crate::own::is_id(id), "program": b.programs.get(OS).filter(|c| !c.value.device.is_empty()).map(|c| c.value.size), "saves": files.len(), "size": files.iter().map(|f| f.size).sum::<u64>() })
     }).collect();
     let devices: Vec<Value> = all.iter().map(|d| json!({ "name": d.device.name, "os": d.device.os, "time": d.saved_at })).collect();
     Ok(json!({ "found": !all.is_empty(), "apps": apps, "devices": devices, "repos": m.repos.values().filter(|r| r.value.present).count() }))
 }
 
 fn repo_entry(r: &Repo, present: bool) -> RepoEntry {
-    RepoEntry { input: r.reference().input(), title: r.title.clone(), present }
+    RepoEntry { input: if r.mode == "local" { format!("{}{}", crate::own::INPUT, r.name) } else { r.reference().input() }, title: r.title.clone(), present }
 }
 
 fn shared(b: &AppBox) -> Shared {

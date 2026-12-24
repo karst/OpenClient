@@ -12,6 +12,8 @@ mod installer;
 mod library;
 mod model;
 mod modnet;
+mod own;
+mod programs;
 mod repos;
 mod rpc;
 mod runner;
@@ -132,7 +134,7 @@ impl Core {
     /// Where an app's files are: its program folder, and its own data folder if it uses that.
     fn place(&self, b: &AppBox) -> rpc::Place {
         let d = self.dir(&b.id);
-        rpc::Place { app: d.current(), data: b.is_contained().then(|| d.data()), folders: b.folders.clone() }
+        rpc::Place { app: b.own_folder().unwrap_or_else(|| d.current()), data: b.is_contained().then(|| d.data()), folders: b.folders.clone() }
     }
     fn art_dir(&self, id: &str) -> PathBuf { self.data.join("artwork").join(id) }
     fn key(&self, k: &str) -> Option<String> { self.keys.lock().unwrap().get(k).cloned() }
@@ -274,7 +276,7 @@ impl Core {
     async fn check(&self, only_repo: Option<&str>) -> R<Vec<String>> {
         let _one_at_a_time = self.checking.lock().await;
         let mut problems = vec![];
-        for mut repo in self.db.repos()?.into_iter().filter(|r| only_repo.is_none_or(|o| o == r.id)) {
+        for mut repo in self.db.repos()?.into_iter().filter(|r| r.mode != "local" && only_repo.is_none_or(|o| o == r.id)) {
             let mut error = self.refresh_repo(&mut repo).await.err();
             for b in self.db.boxes()?.into_iter().filter(|b| b.repo_id == repo.id) {
                 if b.source.is_none() { continue }
@@ -590,6 +592,8 @@ fn get_state(c: St) -> R<Value> {
             v["secrets"] = json!(m.def.secrets.iter().map(|(n, s)| json!({ "name": n, "title": s.title, "saved": have.contains_key(&Core::secret_id(b, n)) })).collect::<Vec<_>>());
         }
         v["played"] = json!(b.played());
+        // Where your own program is. None for a copy from your backup, that's in OpenClient's own folder.
+        v["program"] = json!(b.own_program());
         let data = c.dir(&b.id).data();
         v["contained"] = json!(b.is_contained());
         v["data_folder"] = json!(data);
@@ -650,6 +654,7 @@ fn edit_box(c: St, id: String, patch: Patch) -> R<()> {
         if s.env.keys().any(|k| k.is_empty() || k.contains(['=', '\0'])) { return Err("Environment variables look like NAME=value.".into()) }
     }
     let shelf = patch.shelf.map(|s| shelves::check(&s)).transpose()?;
+    let copy_dir = c.dir(&id).current();
     c.db.edit(&id, |b| {
         if shelf.is_some() { b.own_shelf = shelf }
         if let Some(x) = patch.settings { b.settings = x }
@@ -657,7 +662,12 @@ fn edit_box(c: St, id: String, patch: Patch) -> R<()> {
         if let Some(x) = patch.favorite { b.favorite = x }
         if let Some(x) = patch.no_backup { b.no_backup = x }
         if patch.contained.is_some() { b.contained = patch.contained }
-        if let Some(x) = patch.save_dirs { b.save_dirs = x }
+        if let Some(mut x) = patch.save_dirs {
+            // Your other computers may have another user name, or the program in another place.
+            let app = b.own_folder().or_else(|| (b.is_own() && b.installed.is_some()).then(|| copy_dir.clone()));
+            for p in x.values_mut().filter_map(|p| p.get_mut(OS)) { *p = own::portable(p, app.as_deref()); }
+            b.save_dirs = x;
+        }
         b.changed_at = now();
         if let (Some(x), Some(m)) = (patch.module_settings, &mut b.module) { m.settings = x }
     })?;
@@ -744,6 +754,7 @@ async fn remove_repo(c: St<'_>, id: String) -> R<()> {
         for b in boxes.iter().filter(|b| b.source.is_some() && c.dir(&b.id).0.exists()) { c.split(b)?; }
     }
     for b in &boxes {
+        c.program_forget(b).await?;
         if b.shortcut.is_some() { c.log_pin(&b.id, None); } else if b.id != b.repo_id { c.log_pick(&b.id, false); }
         delete_dirs(&[c.dir(&b.id).0, c.art_dir(&b.id), c.data.join("sounds").join(&b.id)])?;
         for k in ["saves", "synced"] { c.db.set_setting(&format!("{k}:{}", b.id), "")?; }
@@ -895,6 +906,7 @@ async fn rollback_box(c: St<'_>, id: String) -> R<()> {
 #[tauri::command]
 /// `wipe` also deletes its saves and settings. Otherwise they wait for the next install.
 async fn uninstall_box(c: St<'_>, id: String, wipe: bool) -> R<()> {
+    if c.db.get(&id)?.is_own() { return Err("You added this program yourself, so OpenClient doesn't uninstall it.".into()) }
     c.sync(Some(&id)).await?;
     let _busy = c.claim(&id)?;
     if wipe { delete_dirs(&[c.dir(&id).0])?; } else { c.dir(&id).uninstall()?; }
@@ -915,6 +927,35 @@ async fn launch_box(c: St<'_>, id: String, confirmed: bool) -> R<bool> {
     c.launch(&app.id, &args, tile)?;
     Ok(true)
 }
+
+/// Adds a program from this computer.
+#[tauri::command]
+async fn own_add(c: St<'_>, path: String, name: String, shelf: String, saves: Option<String>) -> R<String> {
+    let id = c.own_add(&name, Some(&PathBuf::from(path)), Some(shelves::check(&shelf)?), saves)?;
+    c.sync_later(None);
+    Ok(id)
+}
+
+#[tauri::command]
+async fn own_locate(c: St<'_>, id: String, path: String) -> R<()> {
+    c.own_locate(&id, &PathBuf::from(path))?;
+    c.sync_later(Some(id)); // its saves may be waiting in the backup
+    Ok(())
+}
+
+#[tauri::command]
+async fn program_info(c: St<'_>, id: String) -> R<Value> {
+    let (me, b) = (c.inner().clone(), c.db.get(&id)?);
+    tokio::task::spawn_blocking(move || me.program_info(&b)).await.map_err(|e| e.to_string())
+}
+#[tauri::command]
+fn program_folder(c: St, id: String, path: String) -> R<()> { c.program_folder(&id, &PathBuf::from(path)) }
+#[tauri::command]
+async fn program_keep(c: St<'_>, id: String, on: bool) -> R<()> { c.program_keep(&id, on).await }
+#[tauri::command]
+async fn program_save(c: St<'_>, id: String) -> R<()> { c.program_save(&id, false) }
+#[tauri::command]
+async fn program_get(c: St<'_>, id: String, library: Option<String>) -> R<()> { c.program_get(&id, library).await }
 
 /// Remembers which release file to use, now and for future versions.
 #[tauri::command]
@@ -1597,7 +1638,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_state, battery, edit_box, own_layout, open_layout, set_check_on_start, set_key, preview_repo, open_page, add_repo, remove_repo, pick_module, unpick_module, check_updates,
-            install_box, update_all, rollback_box, uninstall_box, launch_box, choose_file, launch_options,
+            install_box, update_all, rollback_box, uninstall_box, launch_box, own_add, own_locate, program_info, program_folder, program_keep, program_save, program_get, choose_file, launch_options,
             art_auto, art_search, art_images, art_set, module_enable, module_rpc, run_script,
             set_develop, missing_home, missing_home_solve, move_home, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, cloud_want, cloud_game, cloud_games_folder, backup_set, backup_now, backup_forget_lost, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,
             play_sound, set_sound, remove_shortcut, set_test_builds, set_in_steam, trust_box, module_delete, set_module_key, agree_own_games, app_check, app_update
