@@ -8,11 +8,11 @@
 - Games that were never started in Ryubing: ask the user.
 - He also asked for the codes of the console to come over. That part isn't in this design, see "Left out".
 
-Everything marked *(our call)* can still change. Not approved yet.
+Everything marked *(our call)* can still change. Karst approved it on 24 December 2026, and asked for the keys and firmware too. Those stay out.
 
 ## What you see
 
-- A module like Dolphin's: your games with Play, Pin to the main page, play time, and per game its saves, mods, screenshots and notes. The backup has saves, mods and settings, and games only if you switch that on.
+- A module like Dolphin's: your games with Play, Pin to the main page, play time, and per game its saves, mods, screenshots and notes. The backup has saves, mods, screenshots and notes, and games only if you switch that on. Settings stay on each computer, like Karst chose for Dolphin.
 - A tab "From other emulators". It shows what was found: which emulator, which games have a save, how old it is, and which of the two is newer. You tick what comes over.
 - Supported: Ryujinx, Yuzu, Suyu, and also Eden, Citron, Sudachi and Torzu, which store things like Yuzu. Portable copies: point to the folder yourself.
 
@@ -23,6 +23,8 @@ Everything marked *(our call)* can still change. Not approved yet.
 - Ryubing has to be closed. The save that's replaced goes to `save-backups` first, the copy is checked, and only then it takes its place. If something fails, the old one is put back.
 - More than one user in the old emulator? Then you choose which one.
 - **Never started in Ryubing:** the module asks, per game: "Start it once now", "Later", or "Leave it out". After you close the game, its save goes in. Opening the game's save folder from Ryubing's own menu also makes the place, without starting the game. The module never writes in Ryubing's list of saves (`imkvdb.arc`) itself. *(our call: a mistake there can break other saves, and it can't be tested here)*
+
+- **Between your computers:** the numbered folders can't be synced, because the same number can be another game there. The module keeps one copy per game in `OpenClient/saves/<game>`, and only that goes in the backup. It's renewed after Ryubing closes, and put in place on the other computer when Ryubing is closed there.
 
 ## Settings
 
