@@ -66,8 +66,15 @@ mod windows_only {
     /// Back to the game. False = it has no window.
     pub fn resume(family: &Family) -> bool {
         let Some(h) = window(family, true) else { return false };
-        unsafe { if IsIconic(h).as_bool() { let _ = ShowWindowAsync(h, SW_RESTORE); } }
-        to_front(h);
+        // A game that was put away first has to open its window again. That can take a moment, so keep trying.
+        for _ in 0..15 {
+            unsafe {
+                if IsIconic(h).as_bool() { let _ = ShowWindowAsync(h, SW_RESTORE); }
+                else if GetForegroundWindow() == h { break }
+                else if !IsHungAppWindow(h).as_bool() { to_front(h); }
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        }
         true
     }
 
@@ -225,7 +232,7 @@ mod windows_only {
             a.1.look();
             assert!(window(&a.1, false).is_none() && shown(&a.1) == Some(true));
             assert!(resume(&a.1));
-            std::thread::sleep(Duration::from_millis(900));
+            println!("resumed: in front {}, put away {}", unsafe { GetForegroundWindow() } == a.0, unsafe { IsIconic(a.0) }.as_bool());
             assert!(unsafe { GetForegroundWindow() } == a.0 && !unsafe { IsIconic(a.0) }.as_bool(), "back in front");
             let mut b = b;
             assert!(a.1.stop() && b.1.stop());
