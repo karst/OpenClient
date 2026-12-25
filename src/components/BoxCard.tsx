@@ -20,6 +20,7 @@ function Fallback({ box }: { box: Box }) {
 
 function status(b: Box): { text: string; tone: string } | null {
   if (b.busy) return { text: "Working", tone: "bg-accent text-[#041425]" };
+  if (b.starting) return { text: "Starting", tone: "bg-accent text-[#041425]" };
   if (b.running) return { text: "Running", tone: "bg-play text-white" };
   if (b.has_update) return { text: "Update available", tone: "bg-warn text-[#241a02]" };
   if (b.installed) return { text: "Installed", tone: "bg-black/75 text-ink" };

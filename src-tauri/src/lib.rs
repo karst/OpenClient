@@ -30,6 +30,7 @@ mod sounds;
 mod layouts;
 mod overlay;
 mod ended;
+mod family;
 mod handoff;
 mod steam;
 mod swap;
@@ -64,6 +65,13 @@ const GITHUB_KEY: &str = "OPENCLIENT_GITHUB_TOKEN";
 /// A script that was downloaded and shown to the user, waiting for their yes.
 struct Offer { body: Vec<u8>, sha256: String }
 
+/// After this long you can always try again.
+const PATIENCE: Duration = Duration::from_secs(60);
+/// Where we can't see windows, a program that's still open after this is really there.
+const SETTLE: Duration = Duration::from_secs(5);
+/// Is the game there? `shown`: do we see its window? None if this system doesn't tell.
+fn is_up(shown: Option<bool>, since: Duration) -> bool { shown.unwrap_or(since >= SETTLE) || since >= PATIENCE }
+
 struct Core {
     app: AppHandle,
     db: Db,
@@ -86,6 +94,10 @@ struct Core {
     /// Boxes that are being installed, updated or removed right now.
     busy: Mutex<HashSet<String>>,
     running: Mutex<HashSet<String>>,
+    /// Boxes that you just started, until we see the game. Then you can't start them a second time by accident.
+    starting: Mutex<HashSet<String>>,
+    /// The programs of every open game. The bool: you chose to force it to close.
+    games_open: Mutex<HashMap<String, (Arc<Mutex<family::Family>>, bool)>>,
     offers: Mutex<HashMap<String, Offer>>,
     checking: tokio::sync::Mutex<()>,
     syncing: tokio::sync::Mutex<()>,
@@ -499,7 +511,42 @@ impl Core {
 
     /// Starts the app and watches it in the background until it closes.
     /// `tile`: the shortcut it was started from, which then also counts the play time.
+    /// First call `begin`, so that you see right away that it's starting.
     fn launch(self: &Arc<Self>, id: &str, extra: &[String], tile: Option<String>) -> R<()> {
+        self.launch_now(id, extra, tile.clone()).inspect_err(|_| self.begun(id, tile.as_deref()))
+    }
+
+    /// You pressed Launch. Not again until the game is there, or until a minute later.
+    fn begin(&self, id: &str, tile: Option<&str>) -> R<()> {
+        {
+            let mut s = self.starting.lock().unwrap();
+            if !s.insert(id.into()) { return Err("It's already starting. Give it a moment.".into()) }
+            s.extend(tile.map(str::to_string));
+        }
+        self.changed();
+        Ok(())
+    }
+
+    /// It's there, or it didn't work.
+    fn begun(&self, id: &str, tile: Option<&str>) {
+        { let mut s = self.starting.lock().unwrap(); s.remove(id); if let Some(t) = tile { s.remove(t); } }
+        self.changed();
+    }
+
+    fn begun_later(self: &Arc<Self>, id: &str, tile: Option<String>, after: Duration) {
+        let (me, id) = (self.clone(), id.to_string());
+        std::thread::spawn(move || { std::thread::sleep(after); me.begun(&id, tile.as_deref()); });
+    }
+
+    /// The box whose program is running: for a tile, that's the app it belongs to.
+    fn open_game(&self, id: &str) -> R<(String, Arc<Mutex<family::Family>>)> {
+        let b = self.db.get(id)?;
+        let id = b.shortcut.map_or(b.id, |s| s.parent);
+        let f = self.games_open.lock().unwrap().get(&id).ok_or("It isn't open anymore.")?.0.clone();
+        Ok((id, f))
+    }
+
+    fn launch_now(self: &Arc<Self>, id: &str, extra: &[String], tile: Option<String>) -> R<()> {
         if self.busy.lock().unwrap().contains(id) { return Err("Wait until the update is finished.".into()) }
         if !self.running.lock().unwrap().insert(id.into()) {
             if extra.is_empty() { return Err("It's already running.".into()) }
@@ -511,6 +558,7 @@ impl Core {
                 std::thread::spawn(move || for _ in BufReader::new(out).split(b'\n').map_while(Result::ok) {});
             }
             std::thread::spawn(move || child.wait());
+            self.begun_later(id, tile, SETTLE);
             return Ok(());
         }
         if let Ok(b) = self.db.get(id) {
@@ -520,19 +568,25 @@ impl Core {
         let mut layout = false;
         overlay::game(true);
         self.changed(); // Steam can take a few seconds, so show that something is happening
+        let mark = sync::new_id();
         let started = self.db.get(id).and_then(|b| {
             // A module that starts a game in its app, like an emulator, also gives it options.
             let game = !extra.is_empty() || shelves::shelf_of(&b, &self.db.boxes()?, &self.db.repos()?).is_none_or(|s| s == "games");
             let fill = (overlay::by_steam() || gaming_mode()) && whole_screen(&b.settings.window, game);
             // The app's own way is the nicest. It's only for this time, so it changes nothing in your settings.
             let args = if fill { with_fullscreen(&b.data, extra) } else { extra.to_vec() };
-            let command = runner::command(&b, &self.dir(id).current(), &args)?;
+            let mut command = runner::command(&b, &self.dir(id).current(), &args)?;
+            if OS == "linux" { command.env(family::MARK, &mark); }
             if let Some(p) = self.through_steam(&b, tile.as_deref(), &command)? { return Ok((b, p, fill)) }
             layout = self.use_layout(&b, tile.as_deref());
             runner::start(&b, command).map(|c| (b, handoff::Playing::Ours(c), fill))
         });
         let (b, mut child, fill) = started.inspect_err(|_| { self.running.lock().unwrap().remove(id); if layout { self.free_layout(); } overlay::game(!self.running.lock().unwrap().is_empty()); self.changed(); })?;
         self.db.edit(id, |b| b.last_played = Some(now()))?;
+        // On a Mac the system starts the app, so there we know it by its place.
+        let place = if OS == "macos" { b.own_program().unwrap_or_else(|| self.dir(id).current()).to_string_lossy().into_owned() } else { mark };
+        let family = Arc::new(Mutex::new(family::Family::new(child.id(), &place)));
+        self.games_open.lock().unwrap().insert(id.into(), (family.clone(), false));
         if let Some(t) = &tile {
             self.running.lock().unwrap().insert(t.clone());
             let _ = self.db.edit(t, |b| b.last_played = Some(now()));
@@ -559,10 +613,18 @@ impl Core {
                 if whole >= 1.0 { if let Some(t) = &tile { let _ = me.db.edit(t, |b| *b.playtime.entry(me.device.clone()).or_default() += whole as u64); } }
                 if whole >= 1.0 && me.db.edit(&id, |b| *b.playtime.entry(me.device.clone()).or_default() += whole as u64).is_ok() { *unsaved -= whole; }
             };
+            let mut up = false;
             let ok = loop {
                 if let Some(ok) = child.ended() { break ok }
                 std::thread::sleep(Duration::from_millis(500));
                 watch.look();
+                {
+                    let mut f = family.lock().unwrap();
+                    f.look();
+                    let now_up = !up && is_up(screen::shown(&f), t.elapsed());
+                    drop(f);
+                    if now_up { up = true; me.begun(&id, tile.as_deref()); }
+                }
                 // A long gap means the computer was asleep. That isn't playing.
                 let gap = tick.elapsed().as_secs_f64();
                 tick = Instant::now();
@@ -573,17 +635,21 @@ impl Core {
             save(&mut unsaved);
             let secs = t.elapsed().as_secs();
             let (code, signal) = child.status();
-            let end = watch.result(code, signal, secs);
-            me.log(&id, ended::in_words(&end));
+            let mut end = watch.result(code, signal, secs);
+            let forced = me.games_open.lock().unwrap().remove(&id).is_some_and(|g| g.1);
+            if forced { end["how"] = json!("stopped"); }
+            me.log(&id, if forced { format!("You forced it to close after {secs} s") } else { ended::in_words(&end) });
             me.ends.lock().unwrap().insert(id.clone(), end);
             me.running.lock().unwrap().remove(&id);
             if let Some(t) = &tile { me.running.lock().unwrap().remove(t); }
+            // Closed without an error before we saw it? Then it probably passed the work on, and the game is still coming.
+            if !up && ok && !forced { me.begun_later(&id, tile.clone(), PATIENCE.saturating_sub(t.elapsed())); } else { me.begun(&id, tile.as_deref()); }
             overlay::game(!me.running.lock().unwrap().is_empty());
             if layout { me.free_layout(); }
-            let _ = me.app.emit("ended", json!({ "id": id, "name": b.name, "failed": !ok && secs < 20, "canRollback": b.can_go_back() }));
+            let _ = me.app.emit("ended", json!({ "id": id, "name": b.name, "failed": !ok && !forced && secs < 20, "canRollback": b.can_go_back() }));
             me.changed();
             let quit = me.quit_after.lock().unwrap().take_if(|q| *q == id).is_some();
-            if quit && (ok || secs >= 20) {
+            if quit && (ok || forced || secs >= 20) {
                 // Back to Steam, but first put your saves in the backup.
                 let _ = tauri::async_runtime::block_on(me.sync(Some(&id)));
                 return me.app.exit(0);
@@ -763,7 +829,7 @@ fn has_files(dir: &std::path::Path, depth: u32) -> bool {
 
 #[tauri::command]
 fn get_state(c: St) -> R<Value> {
-    let (busy, running) = (c.busy.lock().unwrap().clone(), c.running.lock().unwrap().clone());
+    let (busy, running, starting) = (c.busy.lock().unwrap().clone(), c.running.lock().unwrap().clone(), c.starting.lock().unwrap().clone());
     let copying = c.copying.lock().unwrap().clone();
     let (all, repos) = (c.db.boxes()?, c.db.repos()?);
     let boxes: R<Vec<Value>> = all.iter().map(|b| {
@@ -794,6 +860,8 @@ fn get_state(c: St) -> R<Value> {
         v["file"] = json!(file);
         v["busy"] = json!(busy.contains(&b.id));
         v["running"] = json!(running.contains(&b.id));
+        v["starting"] = json!(starting.contains(&b.id));
+        v["latest_save"] = c.db.setting(&format!("latest_save:{}", b.id)).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         v["copying"] = json!(copying.iter().filter(|(i, _)| *i == b.id).map(|(_, p)| p).collect::<Vec<_>>());
         if let Some(m) = &b.module {
             v["module"].as_object_mut().unwrap().remove("code");
@@ -808,7 +876,7 @@ fn get_state(c: St) -> R<Value> {
         "checkOnStart": c.auto_check(),
         "home": { "path": c.data, "usual": c.data == c.usual },
         "libraries": c.libraries(), "libraryDefault": c.default_library(),
-        "syncing": *c.sync_step.lock().unwrap(), "backupLimit": c.backup_limit(), "backupKeys": c.backs_up_keys(), "containedChoice": c.db.setting("contained_choice").as_deref() == Some("ask"),
+        "syncing": *c.sync_step.lock().unwrap(), "backupLimit": c.backup_limit(), "backupKeys": c.backs_up_keys(), "canResume": cfg!(windows), "containedChoice": c.db.setting("contained_choice").as_deref() == Some("ask"),
         "oldRules": { "same": c.old_rule("old_same"), "folder": c.old_rule("old_folder") },
         "sound": { "on": c.sound_on(), "volume": c.volume(), "set": c.db.setting("sound_set").unwrap_or_default() },
         "steam": { "on": c.in_steam(), "found": steam::found(), "layer": (OS == "windows").then(|| c.steam_layer()) }, "controller": gamepad::there(),
@@ -1143,9 +1211,35 @@ async fn launch_box(c: St<'_>, id: String, confirmed: bool) -> R<bool> {
         if !confirmed { return Ok(false) }
         c.db.edit(&app.id, |b| b.trusted = true)?;
     }
+    c.begin(&app.id, tile.as_deref())?;
     c.sync_before_play(&app.id).await;
     c.launch(&app.id, &args, tile)?;
     Ok(true)
+}
+
+/// Back to a game that's still open.
+#[tauri::command]
+async fn resume_box(c: St<'_>, id: String) -> R<()> {
+    let f = c.open_game(&id)?.1;
+    tokio::task::spawn_blocking(move || {
+        let mut f = f.lock().unwrap();
+        f.look();
+        if screen::resume(&f) { Ok(()) } else { Err("Can't find its window. It may still be starting.".to_string()) }
+    }).await.map_err(|e| e.to_string())?
+}
+
+/// Stops a game and everything it started, without asking the game. For when it hangs.
+#[tauri::command]
+async fn force_close(c: St<'_>, id: String) -> R<()> {
+    let c = c.inner().clone();
+    tokio::task::spawn_blocking(move || {
+        let (id, f) = c.open_game(&id)?;
+        if let Some(g) = c.games_open.lock().unwrap().get_mut(&id) { g.1 = true; }
+        let closed = f.lock().unwrap().stop();
+        if closed { return Ok(()) }
+        if let Some(g) = c.games_open.lock().unwrap().get_mut(&id) { g.1 = false; }
+        Err("It didn't close. It may be running as administrator. Then only the system can close it, like Task Manager.".into())
+    }).await.map_err(|e| e.to_string())?
 }
 
 /// Adds a program from this computer.
@@ -1323,6 +1417,7 @@ async fn module_rpc(c: St<'_>, id: String, method: String, params: Value) -> R<V
         rpc::Reply::Spawn(args) => {
             if b.installed.is_none() { return Err(format!("Install {} first.", b.name)) }
             if !b.trusted { return Err("untrusted".into()) } // our page then asks you, see ModuleHost.tsx
+            c.begin(&id, None)?;
             c.launch(&id, &args, None).map(|_| json!(true))
         }
         rpc::Reply::Pin { id, shortcut } => c.pin(&b, &id, shortcut),
@@ -1817,7 +1912,7 @@ pub fn run() {
                 drive: Arc::new(drive::Drive::new(http.clone(), &data)), http,
                 app: h.clone(), db, device,
                 sounds: sounds::Sounds::start(), custom_sounds: Default::default(), app_update: Default::default(), syncing: Default::default(), sync_step: Mutex::new(json!(false)), quit_after: Default::default(), ends: Default::default(),
-                data, usual, keys: Default::default(), module_keys: Default::default(), old: Default::default(), copying: Default::default(), copy_turn: Default::default(), changes: Default::default(), busy: Default::default(), running: Default::default(),
+                data, usual, keys: Default::default(), module_keys: Default::default(), old: Default::default(), copying: Default::default(), copy_turn: Default::default(), changes: Default::default(), busy: Default::default(), running: Default::default(), starting: Default::default(), games_open: Default::default(),
                 offers: Default::default(), checking: Default::default(), wake: Default::default(),
             });
             // First start: choose where apps go. Later starts: use what's in the settings.
@@ -1907,7 +2002,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_state, battery, screen_keyboard, edit_box, own_layout, open_layout, steam_has, add_to_steam, set_check_on_start, set_key, preview_repo, search_sites, open_search, open_page, add_repo, remove_repo, pick_module, unpick_module, check_updates,
-            install_box, update_all, rollback_box, uninstall_box, launch_box, own_add, own_locate, program_info, program_folder, program_keep, program_save, program_get, choose_file, launch_options,
+            install_box, update_all, rollback_box, uninstall_box, launch_box, resume_box, force_close, own_add, own_locate, program_info, program_folder, program_keep, program_save, program_get, choose_file, launch_options,
             art_auto, art_search, art_images, art_set, module_enable, module_rpc, run_script,
             set_develop, before_look, before_scan, before_later, before_rules, before_move, before_settings, before_redo, before_reset, missing_home, missing_home_solve, move_home, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, cloud_want, cloud_game, cloud_games_folder, backup_set, backup_now, backup_forget_lost, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,
             play_sound, set_sound, remove_shortcut, set_test_builds, set_in_steam, set_steam_layer, trust_box, module_delete, set_module_key, agree_own_games, app_check, app_update
@@ -1919,6 +2014,16 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{check_due, short, suggested};
+
+
+    #[test]
+    fn knows_when_a_game_is_there() {
+        use super::{is_up, Duration};
+        let s = Duration::from_secs;
+        assert!(!is_up(Some(false), s(30)) && is_up(Some(true), s(1)), "Windows: as soon as there's a window");
+        assert!(is_up(Some(false), s(60)), "but never longer than a minute");
+        assert!(!is_up(None, s(2)) && is_up(None, s(5)), "elsewhere: when it stays open");
+    }
 
     #[test]
     fn fills_the_screen_in_big_picture() {

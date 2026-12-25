@@ -68,6 +68,10 @@ The switch for the whole program makes one zip per system, in `programs/<app>/`.
 
 A side repo can offer many things. OpenClient remembers that list (`Repo.entries`) and only makes a box for what you pick in the module browser. Your picks go in the backup, so your other computers can offer the same ones. (`sync_manifest` and `pick` in `lib.rs`)
 
+### Latest save
+
+Each app shows when its latest save was made and on which computer. The computer that puts a newer save in the backup writes its own name next to it. Screenshots, settings and a module's own notes don't count. (`latest_save` and `BoxEntry.saved` in `sync.rs`)
+
 ### In your cloud
 
 Saves, settings and covers of the apps you have here sync by themselves. Apps, games and ROMs from your other computers don't: they wait in the *In your cloud* list until you choose them. (`Cloud.tsx`, `repo_comes` in `sync.rs`, `cloud_games` in `games.rs`)
@@ -168,3 +172,9 @@ On Windows, Steam draws its menu into the picture of a game. OpenClient's pictur
 `src-tauri/src/screen.rs` does the same for the games you start, on Windows. Many games open in a window. OpenClient waits for that window, takes off its title bar and edges, and makes it as big as the screen: "borderless". It also brings it in front of Big Picture. It only does this in the first 25 seconds of a window, so you can still change it yourself. The emulator or game may also have its own option for this. A side repo can name it in `data.fullscreen`, and then OpenClient adds it when you play from Steam. Per app you choose what happens in Settings > Window in Big Picture.
 
 A game with its own entry in Steam's library isn't started by OpenClient but by Steam, on Windows, if OpenClient itself runs from Steam too (`src-tauri/src/handoff.rs`). OpenClient leaves a small file that says how to start the game, and asks Steam for that entry. The entry starts a second OpenClient without a window, which reads the file and starts the game. So Steam's menu shows the game's own name and buttons. If Steam doesn't do it within 20 seconds, OpenClient starts the game itself.
+
+## Starting and stopping games
+
+After you press Launch, the button says *Starting...* and can't be pressed again. On Windows that lasts until the game has a window. Elsewhere until it stays open for 5 seconds. After a minute you can always try again. (`begin`, `begun` and `is_up` in `lib.rs`)
+
+`family.rs` keeps track of everything that belongs to a game, because a launcher often starts the real game and then closes itself. On Linux every game gets its own word along (`OPENCLIENT_GAME`), so games in Proton are found too. *Force close* stops all of them. It never touches a browser or Steam. *Resume* is only there on Windows (`screen.rs`).

@@ -251,6 +251,7 @@ impl Core {
         let tile = b.shortcut.is_some().then(|| id.to_string());
         let (app, args) = self.target_of(b)?;
         if !app.trusted { return Err(format!("Start {} once from here first.", app.name)) }
+        self.begin(&app.id, tile.as_deref())?;
         self.sync_before_play(&app.id).await;
         *self.quit_after.lock().unwrap() = Some(app.id.clone());
         self.launch(&app.id, &args, tile).inspect_err(|_| *self.quit_after.lock().unwrap() = None)

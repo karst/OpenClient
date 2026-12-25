@@ -11,6 +11,11 @@ export function when(time: number | null, now = Date.now()): string {
   return days <= 0 ? "Today" : days === 1 ? "Yesterday" : days < 7 ? `${days} days ago` : new Date(time * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 }
 
+/** "Today 15:05, Steam Deck" */
+export function latestSave(s: { time: number; device: string | null }, now = Date.now()): string {
+  return `${when(s.time, now)} ${new Date(s.time * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}${s.device ? `, ${s.device}` : ""}`;
+}
+
 /** A name for a program, from its path. Many games just call theirs "game" or "start", so then the folder says more. */
 export function programName(path: string) {
   const parts = path.split(/[\\/]/).filter(Boolean);

@@ -20,6 +20,7 @@ export type ShelfId = "games" | "media" | "apps";
 /** One setting of an app. No key = a whole section, no section either = the whole file. */
 export type SettingPick = { file: string; section: string; key: string };
 export type Diff = SettingPick & { title: string; now: string | null; other: string | null };
+export type LatestSave = { time: number; device: string | null } | null;
 export type Box = {
   id: string; repo_id: string; kind: string; name: string; description: string; source: string | null; feed: { hosts: string[]; page: string; develop_url: string } | null; copying: string[];
   sgdb_name: string; sgdb_id: number | null;
@@ -37,6 +38,10 @@ export type Box = {
   favorite: boolean; added_at: number; last_played: number | null;
   settings: Settings; appearance: Appearance; artwork: Partial<Record<ArtKind, string>>; module: ModuleInfo | null;
   has_update: boolean; busy: boolean; running: boolean;
+  /** From the backup, as of the last sync. device null = made by an older OpenClient, which didn't say. */
+  latest_save: LatestSave;
+  /** You pressed Launch, and we don't see the game yet. */
+  starting: boolean;
   /** Only for a program that you added yourself (kind "own"): its full path. null = not here yet, or it's a copy from the backup. */
   program: string | null; keeps_program: number | null;
   /** system -> the copy of the whole program in the backup. No device = it's gone. */
@@ -64,7 +69,9 @@ export type Suggested = { repo: string; name: string; author: string; about: str
 /** One line in the module browser. `id` is the box that it becomes. */
 export type Offered = { id: string; name: string; author: string; about: string; module: boolean; here: boolean };
 export type State = { boxes: Box[]; repos: Repo[]; os: string; keys: { sgdb: boolean; github: boolean }; checkOnStart: boolean; lastCheck: number | null;
-  syncing: SyncStep; backupLimit: number; backupKeys: boolean; containedChoice: boolean; oldRules: { same: "ask" | "newest" | "mine"; folder: "ask" | "bin" | "delete" | "leave" };
+  syncing: SyncStep; backupLimit: number; backupKeys: boolean; containedChoice: boolean;
+  /** Can OpenClient bring an open game back to the front on this system? */
+  canResume: boolean; oldRules: { same: "ask" | "newest" | "mine"; folder: "ask" | "bin" | "delete" | "leave" };
   /** OpenClient's own files: settings and covers. */
   home: { path: string; usual: boolean };
   libraries: { id: string; path: string }[]; libraryDefault: string;
@@ -79,7 +86,7 @@ export type State = { boxes: Box[]; repos: Repo[]; os: string; keys: { sgdb: boo
 type SyncStatus = { time: number; error?: string; up?: number; down?: number; conflicts?: string[]; waiting?: number; lost?: string[]; skipped?: string[]; ask?: Ask[] };
 export type Item = { id: string; title: string; size: number; files: number; on: boolean | null };
 export type Ask = { box: string; name: string; item: Item };
-export type Backup = { found: boolean; repos?: number; apps?: { id: string; name: string; playtime: number; installed: boolean; /** A program that isn't from a Git site. */ own: boolean; /** Size of the copy for this system, if there is one. */ program: number | null; saves: number; size: number }[]; devices?: { name: string; os: string; time: number }[];
+export type Backup = { found: boolean; repos?: number; apps?: { id: string; name: string; playtime: number; installed: boolean; latest_save?: LatestSave; /** A program that isn't from a Git site. */ own: boolean; /** Size of the copy for this system, if there is one. */ program: number | null; saves: number; size: number }[]; devices?: { name: string; os: string; time: number }[];
   /** Your own games in the backup, and per app what has to happen before they can come here. */
   games?: { box: string; path: string; size: number }[]; needs?: Record<string, { need: "" | "app" | "module" | "folder"; here: string[] }> };
 export type Preview =
@@ -177,6 +184,8 @@ export const api = {
   rollback: (id: string) => invoke<void>("rollback_box", { id }),
   uninstall: (id: string, wipe: boolean) => invoke<void>("uninstall_box", { id, wipe }),
   launch: (id: string, confirmed: boolean) => invoke<boolean>("launch_box", { id, confirmed }),
+  resume: (id: string) => invoke<void>("resume_box", { id }),
+  forceClose: (id: string) => invoke<void>("force_close", { id }),
   chooseFile: (id: string, asset: string) => invoke<void>("choose_file", { id, asset }),
   launchOptions: (id: string) => invoke<{ executables: string[]; runners: { id: string; name: string }[] }>("launch_options", { id }),
   artAuto: (id: string) => invoke<void>("art_auto", { id }),

@@ -4,7 +4,7 @@ import { Layer, type Action } from "../input/input";
 import { Blocks } from "../modules/Blocks";
 import { tell } from "../modules/ModuleHost";
 import { attempt, set, toast, useStore } from "../state/store";
-import { playtime, when } from "../format";
+import { latestSave, playtime, when } from "../format";
 import { play } from "../sound";
 import { AppearanceTab } from "./Appearance";
 import { InstallWhere } from "./Folders";
@@ -71,7 +71,7 @@ export function BoxModal({ box, start, onClose }: { box: Box; start: string; onC
     setStarting(false);
     if (problems?.length) toast(problems.join(" "), true);
   };
-  const [asking, setAsking] = useState(false), [steam, setSteam] = useState(false);
+  const [asking, setAsking] = useState(false), [kill, setKill] = useState(false), [killing, setKilling] = useState(false), [steam, setSteam] = useState(false);
   const buttons = async () => {
     if ((await attempt(api.steamHas(box.id))) === "no") return setSteam(true);
     setAsking(true); // the first time, Steam adds it to the library
@@ -82,7 +82,8 @@ export function BoxModal({ box, start, onClose }: { box: Box; start: string; onC
   const install = () => (data!.libraries.length > 1 ? setWhere(true) : attempt(api.install(box.id)));
   const primary: { label: string; kind: "main" | "play" | ""; run?: () => void } =
     box.busy ? { label: p?.stage ? `${p.stage}${p.stage === "Downloading" ? ` ${pct}%` : "..."}` : "Working...", kind: "" }
-    : box.running ? { label: "Running", kind: "" }
+    : box.starting ? { label: "Starting...", kind: "" }
+    : box.running ? (data!.canResume ? { label: "Resume", kind: "play", run: () => attempt(api.resume(box.id)) } : { label: "Running", kind: "" })
     : starting ? { label: box.installed || box.shortcut ? "Starting..." : "Checking...", kind: "" }
     : box.shortcut ? (parent?.installed ? { label: "Launch", kind: "play", run: () => launch(false) } : parent?.busy ? { label: `Installing ${parent.name}...`, kind: "" } : { label: `Install ${parent?.name ?? "its app"}`, kind: "main", run: () => { if (parent) set({ install: parent.id }); } })
     : mine && !box.installed ? (copy ? { label: "Get it from your backup", kind: "main", run: () => attempt(api.programGet(box.id)) } : { label: "Choose the program", kind: "main", run: () => void locate(box, data!.os) })
@@ -105,8 +106,9 @@ export function BoxModal({ box, start, onClose }: { box: Box; start: string; onC
           <div className="absolute inset-0 bg-linear-to-t from-panel to-panel/20" />
           <div className="relative">{inside ? <h2 className="text-4xl font-extrabold">{inside}<span className="ml-3 text-lg font-semibold text-dim">in {box.name}</span></h2> : box.artwork.logo ? <img src={fileUrl(box.artwork.logo)} alt={box.name} className="h-20 max-w-md object-contain object-left drop-shadow-lg" /> : <h2 className="text-4xl font-extrabold">{box.name}</h2>}</div>
           <div className="relative flex flex-wrap gap-3">
-            {plays && !inside && <Btn data-first kind={primary.kind} disabled={!primary.run} onClick={primary.run} className="min-w-44 !py-3 text-lg">{primary.label}</Btn>}
-            {box.has_update && !box.busy && !box.running && !inside && <Btn onClick={() => launch(false)}>Launch {box.installed!.version}</Btn>}
+            {plays && (!inside || box.running || box.starting) && <Btn data-first kind={primary.kind} disabled={!primary.run} onClick={primary.run} className="min-w-44 !py-3 text-lg">{primary.label}</Btn>}
+            {box.running && <Btn disabled={killing} onClick={() => setKill(true)} className="!py-3 text-bad">{killing ? "Closing..." : "Force close"}</Btn>}
+            {box.has_update && !box.busy && !box.running && !box.starting && !inside && <Btn onClick={() => launch(false)}>Launch {box.installed!.version}</Btn>}
             {data!.controller && data!.steam.found && (box.installed || parent?.installed) && !inside && <Btn disabled={asking} onClick={buttons} title="Choose its buttons in Steam" className="flex items-center gap-2"><Pad />{asking ? "Asking Steam..." : "Controller"}</Btn>}
             {!inside && <Btn onClick={() => attempt(api.edit(box.id, { favorite: !box.favorite }))}>{box.favorite ? "★ Favorite" : "☆ Add to favorites"}</Btn>}
             {copy && !box.installed && !box.busy && <Btn onClick={() => locate(box, data!.os)}>It's already on this computer</Btn>}
@@ -114,6 +116,7 @@ export function BoxModal({ box, start, onClose }: { box: Box; start: string; onC
               <dl className="ml-auto flex items-center gap-6 text-sm">
                 <div><dt className="text-xs font-bold tracking-wide text-dim uppercase">Play time</dt><dd className="font-semibold">{playtime(box.played)}</dd></div>
                 <div><dt className="text-xs font-bold tracking-wide text-dim uppercase">Last played</dt><dd className="font-semibold">{when(box.last_played)}</dd></div>
+                {box.latest_save && data!.backup.folder && !box.no_backup && <div><dt className="text-xs font-bold tracking-wide text-dim uppercase">Latest save</dt><dd className="font-semibold">{latestSave(box.latest_save)}</dd></div>}
               </dl>
             )}
             <Btn className={plays && !inside ? "" : "ml-auto"} onClick={onClose}>Close</Btn>
@@ -137,6 +140,12 @@ export function BoxModal({ box, start, onClose }: { box: Box; start: string; onC
         </div>
       </Layer>
       {where && <InstallWhere box={box} onClose={() => setWhere(false)} />}
+      {kill && box.running && (
+        <Confirm title={`Force ${box.name} to close?`} yes="Force close" onClose={() => setKill(false)} onYes={async () => { setKilling(true); await attempt(api.forceClose(box.id)); setKilling(false); }}>
+          <p>It stops right away, without saving. Anything you didn't save in the game is lost.</p>
+          <p>Can you still use the game? Then it's better to close it from its own menu.</p>
+        </Confirm>
+      )}
       {trust && (
         <Confirm title={`Run ${parent?.name ?? box.name}?`} yes="Run it" onClose={() => setTrust(false)} onYes={() => launch(true)}>
           <p>{mine ? "This program came out of your own backup." : `This program was downloaded from ${origin(parent ?? box)}.`} It can do anything on this computer that you can. Only run it if you trust {mine ? "it" : "that project"}.</p>

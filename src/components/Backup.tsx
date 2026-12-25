@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api, DRIVE, type Backup, type State } from "../api";
+import { latestSave } from "../format";
 import { attempt, toast, useStore } from "../state/store";
 import { BrowseCloud, CloudList } from "./Cloud";
 import { pickFolder } from "./Folders";
@@ -61,7 +62,7 @@ function BackupSettings({ data, onSetup }: { data: State; onSetup: () => void })
       )}
       <p className="mt-5 mb-1 font-bold">What to back up</p>
       {data.boxes.filter((b) => b.installed).map((b) => (
-        <Row key={b.id} title={b.name} hint={b.no_backup ? "Off" : undefined}>
+        <Row key={b.id} title={b.name} hint={b.no_backup ? "Off" : b.latest_save ? `Latest save: ${latestSave(b.latest_save)}` : undefined}>
           {!b.no_backup && <Btn onClick={() => setChoose(b.id)}>Choose</Btn>}
           <Toggle label={`Back up ${b.name}`} on={!b.no_backup} onChange={(on) => attempt(api.edit(b.id, { no_backup: !on }))} />
         </Row>
