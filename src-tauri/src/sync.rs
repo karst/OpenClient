@@ -97,6 +97,8 @@ pub struct BoxEntry {
     pub files: Files,
     /// Files that modules downloaded: not backed up, only remembered.
     pub fetched: BTreeMap<String, Timed<Fetched>>,
+    /// Which computer made the latest save, and when. Only for showing it.
+    pub saved: Timed<String>,
     /// What you chose to back up, and what not.
     pub items: Items,
     /// computer -> which module (Module::fingerprint) you turned on there. Empty = it's off.
@@ -146,6 +148,7 @@ pub fn merge(files: &[DeviceFile]) -> DeviceFile {
             merge_map(&mut o.modules, &b.modules);
             o.shortcut.merge(&b.shortcut);
             o.picked.merge(&b.picked);
+            o.saved.merge(&b.saved);
             o.last_played = o.last_played.max(b.last_played);
             o.installed |= b.installed;
             o.app |= b.app;
@@ -157,6 +160,28 @@ pub fn merge(files: &[DeviceFile]) -> DeviceFile {
 
 /// Is this thing in the backup part of that repo? A side repo's apps are called "<repo>--<app>".
 pub fn belongs(id: &str, repo: &str) -> bool { id == repo || id.strip_prefix(repo).is_some_and(|r| r.starts_with("--")) }
+
+/// Screenshots, settings, and what modules keep for themselves are in the backup too, but you wouldn't call them a save.
+fn is_save(key: &str) -> bool {
+    let low = key.to_lowercase();
+    let parts: Vec<&str> = low.split('/').collect();
+    let (dirs, file) = (&parts[..parts.len() - 1], parts[parts.len() - 1]);
+    !dirs.iter().any(|d| ["config", "configs", "settings", "gamesettings", "profiles", "screenshot", "screenshots", "textures", "resourcepacks", "shaderpacks", "mods", ".index"].contains(d))
+        && !parts.windows(2).any(|w| w[0] == "openclient" && w[1] != "saves")
+        && ![".ini", ".cfg", ".conf", ".toml", ".png", ".jpg", ".log"].iter().any(|e| file.ends_with(e))
+}
+
+/// When the latest save was made.
+pub fn latest_save(files: &Files) -> Option<i64> { files.iter().filter(|(k, f)| f.value.sha.is_some() && is_save(k)).map(|(_, f)| f.time).max() }
+
+impl BoxEntry {
+    /// The latest save, for on the screen. Backups from older versions don't say which computer made it.
+    pub fn show_save(&self, name: impl Fn(&str) -> Option<String>) -> serde_json::Value {
+        let Some(time) = latest_save(&self.files) else { return serde_json::Value::Null };
+        let device = Some(&self.saved).filter(|s| s.time >= time).and_then(|s| name(&s.value));
+        serde_json::json!({ "time": time, "device": device })
+    }
+}
 
 impl DeviceFile {
     /// Apps from your other computers don't come here by themselves: they wait in the "In your cloud" list until you
@@ -701,6 +726,20 @@ pub fn new_id() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn knows_the_latest_save_and_who_made_it() {
+        let f = |time, sha: Option<&str>| Timed { time, value: Entry { sha: sha.map(Into::into), size: 1 } };
+        let mut b = BoxEntry { files: [("data/slot1.sav".into(), f(10, Some("a"))), ("data/slot2.sav".into(), f(20, Some("b"))), ("data/gone.sav".into(), f(90, None)),
+            ("data/ScreenShots/x.png".into(), f(80, Some("c"))), ("data/Config/x.dat".into(), f(70, Some("d"))), ("user/OpenClient/setups/pc.json".into(), f(60, Some("e")))].into(), ..Default::default() };
+        let name = |id: &str| (id == "deck").then(|| "Steam Deck".to_string());
+        assert_eq!(b.show_save(name), serde_json::json!({ "time": 20, "device": null }), "an older version didn't write down who");
+        b.saved = Timed { time: 20, value: "deck".into() };
+        assert_eq!(b.show_save(name)["device"], "Steam Deck");
+        b.files.insert("user/OpenClient/saves/1/x".into(), f(30, Some("f")));
+        assert_eq!(b.show_save(name), serde_json::json!({ "time": 30, "device": null }), "never the wrong computer");
+        assert_eq!(BoxEntry::default().show_save(name), serde_json::Value::Null);
+    }
 
     #[test]
     fn apps_from_the_backup_wait_until_you_choose_them() {

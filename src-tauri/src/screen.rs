@@ -8,20 +8,24 @@
 /// `fill`: also make it borderless. Otherwise only bring it to the front. Goes on until the program and everything it started are closed.
 #[cfg(not(windows))]
 pub fn follow(_w: Option<tauri::WebviewWindow>, _program: u32, _fill: bool, _say: impl Fn(String) + Send + 'static) {}
+#[cfg(not(windows))]
+pub fn shown(_family: &crate::family::Family) -> Option<bool> { None }
+#[cfg(not(windows))]
+pub fn resume(_family: &crate::family::Family) -> bool { false }
 
 #[cfg(windows)]
-pub use windows_only::follow;
+pub use windows_only::{follow, resume, shown};
 
 #[cfg(windows)]
 mod windows_only {
-    use crate::overlay::{is_steam, process_of};
+    use crate::{family::Family, overlay::{is_steam, process_of}};
     use std::{collections::HashMap, ffi::c_void, mem::size_of, time::{Duration, Instant}};
     use windows::{
         core::BOOL,
         Win32::{
-            Foundation::{CloseHandle, HWND, LPARAM, RECT},
+            Foundation::{HWND, LPARAM, RECT},
             Graphics::{Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED}, Gdi::{GetMonitorInfoW, MonitorFromWindow, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST}},
-            System::{Diagnostics::ToolHelp::*, Threading::{AttachThreadInput, GetCurrentThreadId}},
+            System::Threading::{AttachThreadInput, GetCurrentThreadId},
             UI::WindowsAndMessaging::*,
         },
     };
@@ -35,52 +39,36 @@ mod windows_only {
         });
     }
 
-    /// A game may open a web page. That one shouldn't fill your screen.
-    const BROWSERS: [&str; 7] = ["chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe", "zen.exe"];
-
-    /// The program we started, and what that started. A launcher often starts the real game and then closes itself.
-    struct Family(HashMap<u32, Instant>);
-    impl Family {
-        fn look(&mut self) {
+    /// The biggest window that could be a game. `hidden`: also one that you put away, like when you go to OpenClient.
+    fn window(family: &Family, hidden: bool) -> Option<HWND> {
+        struct Look<'a> { family: &'a Family, hidden: bool, best: Option<(i64, HWND)> }
+        unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
             unsafe {
-                let Ok(all) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return };
-                let (mut p, mut list) = (PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() }, vec![]);
-                let mut more = Process32FirstW(all, &mut p).is_ok();
-                while more {
-                    let name = String::from_utf16_lossy(&p.szExeFile).split('\0').next().unwrap_or("").to_lowercase();
-                    if self.0.contains_key(&p.th32ProcessID) || !BROWSERS.contains(&name.as_str()) { list.push((p.th32ProcessID, p.th32ParentProcessID)); }
-                    more = Process32NextW(all, &mut p).is_ok();
+                let look = &mut *(l.0 as *mut Look);
+                if look.family.has(process_of(h)) && could_be_a_game(h, look.hidden) {
+                    let (mut p, mut r) = (WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() }, rect(h));
+                    // A window that was put away is tiny. What counts is how large it was.
+                    if IsIconic(h).as_bool() && GetWindowPlacement(h, &mut p).is_ok() { r = p.rcNormalPosition; }
+                    let size = (r.right - r.left) as i64 * (r.bottom - r.top) as i64;
+                    if look.best.is_none_or(|b| size > b.0) { look.best = Some((size, h)); }
                 }
-                let _ = CloseHandle(all);
-                let now = Instant::now();
-                for (id, _) in &list { if let Some(t) = self.0.get_mut(id) { *t = now; } }
-                loop {
-                    let new: Vec<u32> = list.iter().filter(|(id, parent)| !self.0.contains_key(id) && self.0.contains_key(parent)).map(|x| x.0).collect();
-                    if new.is_empty() { break }
-                    self.0.extend(new.into_iter().map(|id| (id, now)));
-                }
-                // Windows uses numbers again. So forget a closed program, but not right away: its game may just be starting.
-                self.0.retain(|_, t| t.elapsed() < Duration::from_secs(10));
             }
+            true.into()
         }
-        /// The biggest window that could be a game.
-        fn window(&self) -> Option<HWND> {
-            struct Look<'a> { family: &'a Family, best: Option<(i64, HWND)> }
-            unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
-                unsafe {
-                    let look = &mut *(l.0 as *mut Look);
-                    if look.family.0.contains_key(&process_of(h)) && could_be_a_game(h) {
-                        let r = rect(h);
-                        let size = (r.right - r.left) as i64 * (r.bottom - r.top) as i64;
-                        if look.best.is_none_or(|b| size > b.0) { look.best = Some((size, h)); }
-                    }
-                }
-                true.into()
-            }
-            let mut look = Look { family: self, best: None };
-            let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut look as *mut _ as isize)) };
-            look.best.map(|x| x.1)
-        }
+        let mut look = Look { family, hidden, best: None };
+        let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut look as *mut _ as isize)) };
+        look.best.map(|x| x.1)
+    }
+
+    /// Can you see the game already? None: this system doesn't tell.
+    pub fn shown(family: &Family) -> Option<bool> { Some(window(family, true).is_some()) }
+
+    /// Back to the game. False = it has no window.
+    pub fn resume(family: &Family) -> bool {
+        let Some(h) = window(family, true) else { return false };
+        unsafe { if IsIconic(h).as_bool() { let _ = ShowWindowAsync(h, SW_RESTORE); } }
+        to_front(h);
+        true
     }
 
     fn rect(h: HWND) -> RECT { let mut r = RECT::default(); let _ = unsafe { GetWindowRect(h, &mut r) }; r }
@@ -95,12 +83,12 @@ mod windows_only {
         style(h) & WS_CAPTION.0 != WS_CAPTION.0 && r.left <= s.left && r.top <= s.top && r.right >= s.right && r.bottom >= s.bottom
     }
     /// Not a question, a text window, a tooltip or something you can't see.
-    fn could_be_a_game(h: HWND) -> bool {
+    fn could_be_a_game(h: HWND, hidden: bool) -> bool {
         unsafe {
-            if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() || GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid()) { return false }
+            if !IsWindowVisible(h).as_bool() || (!hidden && IsIconic(h).as_bool()) || GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid()) { return false }
             if GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) != 0 { return false }
-            let mut hidden = 0u32;
-            if DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut hidden as *mut _ as *mut c_void, 4).is_ok() && hidden != 0 { return false }
+            let mut cloaked = 0u32;
+            if DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as *mut c_void, 4).is_ok() && cloaked != 0 { return false }
             let mut name = [0u16; 64];
             let n = GetClassNameW(h, &mut name).max(0) as usize;
             let name = String::from_utf16_lossy(&name[..n]);
@@ -141,12 +129,12 @@ mod windows_only {
     struct Seen { since: Instant, at: RECT, tries: u8, calm: u8 }
 
     pub(super) fn watch(m: HMONITOR, program: u32, fill: bool, say: impl Fn(String)) {
-        let (start, mut family, mut seen) = (Instant::now(), Family(HashMap::from([(program, Instant::now())])), HashMap::<isize, Seen>::new());
-        while !family.0.is_empty() {
+        let (start, mut family, mut seen) = (Instant::now(), Family::new(program, ""), HashMap::<isize, Seen>::new());
+        while !family.is_empty() {
             // Some games take long to start, and some launchers start one much later.
             std::thread::sleep(Duration::from_millis(if start.elapsed() < Duration::from_secs(120) || seen.values().any(|s| s.since.elapsed() < Duration::from_secs(30)) { 300 } else { 1500 }));
             family.look();
-            let Some(h) = family.window() else { continue };
+            let Some(h) = window(&family, false) else { continue };
             if unsafe { IsHungAppWindow(h).as_bool() } { continue } // busy with loading
             let at = rect(h);
             let s = seen.entry(h.0 as isize).or_insert(Seen { since: Instant::now(), at: RECT::default(), tries: 0, calm: 0 });
@@ -161,7 +149,7 @@ mod windows_only {
                 if s.tries == 1 { say(format!("Its window was {} x {}. Made it fill the screen, without edges", at.right - at.left, at.bottom - at.top)); }
             }
             let front = unsafe { GetForegroundWindow() };
-            if family.0.contains_key(&process_of(front)) { s.calm += 1; s.calm = s.calm.min(10); }
+            if family.has(process_of(front)) { s.calm += 1; s.calm = s.calm.min(10); }
             // Once it was in front for a while, only push Steam and ourselves away. Another program is something you opened.
             else if s.calm < 10 && (s.calm < 3 || front.is_invalid() || is_steam(front) || process_of(front) == std::process::id()) { to_front(h); }
         }
@@ -185,13 +173,13 @@ mod windows_only {
             let m = unsafe { MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTONEAREST) }.0 as isize;
             let t = { let said = said.clone(); std::thread::spawn(move || watch(HMONITOR(m as *mut c_void), id, fill, |x| said.lock().unwrap().push(x))) };
             std::thread::sleep(Duration::from_secs(secs));
-            let mut f = Family(HashMap::from([(id, Instant::now())]));
+            let mut f = Family::new(id, "");
             f.look();
-            let h = f.window().expect("a window");
+            let h = window(&f, false).expect("a window");
             let front = unsafe { GetForegroundWindow() };
-            let out = (fills(h), rect(h), f.0.contains_key(&process_of(front)), said.lock().unwrap().len());
+            let out = (fills(h), rect(h), f.has(process_of(front)), said.lock().unwrap().len());
             println!("{code:?} fill {fill}: fills {}, {:?}, in front {}, said {:?}", out.0, out.1, out.2, said.lock().unwrap());
-            for p in f.0.keys() { let _ = Command::new("taskkill").args(["/f", "/pid", &p.to_string()]).output(); }
+            assert!(f.stop());
             let _ = c.wait();
             t.join().unwrap(); // stops by itself
             out
@@ -213,10 +201,10 @@ mod windows_only {
         fn screen_comes_to_the_front() {
             let open = |code: &str| { 
                 let (c, start) = (game(code), Instant::now());
-                let mut f = Family(HashMap::from([(c.id(), start)]));
+                let mut f = Family::new(c.id(), "");
                 loop {
                     f.look();
-                    if let Some(h) = f.window() { std::thread::sleep(Duration::from_secs(1)); return (h, f, c) }
+                    if let Some(h) = window(&f, false) { std::thread::sleep(Duration::from_secs(1)); return (h, f, c) }
                     assert!(start.elapsed() < Duration::from_secs(60), "a window");
                     std::thread::sleep(Duration::from_millis(300));
                 }
@@ -230,7 +218,17 @@ mod windows_only {
                 println!("in front: {}", front == h);
                 assert!(front == h);
             }
-            for p in a.1.0.keys().chain(b.1.0.keys()) { let _ = Command::new("taskkill").args(["/f", "/pid", &p.to_string()]).output(); }
+            // The same for a game that you put away, or that is behind OpenClient.
+            let mut a = a;
+            unsafe { let _ = ShowWindow(a.0, SW_MINIMIZE); }
+            std::thread::sleep(Duration::from_millis(600));
+            a.1.look();
+            assert!(window(&a.1, false).is_none() && shown(&a.1) == Some(true));
+            assert!(resume(&a.1));
+            std::thread::sleep(Duration::from_millis(900));
+            assert!(unsafe { GetForegroundWindow() } == a.0 && !unsafe { IsIconic(a.0) }.as_bool(), "back in front");
+            let mut b = b;
+            assert!(a.1.stop() && b.1.stop());
         }
         #[test]
         #[ignore = "opens windows, so only by hand"]

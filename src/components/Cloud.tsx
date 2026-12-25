@@ -2,7 +2,7 @@
 // You see it when you restore a backup, and later from Settings > Backup.
 import { useEffect, useState } from "react";
 import { api, type Backup, type State } from "../api";
-import { playtime } from "../format";
+import { latestSave, playtime } from "../format";
 import { attempt, toast, useStore } from "../state/store";
 import { addLocation } from "./Folders";
 import { locate } from "./OwnApp";
@@ -75,7 +75,7 @@ export function CloudList({ folder, first, connected, onClose }: { folder: strin
       {!!list.length && <h3 className="font-bold">Apps</h3>}
       <div>
         {list.map((a, i) => (
-          <Row key={a.id} title={a.name} hint={`${a.own ? (a.program != null ? `Your own app, ${size(a.program)}. ` : "Your own app. It isn't in the cloud, so you choose where it is on this computer. ") : ""}${playtime(a.playtime)}, ${a.saves ? `${a.saves} save files (${size(a.size)})` : "no saves"}`}>
+          <Row key={a.id} title={a.name} hint={`${a.own ? (a.program != null ? `Your own app, ${size(a.program)}. ` : "Your own app. It isn't in the cloud, so you choose where it is on this computer. ") : ""}${playtime(a.playtime)}, ${a.saves ? `${a.saves} save files (${size(a.size)})${a.latest_save ? `. Latest save: ${latestSave(a.latest_save)}` : ""}` : "no saves"}`}>
             {box(a.id)?.installed ? <span className="text-dim">Already installed</span> : <>
               {apps.includes(a.id) && (!a.own || a.program != null) && data.libraries.length > 1 && <Choice title={`Where should ${a.name} go?`} value={where[a.id] ?? data.libraryDefault} options={data.libraries.map((l) => ({ id: l.id, name: l.path }))} onPick={(id) => setWhere((w) => ({ ...w, [a.id]: id }))} />}
               <Toggle first={i === 0} label={`Download ${a.name}`} on={apps.includes(a.id)} onChange={(on) => !job && setApps((x) => flip(x, a.id, on))} />

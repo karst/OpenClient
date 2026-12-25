@@ -401,6 +401,9 @@ impl Core {
                     None => todo.art.push((b.id.clone(), kind.clone(), src.clone())),
                 }
             }
+            let who = |id: &str| if id == self.device { Some(device_name()) } else { names.get(id).cloned() };
+            let shown = format!("latest_save:{}", b.id);
+            later.push((shown.clone(), e.show_save(who).to_string()));
             // Saves
             if b.no_backup || only.is_some_and(|o| o != b.id) || self.busy.lock().unwrap().contains(&b.id) { continue }
             let stop = || self.running.lock().unwrap().contains(&b.id);
@@ -414,7 +417,11 @@ impl Core {
             let deleted: Vec<PathBuf> = self.db.setting(&gone).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
             let limit = match self.backup_limit() { 0 => u64::MAX, mb => mb << 20 };
             let folders = self.save_folders(&b);
+            let newest = latest_save(&e.files);
             let r = sync_saves(&folders, &mut known, &mut e.files, &mut e.items, &Job { store, backups: &backups, ignore: &ignore, limit, deleted: &deleted, stop: &stop, search: &|key, e| self.find_lost(&b, &olds, key, e) });
+            // Only a save from this computer can make it newer.
+            if let Some(t) = latest_save(&e.files).filter(|t| newest.is_none_or(|n| *t > n)) { e.saved = Timed { time: t, value: self.device.clone() }; }
+            later.push((shown, e.show_save(who).to_string()));
             // Somebody can throw away files in Google Drive. If this computer still has that save, put it back.
             if r.is_ok() && store.1.is_some() {
                 for f in &folders {
@@ -569,7 +576,7 @@ pub fn inspect(folder: &Path) -> R<Value> {
     let m = merge(&all);
     let apps: Vec<Value> = m.boxes.iter().filter(|(id, b)| b.app && (m.repos.contains_key(*id) || b.picked.value || (b.picked.time == 0 && (b.installed || !b.files.is_empty()))) && m.repos.iter().any(|(r, e)| e.value.present && (belongs(id, r)))).map(|(id, b)| {
         let files: Vec<&Entry> = b.files.values().map(|f| &f.value).filter(|f| f.sha.is_some()).collect();
-        json!({ "id": id, "name": b.name, "playtime": b.playtime.values().sum::<u64>(), "installed": b.installed, "own": crate::own::is_id(id), "program": b.programs.get(OS).filter(|c| !c.value.device.is_empty()).map(|c| c.value.size), "saves": files.len(), "size": files.iter().map(|f| f.size).sum::<u64>() })
+        json!({ "id": id, "name": b.name, "playtime": b.playtime.values().sum::<u64>(), "installed": b.installed, "own": crate::own::is_id(id), "program": b.programs.get(OS).filter(|c| !c.value.device.is_empty()).map(|c| c.value.size), "latest_save": b.show_save(|id| all.iter().find(|d| d.device.id == id).map(|d| d.device.name.clone())), "saves": files.len(), "size": files.iter().map(|f| f.size).sum::<u64>() })
     }).collect();
     let devices: Vec<Value> = all.iter().map(|d| json!({ "name": d.device.name, "os": d.device.os, "time": d.saved_at })).collect();
     Ok(json!({ "found": !all.is_empty(), "apps": apps, "devices": devices, "repos": m.repos.values().filter(|r| r.value.present).count() }))
