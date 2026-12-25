@@ -51,7 +51,8 @@ const list = async (root, path) => (await call("fs.list", { root, path }).catch(
 const read = (root, path) => call("fs.readText", { root, path }).catch(() => "");
 const bytes = async (root, path, offset, length) => Uint8Array.from(atob(await call("fs.readBytes", { root, path, offset, length })), (c) => c.charCodeAt(0));
 const parse = (text) => { try { return JSON.parse(text.replace(/^\uFEFF/, "")); } catch { return null; } };
-const copy = (from, path, keep = true) => call("fs.copy", { ...from, to: { root: "user", path }, keep });
+/** With a title, OpenClient says what it copies next to the progress bar. */
+const copy = (from, path, keep = true, title = "") => call("fs.copy", { root: from.root, path: from.path, to: { root: "user", path }, keep, title });
 const size = (n) => (n > 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n > 1e6 ? `${Math.round(n / 1e6)} MB` : `${Math.ceil(n / 1e3)} kB`);
 const date = (sec) => new Date(sec * 1000).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 const count = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
@@ -512,7 +513,7 @@ async function takeAll(e) {
   const has = (path) => call("fs.size", { with: [{ root: e.root, path: join(e.base, path) }] }).then((x) => x.files > 0, () => false);
   for (const path of WHOLE) if (await has(path)) await copy({ root: e.root, path: join(e.base, path) }, path);
   // One by one, so mods that you brought over from somewhere else stay.
-  for (const m of e.mods) if (!m.here) await copy({ root: m.root, path: m.path }, `mods/contents/${m.game}/${m.name}`);
+  for (const m of e.mods) if (!m.here) await copy({ root: m.root, path: m.path }, `mods/contents/${m.game}/${m.name}`, true, m.name);
   for (const g of await list(e.root, join(e.base, "games"))) { const p = `games/${g.name}/gui`; if (g.dir && await has(p)) await copy({ root: e.root, path: join(e.base, p) }, p); }
   await loadHome(); await findSources();
   s.note = `Ryubing now continues where ${e.name} stopped. Nothing was removed there.`;
@@ -674,7 +675,7 @@ openclient.on("action", ({ id, item, value, action }) => {
     case "oldmod": return work("Copying the mod. A big one can take a while...", async () => {
       const m = e.mods.find((x) => x.id === item);
       if (s.info.running) throw new Error("Close Ryubing first.");
-      await copy({ root: m.root, path: m.path }, `mods/contents/${m.game}/${m.name}`);
+      await copy({ root: m.root, path: m.path }, `mods/contents/${m.game}/${m.name}`, true, m.name);
       m.here = true;
       s.note = `${m.name} is in Ryubing now. It's made for one version of ${nameOf(m.game)}, so if the game doesn't start, check that version or switch the mod off in Ryubing.`;
     });
