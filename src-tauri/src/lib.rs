@@ -618,10 +618,14 @@ impl Core {
         let steam_pad = runner::only_steam_pad(&b);
         if steam_pad { self.log(id, "It only listens to the controller that Steam makes, so Steam's menu keeps your presses to itself"); }
 
+        // The last lines, for a module that wants to tell why it stopped.
+        let last = Arc::new(Mutex::new(std::collections::VecDeque::<String>::new()));
         for out in child.output() {
-            let (me, id) = (self.clone(), id.to_string());
+            let (me, id, last) = (self.clone(), id.to_string(), last.clone());
             std::thread::spawn(move || for line in BufReader::new(out).split(b'\n').map_while(Result::ok) {
-                me.log(&id, String::from_utf8_lossy(&line).chars().take(500).collect::<String>());
+                let line = String::from_utf8_lossy(&line).chars().take(500).collect::<String>();
+                { let mut l = last.lock().unwrap(); l.push_back(line.clone()); if l.len() > 20 { l.pop_front(); } }
+                me.log(&id, line);
             });
         }
         if overlay::by_steam() && !gaming_mode() {
@@ -661,6 +665,8 @@ impl Core {
             let (code, signal) = child.status();
             let mut end = watch.result(code, signal, secs);
             end["steamPad"] = json!(steam_pad);
+            std::thread::sleep(Duration::from_millis(100)); // its last words may still be on their way
+            end["last"] = json!(*last.lock().unwrap());
             let forced = me.games_open.lock().unwrap().remove(&id).is_some_and(|g| g.1);
             if forced { end["how"] = json!("stopped"); }
             me.log(&id, if forced { format!("You forced it to close after {secs} s") } else { ended::in_words(&end) });

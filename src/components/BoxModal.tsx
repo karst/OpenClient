@@ -60,6 +60,9 @@ export function BoxModal({ box, start, onClose }: { box: Box; start: string; onC
   }, [here]);
   const p = progress[box.id], pct = p?.total ? Math.round((p.done / p.total) * 100) : 0;
   const launch = async (sure: boolean) => {
+    // Some modules start the app themselves, because they first get things ready.
+    const own = box.module?.enabled && moduleUi[box.id] ? box.module.def.launch : "";
+    if (own) return tell(box.id, "action", { id: own });
     setStarting(true); // it may first get your newest saves from the backup
     const ok = await attempt(api.launch(box.id, sure));
     setStarting(false);

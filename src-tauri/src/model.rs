@@ -449,6 +449,9 @@ pub struct ModuleDef {
     pub secrets: BTreeMap<String, SecretDef>,
     /// Replaces menu sounds: name -> .wav or .ogg file in the repo
     pub sounds: BTreeMap<String, String>,
+    /// The Launch button sends this action to the module, which then starts the app itself. Empty = just start it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub launch: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

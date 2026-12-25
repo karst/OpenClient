@@ -224,6 +224,12 @@ Can two modules of your side repo use the same files, like the save of a game th
 - `system.info` has `partners: { "my-emulator": { here, installed, running } }`. Isn't it there? Then OpenClient is too old for this
 - After `fs.copy` to a shared folder, the other module gets a `refresh`, and its backup runs. It works the other way around too
 
+## The Launch button
+
+Does your module have to get something ready before the app can start? Then add `"launch": "play"` to `module`. The Launch button of the app then sends the action `play` to your module, and your module starts the app with `process.launch`. Older versions of OpenClient start the app directly.
+
+After the app closed, `system.info` tells how: `ended: { how, code, signal, secs, last }`. `last` has the last lines that it wrote, for example to show why it stopped.
+
 ## One thing at a time
 
 Add `title: "My world"` to `openclient.render` while the user is looking at one thing inside the app. Your tabs then fill the window under that title. Leave it out again to go back.

@@ -7,7 +7,7 @@ export type Appearance = { tint: string | null; radius: number; show_badges: boo
 export type ArtKind = "grid" | "hero" | "logo" | "icon";
 type Installed = { version: string; asset: string; sha256: string; verified: boolean; executable: string | null; develop: boolean };
 type ModuleInfo = {
-  def: { permissions: string[]; settings_schema: unknown; sounds: Record<string, string> };
+  def: { permissions: string[]; settings_schema: unknown; sounds: Record<string, string>; launch?: string };
   code_sha256: string;
   enabled: boolean;
   changed: boolean;
