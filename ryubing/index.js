@@ -34,7 +34,7 @@ const s = {
   folder: null, games: [], extras: [], fresh: [], pinned: [], names: new Map(),
   saves: new Map(), // in Ryubing: "game:user" or "game:device" -> save
   local: { done: {}, want: {}, skip: {} }, waiting: [], both: [], shots: [],
-  controls: null, swap: null,
+  controls: null, swap: null, config: "", page: "system",
   sources: [], source: null, // other emulators, and the one you're looking at
   cur: null,
 };
@@ -230,12 +230,14 @@ async function loadHome() {
     games.push({ ...x, ref: `${x.root}/${x.path}`, id, name: s.names.get(id) || file });
   }
   s.games = games.sort((a, b) => a.name.localeCompare(b.name));
+  await firstConfig().catch(() => {});
   await tellRyubing().catch(() => {});
   await findNew();
   await loadSaves();
   await settle();
-  await settleControls().catch((e) => { s.error = `Controls: ${e.message}`; });
   await settleSwap().catch((e) => { s.error = `Controls: ${e.message}`; });
+  await settleControls().catch((e) => { s.error = `Controls: ${e.message}`; });
+  s.config = await read("user", "Config.json");
   s.shots = (await list("user", "screenshots")).filter((f) => /\.(png|jpe?g)$/i.test(f.name)).sort((a, b) => b.time - a.time);
   s.pinned = await call("library.pins", { ids: s.games.map((x) => x.ref) });
 }
@@ -273,10 +275,16 @@ const shown = (x, v) => (v === undefined ? "unknown" : x.show ? x.show(v) : v ==
 /** One value at the top level of Config.json. We change only that text: some numbers in it are too large for JavaScript. */
 const spot = (key) => new RegExp(`^( {2}|\\t)"${key}":[ \\t]*("(?:[^"\\\\]|\\\\.)*"|\\[[^\\]]*\\]|-?[\\w.+-]+)`, "m");
 const getSetting = (text, key) => { const at = listSpot(text, key); return parse(at ? text.slice(...at) : text.match(spot(key))?.[2] ?? "") ?? undefined; };
-async function setSetting(key, change, fill) {
+/** `after`: when a version of Ryubing didn't write this line yet, it comes after that one. */
+async function setSetting(key, change, fill, after) {
   if (s.info.running) throw new Error("Close Ryubing first.");
   const text = await read("user", "Config.json");
   const at = listSpot(text, key); // names of folders can have [ and ] in them
+  if (!at && !spot(key).test(text) && after) {
+    const [, end] = listSpot(text, after), next = `${text.slice(0, end)},\n  "${key}": ${JSON.stringify(change(undefined))}${text.slice(end)}`;
+    if (parse(next) === null) throw new Error("Ryubing's settings file has something in it that this module doesn't understand. Nothing was changed.");
+    return void await call("fs.writeText", { root: "user", path: "Config.json", text: next });
+  }
   if (!at && !spot(key).test(text)) throw new Error("Start Ryubing once and close it. After that, its settings are there to change.");
   const value = JSON.stringify(change(getSetting(text, key)));
   const next = at ? text.slice(0, at[0]) + value + text.slice(at[1]) : text.replace(spot(key), (_, space) => `${space}"${key}": ${value}`);
@@ -397,13 +405,14 @@ async function settleControls() {
     s.controls.has[kind] = Object.keys(here).length > 0;
     s.controls.waits[kind] = !s.controls.has[kind] && !!there;
     if (!s.controls.has[kind] || l.off || s.info.running) continue;
-    if (!there) { await shareControls(kind, here, null, l); continue; }
+    if (!there) { if (!untouched(kind, here)) await shareControls(kind, here, null, l); continue; }
     if (!differ(here, there)) {
       if (Object.keys(here).some((n) => !there[n])) await shareControls(kind, here, there, l); else l[kind] = { ...l[kind], here: print(here), there: print(there) };
       continue;
     }
     const was = l[kind], mine = was?.here !== print(here), theirs = was?.there !== print(there);
-    if (!was || (mine && theirs)) s.controls.ask[kind] = true;
+    if (!was && untouched(kind, here)) await takeControls(kind, here, there, l);
+    else if (!was || (mine && theirs)) s.controls.ask[kind] = true;
     else if (mine) await shareControls(kind, here, there, l);
     else await takeControls(kind, here, there, l);
   }
@@ -451,57 +460,90 @@ const DEVICE = /^(id|name|version|backend|controller_type|player_index|enable_dy
 const ONLY_SOME = /^(Paddle\d|Misc\d|Touchpad|Single\w+)$/;
 const kindOf = (x) => (/^Gamepad/.test(x.backend) ? "pad" : x.backend === "WindowKeyboard" ? "keys" : "");
 
-// Ryubing listens to one device per player. "Dynamic Input Swap" makes it listen to the keyboard and your controller, and
+// Ryubing listens to one device per player. "Dynamic Input Swap" makes it listen to the keyboard and your controllers, and
 // use the one you touched last. It has two switches for that and a list of devices, so all three have to fit.
-const MY_KEYS = "OpenClient"; // your own keys, as a profile of Ryubing. Without one it uses its standard keys
+const MY_KEYS = "OpenClient", KEY_FILE = `profiles/keyboard/${MY_KEYS}.json`; // your own keys, as a profile of Ryubing
 const SWAP = "player_input_assignments";
-/** Player 1: null = this Ryubing can't do it, or there's no controller yet. */
+const STANDARD_KEYS = { left_joycon_stick: { stick_up: "W", stick_down: "S", stick_left: "A", stick_right: "D", stick_button: "F" }, right_joycon_stick: { stick_up: "I", stick_down: "K", stick_left: "J", stick_right: "L", stick_button: "H" },
+  left_joycon: { button_minus: "Minus", button_l: "E", button_zl: "Q", button_sl: "Unbound", button_sr: "Unbound", dpad_up: "Up", dpad_down: "Down", dpad_left: "Left", dpad_right: "Right" },
+  right_joycon: { button_plus: "Plus", button_r: "U", button_zr: "O", button_sl: "Unbound", button_sr: "Unbound", button_x: "C", button_b: "X", button_y: "V", button_a: "Z" } };
+const STANDARD_PAD = { left_joycon_stick: { joystick: "Left", invert_stick_x: false, invert_stick_y: false, rotate90_cw: false, stick_button: "LeftStick" }, right_joycon_stick: { joystick: "Right", invert_stick_x: false, invert_stick_y: false, rotate90_cw: false, stick_button: "RightStick" },
+  deadzone_left: 0.1, deadzone_right: 0.1, range_left: 1, range_right: 1, trigger_threshold: 0.5, motion: { motion_backend: "GamepadDriver", sensitivity: 100, gyro_deadzone: 1, enable_motion: true },
+  rumble: { strong_rumble: 1, weak_rumble: 1, enable_rumble: false, use_hdrumble: false }, led: { enable_led: false, turn_off_led: false, use_rainbow: false, led_color: 0 },
+  left_joycon: { button_minus: "Back", button_l: "LeftShoulder", button_zl: "LeftTrigger", button_sl: "SingleLeftTrigger0", button_sr: "SingleRightTrigger0", dpad_up: "DpadUp", dpad_down: "DpadDown", dpad_left: "DpadLeft", dpad_right: "DpadRight" },
+  right_joycon: { button_plus: "Start", button_r: "RightShoulder", button_zr: "RightTrigger", button_sl: "SingleLeftTrigger1", button_sr: "SingleRightTrigger1", button_x: "Y", button_b: "A", button_y: "X", button_a: "B" } };
+const keyboardOne = (keys) => ({ ...structuredClone(keys), version: 1, backend: "WindowKeyboard", id: "0", name: "All Keyboards", controller_type: "ProController", player_index: "Player1", enable_dynamic_gamepad_swap: false });
+
+// Steam shows every controller to games as its own "virtual" one, also the buttons of a Steam Deck and a controller that you
+// connect to it. That one has the same number on every computer, so we know it before Ryubing has seen it. A device that
+// isn't there does no harm: Ryubing skips it. The last two are the Deck's buttons without Steam. The numbers are from SDL.
+const VIRTUAL = { windows: "03000000de280000ff11000000007801", linux: "03000000de280000ff11000001000000" };
+const DECK_ITSELF = ["03000000de2800000512000011010000", "03000000de2800000512000000016800"];
+/** SDL's number, the way Ryubing writes it. `n`: the first, second... of the same kind. */
+const padId = (g, n = 0) => `${n}-000000${g.slice(0, 2)}-${g.slice(10, 12)}${g.slice(8, 10)}-${g.slice(14, 16)}${g.slice(12, 14)}-${g.slice(16, 20)}-${g.slice(20)}`;
+const steamPads = () => (VIRTUAL[s.info.os] ? [...[0, 1, 2, 3].map((n) => padId(VIRTUAL[s.info.os], n)), ...(s.info.os === "linux" ? DECK_ITSELF.map((g) => padId(g)) : [])] : []);
+
+const partsOf = (keys, shape) => { const out = structuredClone(shape); for (const [k, v] of Object.entries(keys ?? {})) { const path = k.split("."), last = path.pop(), o = path.reduce((x, p) => x?.[p], out); if (o && typeof o[last] === typeof v) o[last] = v; } return out; };
+const sharedKeys = async (kind) => (s.local.controls?.off ? null : toJson(await read("user", setFile(kind)))?.slots?.Player1?.keys ?? null);
+
+/** Player 1. `fresh`: Ryubing was never told what to do with several devices. */
 async function swapNow() {
   const text = await read("user", "Config.json"), all = getSetting(text, "input_config"), lists = getSetting(text, SWAP);
-  const one = Array.isArray(all) ? all.find((x) => x.player_index === "Player1") : null, mine = Array.isArray(lists) ? lists.find((x) => x.player_index === "Player1") : null;
-  const pad = kindOf(one ?? {}) === "pad" || !!mine?.devices?.some((d) => d.type === "Controller");
-  return { can: Array.isArray(lists) && !!one && pad, on: !!mine?.enable_dynamic_input_swap };
-}
-/** Writes your keys as a profile. Returns if there is one. */
-async function writeKeys() {
-  const keys = toJson(await read("user", setFile("keys")))?.slots?.Player1?.keys;
-  if (!keys) return false;
-  const out = { left_joycon_stick: {}, right_joycon_stick: {}, left_joycon: {}, right_joycon: {} };
-  for (const [k, v] of Object.entries(keys)) { const [part, name] = k.split("."); if (out[part] && name && typeof v === "string") out[part][name] = v; }
-  const path = `profiles/keyboard/${MY_KEYS}.json`, text = JSON.stringify({ ...out, version: 1, backend: "WindowKeyboard", id: "0", name: "All Keyboards", controller_type: "ProController", player_index: "Player1" }, null, 2);
-  if (await read("user", path) !== text) await call("fs.writeText", { root: "user", path, text });
-  return true;
+  const mine = Array.isArray(lists) ? lists.find((x) => x.player_index === "Player1") : null;
+  return { can: Array.isArray(all), on: !!mine?.enable_dynamic_input_swap, fresh: !mine };
 }
 async function setSwap(on) {
-  const keys = on && await writeKeys();
-  await setSetting("input_config", (l) => l.map((x) => (x.player_index === "Player1" ? { ...x, enable_dynamic_gamepad_swap: on } : x)));
-  const one = getSetting(await read("user", "Config.json"), "input_config").find((x) => x.player_index === "Player1");
-  await setSetting(SWAP, (l) => {
-    const old = l.find((x) => x.player_index === "Player1") ?? { player_index: "Player1", devices: [] }, devices = [...(old.devices ?? [])];
-    const need = (type, id) => { let d = devices.find((x) => x.type === type && (type === "Keyboard" || x.id === id)); if (!d) devices.push(d = { type, id, profile_name: null }); return d; };
-    if (kindOf(one) === "pad") need("Controller", one.id);
-    if (on) { const k = need("Keyboard", "0"); if (keys && !k.profile_name) k.profile_name = MY_KEYS; }
-    return [...l.filter((x) => x.player_index !== "Player1"), { ...old, enable_dynamic_input_swap: on, devices }];
-  });
+  if (s.info.running) throw new Error("Close Ryubing first.");
+  const text = await read("user", "Config.json"), all = getSetting(text, "input_config"), lists = getSetting(text, SWAP) ?? [];
+  let one = all.find((x) => x.player_index === "Player1"), profile = await read("user", KEY_FILE);
+  if (on) {
+    const isPad = kindOf(one ?? {}) === "pad", here = (await readControls()).keys;
+    // Did you choose keys here yourself? Then those stay, and the Controls tab asks which ones you want everywhere.
+    const keys = Object.keys(here).length && !untouched("keys", here) ? null : await sharedKeys("keys");
+    // Player 1 becomes a controller in the list, so your keys move to a profile. Ryubing uses both.
+    if (!profile && (keys || !isPad)) {
+      profile = JSON.stringify(keyboardOne(keys ? partsOf(keys, STANDARD_KEYS) : one ? Object.fromEntries(Object.keys(STANDARD_KEYS).map((k) => [k, one[k] ?? STANDARD_KEYS[k]])) : STANDARD_KEYS), null, 2);
+      await call("fs.writeText", { root: "user", path: KEY_FILE, text: profile });
+    }
+    if (!isPad && steamPads().length) one = { ...partsOf(await sharedKeys("pad"), STANDARD_PAD), version: 1, backend: "GamepadSDL3", id: steamPads()[0], name: "Steam Controller (0)", controller_type: one?.controller_type ?? "ProController", player_index: "Player1" };
+    else one ??= keyboardOne(STANDARD_KEYS);
+  }
+  if (one) one = { ...one, enable_dynamic_gamepad_swap: on };
+  const old = lists.find((x) => x.player_index === "Player1") ?? { player_index: "Player1", devices: [] };
+  // Not the controller of player 2.
+  const others = new Set([...all, ...lists.flatMap((x) => (x.devices ?? []).map((d) => ({ player_index: x.player_index, id: d.type === "Controller" ? d.id : "" })))].filter((x) => x.player_index !== "Player1").map((x) => x.id));
+  const devices = (old.devices ?? []).filter((d) => d.type !== "Controller" || d.id === one?.id || !(others.has(d.id) && steamPads().includes(d.id))).map((d) => ({ ...d }));
+  const need = (type, id) => { let d = devices.find((x) => x.type === type && (type === "Keyboard" || x.id === id)); if (!d) devices.push(d = { type, id, profile_name: null }); return d; };
+  if (kindOf(one ?? {}) === "pad") need("Controller", one.id);
+  if (on) {
+    for (const id of steamPads()) if (!others.has(id)) need("Controller", id);
+    const k = need("Keyboard", "0");
+    if (profile && !k.profile_name) k.profile_name = MY_KEYS;
+  }
+  const mine = { ...old, enable_dynamic_input_swap: on, devices };
+  const input = [...(one ? [one] : []), ...all.filter((x) => x.player_index !== "Player1")], next = [mine, ...lists.filter((x) => x.player_index !== "Player1")];
+  if (JSON.stringify(input) !== JSON.stringify(all)) await setSetting("input_config", () => input);
+  if (JSON.stringify(next) !== JSON.stringify(lists)) await setSetting(SWAP, () => next, false, "input_config");
 }
-/** On by itself, once per computer. After that it's up to you, here or in Ryubing. */
+/** On by itself. Did you turn it off, here or in Ryubing? Then it stays off. */
 async function settleSwap() {
   s.swap = await swapNow();
-  if (s.info.running) return;
-  if (s.swap.can && s.local.swap === undefined) { await setSwap(true); s.local.swap = true; await saveLocal(); s.swap = await swapNow(); }
-  else if (s.swap.on) await writeKeys(); // another computer may have changed your keys
+  if (s.info.running || !s.swap.can || s.local.swap === false) return;
+  const off = s.local.swap === true && !s.swap.on && !s.swap.fresh;
+  if (!off) await setSwap(true);
+  if (s.local.swap !== !off) { s.local.swap = !off; await saveLocal(); }
+  s.swap = await swapNow();
 }
 const withSwap = (tab) => ({ ...tab, blocks: [...swapBlocks(), ...tab.blocks] });
 function swapBlocks() {
-  if (!s.swap) return [];
-  if (!s.swap.can) return [T("Want to use your keyboard and a controller at the same time? First choose your controller once in Ryubing, under Settings > Input.")];
+  if (!s.swap?.can) return [];
   if (s.info.running) return [T(`Keyboard and controller at the same time: ${s.swap.on ? "on" : "off"}. Close Ryubing to change it.`)];
-  return [{ type: "toggle", id: "swap", label: "Keyboard and controller both work", value: s.swap.on }, T("Player 1 uses the one you touched last. In Ryubing this is called Dynamic Input Swap. When it's off, Ryubing only listens to the device you chose there.")];
+  return [{ type: "toggle", id: "swap", label: "Keyboard and controller both work", value: s.swap.on }, T("Player 1 uses the one you touched last. Every controller that you use through Steam works right away, also the buttons of a Steam Deck. Do you use a controller without Steam? Then choose it once in Ryubing, under Settings > Input.")];
 }
 
-/** Where a list in Config.json starts and ends. Brackets inside a text don't count. */
+/** Where a list or a group in Config.json starts and ends. Brackets inside a text don't count. */
 function listSpot(text, key) {
-  const at = text.match(new RegExp(`^( {2}|\\t)"${key}":[ \\t]*(?=\\[)`, "m"));
+  const at = text.match(new RegExp(`^( {2}|\\t)"${key}":[ \\t]*(?=[\\[{])`, "m"));
   if (!at) return null;
   const from = at.index + at[0].length;
   for (let i = from, depth = 0, quote = false; i < text.length; i++) {
@@ -511,6 +553,8 @@ function listSpot(text, key) {
   }
   return null;
 }
+/** Never changed: then it isn't your choice, so it doesn't go to your other computers, and theirs may come here. */
+const untouched = (kind, slots) => Object.keys(slots).join() === "Player1" && Object.entries(slots.Player1.keys).every(([k, v]) => pieceOf(kind === "pad" ? STANDARD_PAD : STANDARD_KEYS, k) === v);
 async function readControls() {
   const text = await read("user", "Config.json"), at = listSpot(text, "input_config"), all = at && parse(text.slice(...at)), out = { pad: {}, keys: {}, odd: [] };
   for (const x of Array.isArray(all) ? all : []) {
@@ -526,12 +570,20 @@ async function readControls() {
     walk(x, "");
     out[kind][x.player_index] ??= slot;
   }
+  // With keyboard and controller together, your keys are in a profile.
+  const profile = out.keys.Player1 ? null : toJson(await read("user", KEY_FILE));
+  if (profile) out.keys.Player1 = { keys: Object.fromEntries(Object.keys(STANDARD_KEYS).flatMap((k) => Object.entries(profile[k] ?? {}).map(([n, v]) => [`${k}.${n}`, v]))), own: [] };
   return out;
 }
 async function writeControls(kind, change) {
   const text = await read("user", "Config.json"), at = listSpot(text, "input_config"), all = parse(text.slice(...at));
   for (const [n, { set }] of Object.entries(change)) {
     const x = all.find((y) => kindOf(y) === kind && y.player_index === n);
+    if (!x) {
+      const profile = kind === "keys" && n === "Player1" ? toJson(await read("user", KEY_FILE)) : null;
+      if (profile) await call("fs.writeText", { root: "user", path: KEY_FILE, text: JSON.stringify(partsOf(set, profile), null, 2) });
+      continue;
+    }
     for (const [p, v] of Object.entries(set)) { const path = p.split("."), last = path.pop(), o = path.reduce((y, k) => y?.[k], x); if (o && typeof o[last] === typeof v) o[last] = v; }
   }
   const next = text.slice(0, at[0]) + JSON.stringify(all, null, 2).replace(/\n/g, "\n  ") + text.slice(at[1]);
@@ -621,6 +673,7 @@ async function takeAll(e) {
   // One by one, so mods that you brought over from somewhere else stay.
   for (const m of e.mods) if (!m.here) await copy({ root: m.root, path: m.path }, `mods/contents/${m.game}/${m.name}`, true, m.name);
   for (const g of await list(e.root, join(e.base, "games"))) { const p = `games/${g.name}/gui`; if (g.dir && await has(p)) await copy({ root: e.root, path: join(e.base, p) }, p); }
+  delete s.local.swap; await saveLocal(); // the settings are those of the other one now
   await loadHome(); await findSources();
   s.note = `Ryubing now continues where ${e.name} stopped. Nothing was removed there.`;
 }
@@ -640,6 +693,111 @@ async function later(x, now) {
   const g = s.games.find((y) => y.id === idOf(x.key) && y.here);
   await start(g);
   s.note = g ? "Close the game as soon as you see its first screen. Then your save goes in." : `Start ${nameOf(x.key)} in Ryubing, and close it as soon as you see its first screen. Then your save goes in.`;
+}
+
+// ------------------------------------------------------------------ all settings of Ryubing
+//
+// The same groups, names and choices as in Ryubing's own window. They're lines in Config.json. [key, title, choices, more]
+// Choices: ONOFF, a list of [value, title], or a check for something that you type.
+
+/** What Ryubing writes the first time it starts. With this, your folders and controller are ready before that. */
+const FIRST = { version: 73, enable_file_log: true, backend_threading: "Auto", res_scale: 1, res_scale_custom: 1, max_anisotropy: -1, aspect_ratio: "Fixed16x9", anti_aliasing: "None", scaling_filter: "Bilinear", scaling_filter_level: 80, graphics_shaders_dump_path: "",
+  logging_enable_debug: false, logging_enable_stub: true, logging_enable_info: true, logging_enable_warn: true, logging_enable_error: true, logging_enable_trace: false, logging_enable_guest: true, logging_enable_fs_access_log: false, logging_enable_net_log: false, logging_enable_avalonia: false, logging_filtered_classes: [], logging_graphics_debug_level: "None",
+  system_language: "AmericanEnglish", system_region: "USA", system_time_zone: "UTC", system_time_offset: 0, match_system_time: false, use_input_global_config: false, docked_mode: true, enable_discord_integration: true, check_updates_on_start: false, update_checker_type: "PromptAtStartup", focus_lost_action_type: "DoNothing", show_confirm_exit: true, ignore_applet: false, skip_user_profiles: false, remember_window_state: true, show_title_bar: true, enable_hardware_acceleration: true, hide_cursor: 1,
+  enable_vsync: false, vsync_mode: 0, enable_custom_vsync_interval: false, custom_vsync_interval: 120, enable_shader_cache: true, enable_texture_recompression: false, enable_macro_hle: true, enable_color_space_passthrough: false, enable_ptc: true, enable_low_power_ptc: false, tick_scalar: 200, enable_internet_access: false, enable_fs_integrity_checks: true, fs_global_access_log_mode: 0, audio_backend: "SDL3", audio_volume: 1, memory_manager_mode: "HostMappedUnsafe", dram_size: 0, ignore_missing_services: false,
+  gui_columns: { fav_column: true, icon_column: true, app_column: true, dev_column: true, version_column: true, ldn_info_column: false, time_played_column: true, last_played_column: true, file_ext_column: true, file_size_column: true, path_column: true }, column_sort: { sort_column_id: 0, sort_ascending: false }, game_dirs: [], autoload_dirs: [], shown_file_types: { nsp: true, pfs0: true, xci: true, nca: true, nro: true, nso: true },
+  window_startup: { window_size_width: 1280, window_size_height: 760, window_position_x: 0, window_position_y: 0, window_maximized: false }, language_code: "en_US", base_style: "Dark", game_list_view_mode: 0, show_names: true, grid_size: 2, application_sort: 0, is_ascending_order: true, start_fullscreen: false, start_no_ui: false, show_console: true, enable_keyboard: false, enable_mouse: false, disable_input_when_out_of_focus: false,
+  hotkeys: { toggle_vsync_mode: "F1", screenshot: "F8", show_ui: "F4", pause: "F5", toggle_mute: "F2", res_scale_up: "Unbound", res_scale_down: "Unbound", volume_up: "Unbound", volume_down: "Unbound", custom_vsync_interval_increment: "Unbound", custom_vsync_interval_decrement: "Unbound", turbo_mode: "Unbound", turbo_mode_while_held: false },
+  input_config: [], player_input_assignments: [], allow_duplicate_device_assignment: false, rainbow_speed: 1, graphics_backend: "Vulkan", preferred_gpu: "", multiplayer_mode: 0, multiplayer_lan_interface_id: "0", multiplayer_disable_p2p: false, multiplayer_ldn_passphrase: "", ldn_server: "", use_hypervisor: true, gclow_latency: false, enable_gdb_stub: false, gdb_stub_port: 55555, debugger_suspend_on_start: false, show_dirty_hacks: false, dirty_hacks: [], pause_emulation_while_scanning_amiibo: true };
+
+/** A computer where Ryubing never started. OpenClient updates Ryubing, so it doesn't have to ask you about that itself. */
+async function firstConfig() {
+  if (!s.info.installed || s.info.running || (await list("user", "")).some((f) => f.name === "Config.json")) return;
+  const config = { ...FIRST, show_title_bar: s.info.os !== "windows", update_checker_type: "Off", input_config: [keyboardOne(STANDARD_KEYS)] };
+  await call("fs.writeText", { root: "user", path: "Config.json", text: JSON.stringify(config, null, 2) });
+}
+
+const ONOFF = "onoff";
+const range = (min, max, whole = true) => (t) => { const n = Number(t.trim().replace(",", ".")); if (!t.trim() || !(n >= min && n <= max) || (whole && !Number.isInteger(n))) throw new Error(`Type a number from ${min} to ${max}.`); return n; };
+const NAMED = (l) => l.map((x) => (Array.isArray(x) ? x : [x, x]));
+const KEYBOARD = ["Unbound", ...Array.from({ length: 12 }, (_, i) => `F${i + 1}`), ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ", ...Array.from({ length: 10 }, (_, i) => `Number${i}`), "Space", "Enter", "Escape", "Tab", "BackSpace", "Insert", "Delete", "Home", "End", "PageUp", "PageDown", "Up", "Down", "Left", "Right", "Minus", "Plus", "Comma", "Period", "Slash", "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight", "AltLeft", "AltRight", ...Array.from({ length: 10 }, (_, i) => `Keypad${i}`), "KeypadAdd", "KeypadSubtract"]
+  .map((k) => [k, k === "Unbound" ? "Not used" : k.replace(/([a-z])([A-Z0-9])/g, "$1 $2")]);
+const zones = () => { let l = []; try { l = Intl.supportedValuesOf("timeZone"); } catch { /* an old web view */ } return NAMED(["UTC", ...l.filter((z) => z !== "UTC")]); };
+const LANGUAGE_NAMES = [["Japanese"], ["AmericanEnglish", "American English"], ["BritishEnglish", "British English"], ["French"], ["CanadianFrench", "Canadian French"], ["German"], ["Italian"], ["Spanish"], ["LatinAmericanSpanish", "Latin American Spanish"], ["Dutch"], ["Portuguese"], ["BrazilianPortuguese", "Brazilian Portuguese"], ["Russian"], ["Korean"], ["Chinese"], ["Taiwanese"], ["SimplifiedChinese", "Simplified Chinese"], ["TraditionalChinese", "Traditional Chinese"], ["Polish"], ["Thai"]].map(([a, b]) => [a, b ?? a]);
+
+const PAGES = {
+  system: ["System", [
+    ["system_region", "Region", NAMED(["Japan", "USA", "Europe", "Australia", "China", "Korea", "Taiwan"])], ["system_language", "Language of games", LANGUAGE_NAMES], ["system_time_zone", "Time zone", zones], ["match_system_time", "Use the time of this computer", ONOFF],
+    ["vsync_mode", "VSync: how fast the game runs", [[0, "Switch (60 Hz)"], [1, "Unbounded"], [2, "Custom refresh rate"]]], ["custom_vsync_interval", "Custom refresh rate in Hz (6 to 240)", range(6, 240), { when: (c) => c.vsync_mode === 2 }],
+    ["enable_fs_integrity_checks", "Check game files for damage", ONOFF],
+    "These can make games unstable:", ["dram_size", "Memory of the Switch", [[0, "4 GB"], [1, "6 GB"], [2, "8 GB"], [3, "12 GB"]]], ["ignore_missing_services", "Ignore missing services", ONOFF], ["ignore_applet", "Ignore the controller screen", ONOFF], ["skip_user_profiles", "Skip the question which user you are", ONOFF]]],
+  graphics: ["Graphics", [
+    ["res_scale", "Resolution", [[1, "Native (720p/1080p)"], [2, "2x (1440p/2160p)"], [3, "3x (2160p/3240p)"], [4, "4x (2880p/4320p), not recommended"], [-1, "Custom, not recommended"]]], ["res_scale_custom", "Custom resolution, times native", range(0.1, 100, false), { when: (c) => c.res_scale === -1 }],
+    ["aspect_ratio", "Shape of the picture", [["Fixed4x3", "4:3"], ["Fixed16x9", "16:9"], ["Fixed16x10", "16:10"], ["Fixed21x9", "21:9"], ["Fixed32x9", "32:9"], ["Stretched", "Stretch to fit the window"]]],
+    ["anti_aliasing", "Smooth edges (anti-aliasing)", [["None"], ["Fxaa", "FXAA"], ["SmaaLow", "SMAA low"], ["SmaaMedium", "SMAA medium"], ["SmaaHigh", "SMAA high"], ["SmaaUltra", "SMAA ultra"]].map(([a, b]) => [a, b ?? a])],
+    ["scaling_filter", "Scaling filter", [["Bilinear", "Bilinear"], ["Nearest", "Nearest"], ["Fsr", "FSR 1.0"], ["Area", "Area"]]], ["scaling_filter_level", "Sharpness of FSR (0 to 100)", range(0, 100), { when: (c) => c.scaling_filter === "Fsr" }],
+    ["max_anisotropy", "Anisotropic filtering: sharper ground far away", [[-1, "Auto"], [2, "2x"], [4, "4x"], [8, "8x"], [16, "16x"]]],
+    ["graphics_backend", "Graphics backend", [["Vulkan", "Vulkan"], ["OpenGl", "OpenGL"]]], ["backend_threading", "Backend on several processor cores", NAMED(["Auto", "Off", "On"])],
+    ["enable_shader_cache", "Shader cache (less stutter)", ONOFF], ["enable_texture_recompression", "Compress textures (less video memory)", ONOFF], ["enable_macro_hle", "Macro HLE (faster)", ONOFF], ["enable_color_space_passthrough", "Color space passthrough", ONOFF],
+    ["graphics_shaders_dump_path", "Folder for shader dumps, for developers", (t) => t.trim()], "Which graphics card it uses can only be chosen in Ryubing itself, because it knows the names."]],
+  cpu: ["Processor", [
+    ["enable_ptc", "PPTC cache (games start faster)", ONOFF], ["enable_low_power_ptc", "PPTC with less power", ONOFF], ["memory_manager_mode", "Memory", [["SoftwarePageTable", "Software (slow, most accurate)"], ["HostMapped", "Host (fast)"], ["HostMappedUnsafe", "Host unchecked (fastest)"]]],
+    ["use_hypervisor", "Use the hypervisor", ONOFF, { os: "macos" }], ["gclow_latency", "Cleaning up memory: shorter pauses", ONOFF], ["tick_scalar", "Turbo mode speed in % (50 to 1000)", range(50, 1000)], "Turbo mode needs a key. Choose that under Hotkeys."]],
+  audio: ["Sound", [["audio_volume", "Volume", Array.from({ length: 21 }, (_, i) => [i / 20, `${i * 5}%`])], ["audio_backend", "Audio backend", [["SDL3", "SDL3"], ["OpenAl", "OpenAL"], ["SoundIo", "SoundIO"], ["AudioToolbox", "Apple Audio (Mac only)"], ["Dummy", "No sound"]]]]],
+  window: ["Window", [
+    ["start_fullscreen", "Start games in full screen", ONOFF], ["start_no_ui", "Hide Ryubing's menus in a game", ONOFF], ["show_confirm_exit", "Ask before closing a game", ONOFF], ["remember_window_state", "Remember the size and place of the window", ONOFF], ["show_title_bar", "Classic look", ONOFF],
+    ["focus_lost_action_type", "When you go to another window", [["DoNothing", "Do nothing"], ["BlockInput", "Block input"], ["MuteAudio", "Mute"], ["BlockInputAndMuteAudio", "Block input and mute"], ["PauseEmulation", "Pause the game"]]],
+    ["hide_cursor", "Hide the mouse pointer", [[0, "Never"], [1, "When you don't move it"], [2, "Always"]]], ["base_style", "Colours", NAMED(["Auto", "Light", "Dark"])], ["enable_discord_integration", "Show in Discord what you play", ONOFF],
+    ["update_checker_type", "Look for new versions of Ryubing", [["Off", "Off, OpenClient does that"], ["PromptAtStartup", "Ask at the start"], ["CheckInBackground", "In the background"]]], "From Big Picture and Gaming Mode, games always start in full screen."]],
+  input: ["Input", [
+    ["docked_mode", "Docked, like on a TV. Off = handheld", ONOFF], ["enable_keyboard", "Direct keyboard access, for typing in games", ONOFF], ["enable_mouse", "Direct mouse access", ONOFF], "Keyboard and controller together: see the Controls tab. What each button does, you choose in Ryubing itself."]],
+  hotkeys: ["Hotkeys", [
+    ...[["toggle_vsync_mode", "Change VSync"], ["screenshot", "Screenshot"], ["show_ui", "Show the menus"], ["pause", "Pause"], ["toggle_mute", "Mute"], ["res_scale_up", "Higher resolution"], ["res_scale_down", "Lower resolution"], ["volume_up", "Volume up"], ["volume_down", "Volume down"], ["custom_vsync_interval_increment", "Custom refresh rate up"], ["custom_vsync_interval_decrement", "Custom refresh rate down"], ["turbo_mode", "Turbo mode"]].map(([k, t]) => [`hotkeys.${k}`, t, KEYBOARD]),
+    ["hotkeys.turbo_mode_while_held", "Turbo only while you hold the key", ONOFF]]],
+  network: ["Network", [
+    ["multiplayer_mode", "Playing together", [[0, "Off"], [1, "RyuLDN (online)"], [2, "ldn_mitm (with real Switches nearby)"]]], ["multiplayer_disable_p2p", "Don't host games from this computer", ONOFF],
+    ["multiplayer_ldn_passphrase", "Password for RyuLDN, like Ryujinx-1a2b3c4d. Empty = public", (t) => { const x = t.trim(); if (x && !/^Ryujinx-[0-9a-f]{8}$/.test(x)) throw new Error("It has to look like Ryujinx-1a2b3c4d: 8 letters a to f or numbers at the end."); return x; }],
+    ["enable_internet_access", "Games may use the internet and LAN", ONOFF], "Which network connection it uses can only be chosen in Ryubing itself."]],
+  logging: ["Log", [
+    ["enable_file_log", "Write a log file", ONOFF], ["logging_enable_stub", "Stub", ONOFF], ["logging_enable_info", "Info", ONOFF], ["logging_enable_warn", "Warnings", ONOFF], ["logging_enable_error", "Errors", ONOFF], ["logging_enable_guest", "From the game", ONOFF],
+    "For developers. These make it slower:", ["logging_enable_trace", "Trace", ONOFF], ["logging_enable_fs_access_log", "File access", ONOFF], ["logging_enable_net_log", "Network", ONOFF], ["logging_enable_debug", "Debug", ONOFF], ["logging_enable_avalonia", "Windows and menus", ONOFF],
+    ["fs_global_access_log_mode", "File access log mode", NAMED([0, 1, 2, 3])], ["logging_graphics_debug_level", "Graphics log level", NAMED(["None", "Error", "Slowdowns", "All"])]]],
+  debug: ["Debug", ["Only for developers. These make it slower.", ["enable_gdb_stub", "GDB stub", ONOFF], ["gdb_stub_port", "Port of the GDB stub (1024 to 65535)", range(1024, 65535)], ["debugger_suspend_on_start", "Wait for the debugger at the start", ONOFF]]],
+};
+const ALL = Object.values(PAGES).flatMap(([, rows]) => rows.filter(Array.isArray));
+const pieceOf = (o, key) => key.split(".").reduce((x, k) => x?.[k], o);
+
+function settingsTab() {
+  const page = PAGES[s.page] ? s.page : "system", c = Object.fromEntries([...new Set(ALL.map(([k]) => k.split(".")[0]))].map((k) => [k, getSetting(s.config, k)]));
+  const blocks = [...status(), { type: "select", id: "setpage", label: "Settings of Ryubing", value: page, options: Object.entries(PAGES).map(([id, [title]]) => ({ id, title })) }];
+  if (!s.config) return { id: "settings", title: "Ryubing settings", blocks: [...blocks.slice(0, -1), T("Install Ryubing first. After that, its settings are here.")] };
+  if (s.info.running) blocks.push(T("Ryubing is open. Close it first, because it writes its own settings when it closes."));
+  for (const row of PAGES[page][1]) {
+    if (!Array.isArray(row)) { blocks.push(T(row)); continue; }
+    const [key, label, kind, more = {}] = row, value = pieceOf(c, key), first = pieceOf(FIRST, key), id = `set:${key}`;
+    // Not in this version of Ryubing, or it does nothing with your other choices.
+    if (value === undefined || value === null || (more.os && more.os !== s.info.os) || (more.when && !more.when(c))) continue;
+    if (kind === ONOFF) { blocks.push({ type: "toggle", id, label, value: value === true }); continue; }
+    const list = kind === zones ? zones() : kind;
+    if (Array.isArray(list)) {
+      const options = list.map(([v, title]) => ({ id: String(v), title: `${title}${v === first ? " (standard)" : ""}` }));
+      if (!list.some(([v]) => v === value)) options.unshift({ id: String(value), title: key === "audio_volume" ? `${Math.round(value * 100)}%` : String(value) });
+      blocks.push({ type: "select", id, label, value: String(value), options });
+    } else blocks.push({ type: "input", id, label, value: String(value) });
+  }
+  return { id: "settings", title: "Ryubing settings", blocks };
+}
+async function changeOption(key, value) {
+  const row = ALL.find(([k]) => k === key);
+  if (!row) return;
+  const kind = row[2] === zones ? zones() : row[2], next = kind === ONOFF ? value === true : Array.isArray(kind) ? kind.find(([v]) => String(v) === value)?.[0] : kind(String(value));
+  if (next === undefined) return;
+  const [top, sub] = key.split(".");
+  await setSetting(top, (old) => (sub ? { ...old, [sub]: next } : next));
+  // In Ryubing these two belong together.
+  if (key === "vsync_mode") await setSetting("enable_custom_vsync_interval", () => next === 2).catch(() => {});
+  s.config = await read("user", "Config.json");
+  s.note = `${row[1].replace(/ \(.*/, "")}: saved.`;
 }
 
 // ------------------------------------------------------------------ screen
@@ -742,7 +900,7 @@ function gameTabs(g, back) {
 function draw() {
   const open = s.view === "game" && s.cur, n = s.games.length;
   openclient.render({ title: open ? s.cur.name : "", badge: n ? count(n, "game") : "", tiles: s.cur ? { [s.cur.ref]: gameTabs(s.cur) } : {},
-    tabs: open ? gameTabs(s.cur, true) : [gamesTab(), otherTab(), withSwap(controlsTab()), { id: "shots", title: "Screenshots", blocks: [...status(), ...(s.shots.length ? [B("shotsopen", "Open folder")] : [T("No screenshots yet. Make them in Ryubing with F8.")]), { type: "images", id: "shot", items: s.shots.slice(0, 200).map((f) => ({ id: f.name, title: f.name, image: { root: "user", path: `screenshots/${f.name}` }, more: [{ id: "delete", label: "Delete" }] })) }] }] });
+    tabs: open ? gameTabs(s.cur, true) : [gamesTab(), otherTab(), withSwap(controlsTab()), settingsTab(), { id: "shots", title: "Screenshots", blocks: [...status(), ...(s.shots.length ? [B("shotsopen", "Open folder")] : [T("No screenshots yet. Make them in Ryubing with F8.")]), { type: "images", id: "shot", items: s.shots.slice(0, 200).map((f) => ({ id: f.name, title: f.name, image: { root: "user", path: `screenshots/${f.name}` }, more: [{ id: "delete", label: "Delete" }] })) }] }] });
 }
 
 // ------------------------------------------------------------------ actions
@@ -810,6 +968,8 @@ openclient.on("action", ({ id, item, value, action }) => {
       await loadHome();
     });
 
+    case "setpage": s.page = value; return draw();
+    case "set": return work("", () => changeOption(name, value));
     case "swap": return work("", async () => { await setSwap(value); s.local.swap = value; await saveLocal(); s.swap = await swapNow(); });
     case "ctloff": case "ctlmine": case "ctltheirs": case "ctlundo": return controlsAction(what, name, value);
 

@@ -395,13 +395,14 @@ async function settleControls() {
     s.controls.has[kind] = Object.keys(here).length > 0;
     s.controls.waits[kind] = !s.controls.has[kind] && !!there;
     if (!s.controls.has[kind] || l.off || s.info.running) continue;
-    if (!there) { await shareControls(kind, here, null, l); continue; }
+    if (!there) { if (!untouched(kind, here)) await shareControls(kind, here, null, l); continue; }
     if (!differ(here, there)) {
       if (Object.keys(here).some((n) => !there[n])) await shareControls(kind, here, there, l); else l[kind] = { ...l[kind], here: print(here), there: print(there) };
       continue;
     }
     const was = l[kind], mine = was?.here !== print(here), theirs = was?.there !== print(there);
-    if (!was || (mine && theirs)) s.controls.ask[kind] = true;
+    if (!was && untouched(kind, here)) await takeControls(kind, here, there, l);
+    else if (!was || (mine && theirs)) s.controls.ask[kind] = true;
     else if (mine) await shareControls(kind, here, there, l);
     else await takeControls(kind, here, there, l);
   }
@@ -484,6 +485,8 @@ function layoutOf(all, d) {
   for (const [k, v] of Object.entries(all)) { if (DEVICE.test(k)) continue; const x = inNames(v, d.names, d.knows); if (x === null) slot.own.push(k); else slot.keys[k] = x; }
   return slot;
 }
+/** Ryubing's module knows the standard layout. Here we always ask. */
+const untouched = () => false;
 async function readControls() {
   const out = { pad: {}, keys: {}, odd: [] }, files = {};
   for (const { file, name } of PLAYERS) {
