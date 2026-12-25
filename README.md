@@ -32,4 +32,6 @@ The PrismLauncher module uses its documented command line options (`--launch`, `
 - **Ryubing** comes without games, and this module can't download any. Use copies of games that you own. Console keys and firmware are never copied, downloaded or backed up: you add your own in Ryubing itself. Ryubing makes the place for a save when you first start a game, so for a new game: start it once, close it, and the save goes in. This one needs a recent OpenClient test build (59 or newer).
 - **RCTgo** asks programs not to use its download links. So you download in your browser, and *Add a downloaded file* puts the park in the game.
 
+Each module has its own `CHANGELOG.md`, which OpenClient shows in *Settings > Changelog > Modules*. Changed something that people notice? Add a line there under today's date.
+
 MIT licensed. Not affiliated with PrismLauncher, OpenRCT2, Dolphin, Ryubing, Nintendo, Modrinth, New Element, RCTgo or openrct2plugins.org.

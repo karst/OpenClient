@@ -1,0 +1,25 @@
+# PrismLauncher module
+
+## 2026-12-25
+
+- New: this changelog.
+
+## 2026-12-24
+
+- Did you have PrismLauncher before OpenClient? It can bring your instances over, and you choose which settings come along.
+
+## 2026-12-23
+
+- Install PrismLauncher from inside the module.
+
+## 2026-12-22
+
+- The first version.
+- Make instances, and put them on the main page.
+- A full page per instance: version and loader, mods, resource packs, shaders, worlds, servers, screenshots, notes, options and logs.
+- Find mods, packs, shaders and worlds on Modrinth and CurseForge, and remove them there too.
+- Files that you added yourself are recognized. The ones that aren't online go in your backup.
+- Choose per world if it goes in your backup.
+- A clear message when CurseForge refuses your key, and you can replace it right there.
+- Minecraft artwork for instances.
+- PrismLauncher keeps its files in a folder of its own.

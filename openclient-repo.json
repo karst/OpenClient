@@ -12,6 +12,7 @@
       "name": "PrismLauncher",
       "author": "karst",
       "summary": "Minecraft instances, mods, worlds, servers and more",
+      "changelog": "prismlauncher/CHANGELOG.md",
       "description": "Minecraft with mods. Make instances, choose versions and loaders, and manage mods, worlds, servers, screenshots and more without leaving OpenClient.",
       "steamgriddb": {
         "game_name": "PrismLauncher"
@@ -249,6 +250,7 @@
       "name": "OpenRCT2",
       "author": "karst",
       "summary": "Plugins and parks for RollerCoaster Tycoon 2",
+      "changelog": "openrct2/CHANGELOG.md",
       "description": "RollerCoaster Tycoon 2, open source. Find plugins, and parks from New Element and RCTgo. You need the original game's files.",
       "steamgriddb": {
         "game_name": "OpenRCT2"
@@ -479,6 +481,7 @@
       "name": "Dolphin",
       "author": "karst",
       "summary": "Your GameCube and Wii games, with saves and cheats",
+      "changelog": "dolphin/CHANGELOG.md",
       "platforms": [
         "windows",
         "linux"
@@ -797,6 +800,7 @@
       "name": "Ryubing",
       "author": "karst",
       "summary": "Your Switch games, with saves from other emulators",
+      "changelog": "ryubing/CHANGELOG.md",
       "platforms": [
         "windows",
         "linux"
@@ -1077,6 +1081,7 @@
       "name": "Retro sounds",
       "author": "karst",
       "summary": "8-bit menu sounds for OpenClient",
+      "changelog": "retro-sounds/CHANGELOG.md",
       "description": "Replaces OpenClient's menu sounds with 8-bit ones. An example of a module without code.",
       "module": {
         "permissions": [],
