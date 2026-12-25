@@ -17,6 +17,9 @@ pub struct Family { members: HashMap<u32, Member>, mark: String }
 
 impl Family {
     pub fn new(program: u32, mark: &str) -> Self { Family { members: HashMap::from([(program, Member { seen: Instant::now(), birth: None })]), mark: mark.into() } }
+    /// What was started before OpenClient itself closed. Only works with a mark, so not on Windows.
+    pub fn left(mark: &str) -> Self { let mut f = Family { members: HashMap::new(), mark: mark.into() }; if !mark.is_empty() { f.look(); } f }
+    pub fn open(&self) -> bool { self.members.values().any(|m| m.birth.is_some()) }
     pub fn has(&self, id: u32) -> bool { self.members.contains_key(&id) }
     #[cfg(windows)]
     pub fn is_empty(&self) -> bool { self.members.is_empty() }
@@ -145,6 +148,18 @@ mod tests {
         assert!(other.try_wait().unwrap().is_none(), "something else stays open");
         let _ = other.kill();
         let _ = other.wait();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn finds_what_was_left_running() {
+        let mut c = std::process::Command::new("sleep").arg("74").env(MARK, "test-left").spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!Family::left("").open() && !Family::left("test-nobody").open());
+        let mut f = Family::left("test-left");
+        assert!(f.open() && f.stop());
+        assert!(!c.wait().unwrap().success());
+        assert!(!Family::left("test-left").open());
     }
 
     #[cfg(windows)]

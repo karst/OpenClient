@@ -162,6 +162,7 @@ A module without one, like a tool or a sound set, isn't in the library. Its tabs
 | `net.fetch { url, json }` | `net:<host>` | The page's text, up to 5 MB. Only https. With `json` it sends that along (POST) |
 | `fs.hash { root, path }` | `fs:<root>_read` | `{ sha1, sha512, murmur2 }`: fingerprints to look a file up with |
 | `ui.openUrl { url }` | `net:<host>` | Opens the page in the user's browser |
+| `process.stopLeft` | `process:spawn` | Stops this box's own app if it still runs from before OpenClient closed. `system.info` has `left: true` then. Only on Linux |
 | `process.launch { args, progress, log }` | `process:spawn` | Starts this box's own app. `{name}` in an argument becomes the full path of that folder. Does the app do a job without a window, and write lines like `progress 0.25 Building...`? With `progress: true` those become a progress bar, and the time doesn't count as play time. Does it write them to a file instead? Then add `log: { root, path }`. |
 | `steamos.deckyStatus` | `steamos:decky:status` | `{ supported, installed, version }` |
 | `steamos.offerScript { id }` | `steamos:scripts` | Shows a declared script to the user, who decides |

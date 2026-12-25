@@ -144,7 +144,7 @@ fn arg<'a>(p: &'a Value, k: &str) -> R<&'a str> {
 /// Requests that need more than reading (starting apps, fetching scripts) go back to lib.rs.
 #[derive(Debug, PartialEq)]
 pub enum Reply {
-    Value(Value), Spawn(Vec<String>), Script(usize),
+    Value(Value), Spawn(Vec<String>), StopLeft, Script(usize),
     Fetch(String, /** Sent along, as JSON. */ Option<Value>), OpenUrl(String), Files, Download(Download), Import(Import), Remove { root: String, path: String },
     Info, Secrets, BackupItems, BackupChoose { item: String, on: bool }, OpenFolder(PathBuf), ImageUrl(String),
     PickFolder { name: String, title: String, /** Where the window opens, if that folder exists. */ start: String },
@@ -408,6 +408,7 @@ pub fn handle(m: &Module, at: &Place, method: &str, params: &Value) -> R<Reply> 
             fill_args(m, at, &mut args);
             return Ok(Reply::Spawn(args));
         }
+        "process.stopLeft" => { need(m, "process:spawn")?; return Ok(Reply::StopLeft) }
         "steamos.deckyStatus" => {
             need(m, "steamos:decky:status")?;
             let dir = home().map(|h| h.join("homebrew"));

@@ -564,6 +564,13 @@ impl Core {
         std::thread::spawn(move || { std::thread::sleep(after); me.begun(&id, tile.as_deref()); });
     }
 
+    /// Something of this app that still runs from before OpenClient closed. None: we can't tell on this system.
+    fn left_running(&self, id: &str) -> Option<family::Family> {
+        if OS != "linux" { return None }
+        let mark = if self.running.lock().unwrap().contains(id) { String::new() } else { self.db.setting(&format!("mark:{id}")).unwrap_or_default() };
+        Some(family::Family::left(&mark))
+    }
+
     /// The box whose program is running: for a tile, that's the app it belongs to.
     fn open_game(&self, id: &str) -> R<(String, Arc<Mutex<family::Family>>)> {
         let b = self.db.get(id)?;
@@ -602,7 +609,7 @@ impl Core {
             // The app's own way is the nicest. It's only for this time, so it changes nothing in your settings.
             let args = if fill { with_fullscreen(&b.data, extra) } else { extra.to_vec() };
             let mut command = runner::command(&b, &self.dir(id).current(), &args)?;
-            if OS == "linux" { command.env(family::MARK, &mark); }
+            if OS == "linux" { command.env(family::MARK, &mark); let _ = self.db.set_setting(&format!("mark:{id}"), &mark); }
             if let Some(p) = self.through_steam(&b, tile.as_deref(), &command)? { return Ok((b, p, fill)) }
             layout = self.use_layout(&b, tile.as_deref());
             runner::start(&b, command).map(|c| (b, handoff::Playing::Ours(c), fill))
@@ -1454,7 +1461,7 @@ async fn module_rpc(c: St<'_>, id: String, method: String, params: Value) -> R<V
         rpc::Reply::Value(v) => Ok(v),
         rpc::Reply::Fetch(url, body) => c.module_fetch(&b, m, &url, body.as_ref()).await,
         rpc::Reply::ImageUrl(url) => c.module_image(m, &url).await,
-        rpc::Reply::Info => Ok(json!({ "os": OS, "running": c.running.lock().unwrap().contains(&id), "installed": b.installed.is_some(), "installing": b.installed.is_none() && c.busy.lock().unwrap().contains(&id), "backup": c.backup_folder().is_some() && !b.no_backup, "packs": true, "copy": true, "progress": true, "partners": b.module.iter().flat_map(|m| rpc::partners(&m.def, false)).map(|n| {
+        rpc::Reply::Info => Ok(json!({ "os": OS, "running": c.running.lock().unwrap().contains(&id), "installed": b.installed.is_some(), "installing": b.installed.is_none() && c.busy.lock().unwrap().contains(&id), "backup": c.backup_folder().is_some() && !b.no_backup, "packs": true, "copy": true, "progress": true, "left": c.left_running(&id).map(|f| f.open()), "partners": b.module.iter().flat_map(|m| rpc::partners(&m.def, false)).map(|n| {
             let o = c.db.get(&format!("{}--{}", b.repo_id, repos::slug(&n))).ok();
             let running = o.as_ref().is_some_and(|o| c.running.lock().unwrap().contains(&o.id));
             (n, json!({ "here": o.is_some(), "installed": o.is_some_and(|o| o.installed.is_some()), "running": running }))
@@ -1503,6 +1510,13 @@ async fn module_rpc(c: St<'_>, id: String, method: String, params: Value) -> R<V
             let started = c.launch(&id, &args, None);
             c.jobs.lock().unwrap().remove(&id);
             started.map(|_| json!(true))
+        }
+        rpc::Reply::StopLeft => {
+            let c = c.inner().clone();
+            tokio::task::spawn_blocking(move || match c.left_running(&id) {
+                Some(mut f) => if f.stop() { Ok(json!(true)) } else { Err("It didn't stop. Restart your computer to stop it.".to_string()) },
+                None => Err("OpenClient can't find it on this system. Restart your computer to stop it.".into()),
+            }).await.map_err(|e| e.to_string())?
         }
         rpc::Reply::Pin { id, shortcut } => c.pin(&b, &id, shortcut),
         rpc::Reply::Pins => {
