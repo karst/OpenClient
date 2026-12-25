@@ -34,7 +34,7 @@ const s = {
   folder: null, games: [], extras: [], fresh: [], pinned: [], names: new Map(),
   saves: new Map(), // in Ryubing: "game:user" or "game:device" -> save
   local: { done: {}, want: {}, skip: {} }, waiting: [], both: [], shots: [],
-  controls: null,
+  controls: null, swap: null,
   sources: [], source: null, // other emulators, and the one you're looking at
   cur: null,
 };
@@ -235,6 +235,7 @@ async function loadHome() {
   await loadSaves();
   await settle();
   await settleControls().catch((e) => { s.error = `Controls: ${e.message}`; });
+  await settleSwap().catch((e) => { s.error = `Controls: ${e.message}`; });
   s.shots = (await list("user", "screenshots")).filter((f) => /\.(png|jpe?g)$/i.test(f.name)).sort((a, b) => b.time - a.time);
   s.pinned = await call("library.pins", { ids: s.games.map((x) => x.ref) });
 }
@@ -430,6 +431,54 @@ const WAITS = { pad: "Your other computers have controls for a controller. Choos
 const DEVICE = /^(id|name|version|backend|controller_type|player_index|enable_dynamic_gamepad_swap|deadzone_(left|right)|range_(left|right)|trigger_threshold)$|^(motion|led)\b/;
 const ONLY_SOME = /^(Paddle\d|Misc\d|Touchpad|Single\w+)$/;
 const kindOf = (x) => (/^Gamepad/.test(x.backend) ? "pad" : x.backend === "WindowKeyboard" ? "keys" : "");
+
+// Ryubing listens to one device per player. "Dynamic Input Swap" makes it listen to the keyboard and your controller, and
+// use the one you touched last. It has two switches for that and a list of devices, so all three have to fit.
+const MY_KEYS = "OpenClient"; // your own keys, as a profile of Ryubing. Without one it uses its standard keys
+const SWAP = "player_input_assignments";
+/** Player 1: null = this Ryubing can't do it, or there's no controller yet. */
+async function swapNow() {
+  const text = await read("user", "Config.json"), all = getSetting(text, "input_config"), lists = getSetting(text, SWAP);
+  const one = Array.isArray(all) ? all.find((x) => x.player_index === "Player1") : null, mine = Array.isArray(lists) ? lists.find((x) => x.player_index === "Player1") : null;
+  const pad = kindOf(one ?? {}) === "pad" || !!mine?.devices?.some((d) => d.type === "Controller");
+  return { can: Array.isArray(lists) && !!one && pad, on: !!mine?.enable_dynamic_input_swap };
+}
+/** Writes your keys as a profile. Returns if there is one. */
+async function writeKeys() {
+  const keys = toJson(await read("user", setFile("keys")))?.slots?.Player1?.keys;
+  if (!keys) return false;
+  const out = { left_joycon_stick: {}, right_joycon_stick: {}, left_joycon: {}, right_joycon: {} };
+  for (const [k, v] of Object.entries(keys)) { const [part, name] = k.split("."); if (out[part] && name && typeof v === "string") out[part][name] = v; }
+  const path = `profiles/keyboard/${MY_KEYS}.json`, text = JSON.stringify({ ...out, version: 1, backend: "WindowKeyboard", id: "0", name: "All Keyboards", controller_type: "ProController", player_index: "Player1" }, null, 2);
+  if (await read("user", path) !== text) await call("fs.writeText", { root: "user", path, text });
+  return true;
+}
+async function setSwap(on) {
+  const keys = on && await writeKeys();
+  await setSetting("input_config", (l) => l.map((x) => (x.player_index === "Player1" ? { ...x, enable_dynamic_gamepad_swap: on } : x)));
+  const one = getSetting(await read("user", "Config.json"), "input_config").find((x) => x.player_index === "Player1");
+  await setSetting(SWAP, (l) => {
+    const old = l.find((x) => x.player_index === "Player1") ?? { player_index: "Player1", devices: [] }, devices = [...(old.devices ?? [])];
+    const need = (type, id) => { let d = devices.find((x) => x.type === type && (type === "Keyboard" || x.id === id)); if (!d) devices.push(d = { type, id, profile_name: null }); return d; };
+    if (kindOf(one) === "pad") need("Controller", one.id);
+    if (on) { const k = need("Keyboard", "0"); if (keys && !k.profile_name) k.profile_name = MY_KEYS; }
+    return [...l.filter((x) => x.player_index !== "Player1"), { ...old, enable_dynamic_input_swap: on, devices }];
+  });
+}
+/** On by itself, once per computer. After that it's up to you, here or in Ryubing. */
+async function settleSwap() {
+  s.swap = await swapNow();
+  if (s.info.running) return;
+  if (s.swap.can && s.local.swap === undefined) { await setSwap(true); s.local.swap = true; await saveLocal(); s.swap = await swapNow(); }
+  else if (s.swap.on) await writeKeys(); // another computer may have changed your keys
+}
+const withSwap = (tab) => ({ ...tab, blocks: [...swapBlocks(), ...tab.blocks] });
+function swapBlocks() {
+  if (!s.swap) return [];
+  if (!s.swap.can) return [T("Want to use your keyboard and a controller at the same time? First choose your controller once in Ryubing, under Settings > Input.")];
+  if (s.info.running) return [T(`Keyboard and controller at the same time: ${s.swap.on ? "on" : "off"}. Close Ryubing to change it.`)];
+  return [{ type: "toggle", id: "swap", label: "Keyboard and controller both work", value: s.swap.on }, T("Player 1 uses the one you touched last. In Ryubing this is called Dynamic Input Swap. When it's off, Ryubing only listens to the device you chose there.")];
+}
 
 /** Where a list in Config.json starts and ends. Brackets inside a text don't count. */
 function listSpot(text, key) {
@@ -674,7 +723,7 @@ function gameTabs(g, back) {
 function draw() {
   const open = s.view === "game" && s.cur, n = s.games.length;
   openclient.render({ title: open ? s.cur.name : "", badge: n ? count(n, "game") : "", tiles: s.cur ? { [s.cur.ref]: gameTabs(s.cur) } : {},
-    tabs: open ? gameTabs(s.cur, true) : [gamesTab(), otherTab(), controlsTab(), { id: "shots", title: "Screenshots", blocks: [...status(), ...(s.shots.length ? [B("shotsopen", "Open folder")] : [T("No screenshots yet. Make them in Ryubing with F8.")]), { type: "images", id: "shot", items: s.shots.slice(0, 200).map((f) => ({ id: f.name, title: f.name, image: { root: "user", path: `screenshots/${f.name}` }, more: [{ id: "delete", label: "Delete" }] })) }] }] });
+    tabs: open ? gameTabs(s.cur, true) : [gamesTab(), otherTab(), withSwap(controlsTab()), { id: "shots", title: "Screenshots", blocks: [...status(), ...(s.shots.length ? [B("shotsopen", "Open folder")] : [T("No screenshots yet. Make them in Ryubing with F8.")]), { type: "images", id: "shot", items: s.shots.slice(0, 200).map((f) => ({ id: f.name, title: f.name, image: { root: "user", path: `screenshots/${f.name}` }, more: [{ id: "delete", label: "Delete" }] })) }] }] });
 }
 
 // ------------------------------------------------------------------ actions
@@ -742,6 +791,7 @@ openclient.on("action", ({ id, item, value, action }) => {
       await loadHome();
     });
 
+    case "swap": return work("", async () => { await setSwap(value); s.local.swap = value; await saveLocal(); s.swap = await swapNow(); });
     case "ctloff": case "ctlmine": case "ctltheirs": case "ctlundo": return controlsAction(what, name, value);
 
     case "play": return work("Starting...", () => start(c));
