@@ -4,6 +4,10 @@
 //! new picture, Steam adds its menu to it. OpenClient's picture is made by the web view, in other programs where Steam
 //! doesn't look. So we lay a see-through window over ours, and show an empty picture there again and again. Steam draws on that.
 //! It lets the mouse through, until Steam's menu is open. We notice that by looking if there's something in our empty picture.
+//!
+//! That window is a small program of its own ("--steam-layer"). Steam remembers which programs have room for its menu, for
+//! as long as they run. With a game open there would be two: you'd see the menu of the game, but your buttons would go to
+//! the one behind it. So the small program closes when a game starts, and comes back when you do.
 
 /// Were we started by Steam? It gives its games a number, and on Windows it also loads a file into them.
 pub fn by_steam() -> bool {
@@ -20,20 +24,22 @@ pub fn loaded() -> bool { false }
 pub fn in_front(w: &tauri::WebviewWindow, _seconds: u64) { let _ = w.set_focus(); }
 #[cfg(not(windows))]
 pub fn start(_w: &tauri::WebviewWindow) {}
+#[cfg(not(windows))]
+pub fn helper() -> Option<i32> { None }
 
 #[cfg(windows)]
 pub use windows_only::*;
 
 #[cfg(windows)]
 mod windows_only {
-    use std::{ffi::c_void, mem::zeroed, time::{Duration, Instant}};
+    use std::{ffi::c_void, mem::zeroed, process::{Child, Command, Stdio}, time::{Duration, Instant}};
     use windows::{
         core::{w, Result, PCWSTR, PWSTR},
         Win32::{
             Foundation::{CloseHandle, COLORREF, HMODULE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
             Graphics::{Direct3D::{D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE}, Direct3D11::*, Dwm::DwmExtendFrameIntoClientArea, Dxgi::{Common::*, *}, Gdi::ClientToScreen},
-            System::{LibraryLoader::GetModuleHandleW, Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION}},
-            UI::{Controls::MARGINS, WindowsAndMessaging::*},
+            System::{LibraryLoader::GetModuleHandleW, Threading::{AttachThreadInput, GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION}},
+            UI::{Controls::MARGINS, HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2}, WindowsAndMessaging::*},
         },
     };
 
@@ -86,16 +92,51 @@ mod windows_only {
         let Ok(main) = w.hwnd().map(|h| h.0 as isize) else { return };
         std::thread::spawn(move || unsafe {
             let main = HWND(main as *mut c_void);
+            let (mut layer, mut left, mut tries) = (None::<Child>, false, 0);
             while IsWindow(Some(main)).as_bool() {
-                if in_game(main) { std::thread::sleep(Duration::from_millis(300)); continue }
-                let done = Layer::new(main, D3D_DRIVER_TYPE_HARDWARE).and_then(|mut l| l.run());
-                if let Err(e) = done { return eprintln!("No place for Steam's overlay: {e}") }
+                // From the moment you start a game, until it closes or you come back here.
+                let (game, front) = (super::GAME.load(std::sync::atomic::Ordering::Relaxed), GetForegroundWindow() == main);
+                left = game && (left || !front);
+                if game && !(left && front) {
+                    if let Some(mut c) = layer.take() { let _ = c.kill(); let _ = c.wait(); }
+                } else if layer.as_mut().is_none_or(|c| !matches!(c.try_wait(), Ok(None))) {
+                    // If it can't work on this computer, it closes right away. Don't keep trying.
+                    if layer.is_some() { tries += 1; }
+                    if tries > 3 { return }
+                    let me = std::env::current_exe().unwrap_or_default();
+                    layer = Command::new(me).args(["--steam-layer", &(main.0 as isize).to_string()]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok();
+                    if layer.is_none() { return }
+                }
+                std::thread::sleep(Duration::from_millis(50));
             }
+            if let Some(mut c) = layer { let _ = c.kill(); let _ = c.wait(); }
         });
     }
 
-    /// You're in a game, and OpenClient is somewhere behind it.
-    fn in_game(main: HWND) -> bool { super::GAME.load(std::sync::atomic::Ordering::Relaxed) && unsafe { GetForegroundWindow() } != main }
+    /// Are we that small program? Then this goes on until OpenClient closes.
+    pub fn helper() -> Option<i32> {
+        let args: Vec<String> = std::env::args().collect();
+        let main: isize = args.iter().position(|a| a == "--steam-layer").and_then(|i| args.get(i + 1))?.parse().ok()?;
+        if !loaded() { return Some(2) }
+        Some(layer(HWND(main as *mut c_void), D3D_DRIVER_TYPE_HARDWARE, |_, _| {}).is_err() as i32)
+    }
+
+    fn layer(main: HWND, driver: D3D_DRIVER_TYPE, draw: impl Fn(&ID3D11DeviceContext, &ID3D11RenderTargetView)) -> Result<()> {
+        unsafe {
+            // Count in real dots, like OpenClient does. Otherwise it's too small on a screen where everything is enlarged.
+            let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            Layer::new(main, driver)?.run(draw)
+        }
+    }
+
+    /// Windows only lets the program in front pass that on. These two windows belong together, so join it for a moment.
+    unsafe fn give_focus(h: HWND) {
+        if SetForegroundWindow(h).as_bool() && GetForegroundWindow() == h { return }
+        let (me, front) = (GetCurrentThreadId(), GetWindowThreadProcessId(GetForegroundWindow(), None));
+        let joined = front != 0 && front != me && AttachThreadInput(me, front, true).as_bool();
+        let _ = SetForegroundWindow(h);
+        if joined { let _ = AttachThreadInput(me, front, false); }
+    }
 
     const ACROSS: u32 = 16;
     const DOWN: u32 = 9;
@@ -133,7 +174,7 @@ mod windows_only {
             Ok(Layer { main, own, device, gpu, chain, look: look.unwrap(), at: RECT::default(), open: false })
         }
 
-        unsafe fn run(&mut self) -> Result<()> {
+        unsafe fn run(&mut self, draw: impl Fn(&ID3D11DeviceContext, &ID3D11RenderTargetView)) -> Result<()> {
             let mut m = MSG::default();
             loop {
                 while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
@@ -143,11 +184,10 @@ mod windows_only {
                 }
                 if !IsWindow(Some(self.main)).as_bool() || !IsWindow(Some(self.own)).as_bool() { return Ok(()) }
                 self.follow()?;
-                self.picture(|_, _| {})?;
+                self.picture(&draw)?;
                 let front = GetForegroundWindow();
-                if front != self.own && in_game(self.main) { return Ok(()) } // takes the window away, see Drop
                 // Steam may bring this window to the front when you choose "Resume". It's the other one you need.
-                if !self.open && front == self.own { let _ = SetForegroundWindow(self.main); }
+                if !self.open && front == self.own { give_focus(self.main); }
                 let ours = front == self.main || front == self.own;
                 std::thread::sleep(Duration::from_millis(if self.open { 1 } else if ours { 33 } else { 250 }));
             }
@@ -204,8 +244,8 @@ mod windows_only {
             let through = (WS_EX_TRANSPARENT.0 | WS_EX_NOACTIVATE.0) as isize;
             SetWindowLongPtrW(self.own, GWL_EXSTYLE, if self.open { style & !through } else { style | through });
             let front = GetForegroundWindow();
-            if self.open && front == self.main { let _ = SetForegroundWindow(self.own); }
-            if !self.open && front == self.own { let _ = SetForegroundWindow(self.main); }
+            if self.open && front == self.main { give_focus(self.own); }
+            if !self.open && front == self.own { give_focus(self.main); }
         }
     }
 
@@ -252,6 +292,43 @@ mod windows_only {
             assert_eq!((r.left, r.top, r.right, r.bottom), (50, 50, 850, 600));
             drop(l);
             let _ = DestroyWindow(main);
+        } }
+
+        /// The other program in the test below.
+        #[test]
+        #[ignore]
+        fn the_small_program() {
+            let Ok(main) = std::env::var("LAYER_TEST") else { return };
+            let start = Instant::now();
+            // Pretends that Steam's menu is open from the 3rd to the 6th second.
+            let _ = layer(HWND(main.parse::<isize>().unwrap() as *mut c_void), D3D_DRIVER_TYPE_WARP, |c, t| if (3..6).contains(&start.elapsed().as_secs()) { unsafe { c.ClearRenderTargetView(t, &[0.5, 0.0, 0.0, 0.5]) } });
+        }
+
+        #[test]
+        fn as_a_program_of_its_own() { unsafe {
+            let me = GetModuleHandleW(None).unwrap();
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(events), hInstance: me.into(), lpszClassName: w!("OpenClientTest2"), hbrBackground: CreateSolidBrush(COLORREF(0x00ff00)), ..zeroed() });
+            let main = CreateWindowExW(WS_EX_TOPMOST, w!("OpenClientTest2"), w!("x"), WS_POPUP | WS_VISIBLE, 100, 100, 600, 500, None, None, Some(me.into()), None).unwrap();
+            let _ = UpdateWindow(main);
+            give_focus(main);
+            pump();
+            let screen = color() == 0x00ff00 && GetForegroundWindow() == main;
+            let mut c = Command::new(std::env::current_exe().unwrap()).args(["--ignored", "--exact", "overlay::windows_only::tests::the_small_program"]).env("LAYER_TEST", (main.0 as isize).to_string()).stdout(Stdio::null()).spawn().unwrap();
+            let (start, mut seen) = (Instant::now(), vec![]);
+            while start.elapsed() < Duration::from_secs(9) {
+                pump();
+                let f = GetForegroundWindow();
+                let now = (color(), if f == main { "main" } else if process_of(f) != std::process::id() && !f.is_invalid() { "layer" } else { "?" });
+                if seen.last() != Some(&now) { println!("{:.1} s: {:06x}, in front: {}", start.elapsed().as_secs_f32(), now.0, now.1); seen.push(now); }
+            }
+            assert!(c.try_wait().unwrap().is_none(), "stays open");
+            if screen {
+                assert!(seen.iter().any(|s| s.0 != 0x00ff00 && s.1 == "layer"), "the menu gets the keyboard");
+                assert_eq!(seen.last(), Some(&(0x00ff00, "main")), "and gives it back");
+            }
+            let _ = DestroyWindow(main);
+            let start = Instant::now();
+            while c.try_wait().unwrap().is_none() { assert!(start.elapsed() < Duration::from_secs(5), "closes together with OpenClient"); pump(); }
         } }
 
         #[test]

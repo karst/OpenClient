@@ -515,6 +515,7 @@ impl Core {
             if b.settings.runner == "native" && b.is_contained() { for line in find::fill(&b.data.find, &self.place(&b)) { self.log(id, line); } }
         }
         let mut layout = false;
+        overlay::game(true);
         self.changed(); // Steam can take a few seconds, so show that something is happening
         let started = self.db.get(id).and_then(|b| {
             // A module that starts a game in its app, like an emulator, also gives it options.
@@ -527,7 +528,7 @@ impl Core {
             layout = self.use_layout(&b, tile.as_deref());
             runner::start(&b, command).map(|c| (b, handoff::Playing::Ours(c), fill))
         });
-        let (b, mut child, fill) = started.inspect_err(|_| { self.running.lock().unwrap().remove(id); if layout { self.free_layout(); } self.changed(); })?;
+        let (b, mut child, fill) = started.inspect_err(|_| { self.running.lock().unwrap().remove(id); if layout { self.free_layout(); } overlay::game(!self.running.lock().unwrap().is_empty()); self.changed(); })?;
         self.db.edit(id, |b| b.last_played = Some(now()))?;
         if let Some(t) = &tile {
             self.running.lock().unwrap().insert(t.clone());
@@ -535,7 +536,6 @@ impl Core {
         }
         self.changed();
         self.log(id, format!("Started {}", b.name));
-        overlay::game(true);
 
         for out in child.output() {
             let (me, id) = (self.clone(), id.to_string());
@@ -1765,7 +1765,7 @@ async fn app_update(c: St<'_>) -> R<()> {
 
 pub fn run() {
     // Steam started us only to start a game for the OpenClient that's already open. See handoff.rs.
-    if let Some(code) = handoff::helper() { std::process::exit(code) }
+    if let Some(code) = overlay::helper().or_else(handoff::helper) { std::process::exit(code) }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .register_uri_scheme_protocol("ocmod", |ctx, req| {
