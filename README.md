@@ -1,6 +1,6 @@
 # OpenClient modules
 
-Four modules for [OpenClient](https://github.com/karst/OpenClient). In OpenClient, open the gear menu and add `karst/OpenClient@modules`.
+Five modules for [OpenClient](https://github.com/karst/OpenClient). In OpenClient, open the gear menu and add `karst/OpenClient@modules`.
 Then pick the ones you want. OpenClient first shows what each module wants to do.
 
 | Module | What it does |
@@ -8,12 +8,13 @@ Then pick the ones you want. OpenClient first shows what each module wants to do
 | **PrismLauncher** | Makes and starts Minecraft instances, and puts them on the main page. Every instance has a page for its version, loader, mods, resource packs, shaders, worlds, servers, screenshots, notes, options and logs. |
 | **OpenRCT2** | Installs plugins from openrct2plugins.org and parks from New Element. Lists parks on RCTgo and opens their page. |
 | **Dolphin** | Shows the GameCube and Wii games in a folder that you choose, and starts them. Every game has a page for its saves, save states, settings, textures, cheats, screenshots and notes. Mods with Riivolution patches are in the list too: put the `.json` that Dolphin makes (*Start with Riivolution Patches > Save as Preset*) in your games folder, and the files of the mod in Dolphin's `Load/Riivolution`. |
+| **Ryubing** | Shows the Switch games in folders that you choose, starts them, and puts them on the main page. Keeps a copy of every save and mod in your backup, per game. Brings saves, some settings and game folders over from Ryujinx, Yuzu, Suyu, Eden, Citron and Sudachi, which are only read. |
 | **Retro sounds** | Replaces the menu sounds. An example of a module without code. |
 
 ## No code from other projects
 
-These modules contain no code from PrismLauncher, OpenRCT2 or Dolphin. OpenClient downloads these programs from their official releases (Dolphin from dolphin-emu.org) and runs them as separate programs.
-They keep their files in their own folder inside `OpenClientApps`, through an option they officially have (`--dir`, `--user-data-path` and `--user`).
+These modules contain no code from PrismLauncher, OpenRCT2, Dolphin, Ryubing or another emulator. OpenClient downloads these programs from their official releases (Dolphin from dolphin-emu.org, Ryubing from git.ryujinx.app) and runs them as separate programs.
+They keep their files in their own folder inside `OpenClientApps`, through an option they officially have (`--dir`, `--user-data-path`, `--user` and `--root-data-dir`).
 The PrismLauncher module uses its documented command line options (`--launch`, `--show`, `--import`, `--dir`) and reads its settings files.
 
 ## Good to know
@@ -22,9 +23,10 @@ The PrismLauncher module uses its documented command line options (`--launch`, `
 - **Mods and backups:** a backup keeps your worlds, settings and the *list* of mods. After restoring, the Mods tab has a button that downloads the mods again. Files you add yourself are looked up on Modrinth and CurseForge by their fingerprint. If they aren't found there, the files themselves go into your backup.
 - **CurseForge** only lets other apps in with a personal key. Request one at [console.curseforge.com](https://console.curseforge.com) and paste it in the Browse part. OpenClient stores it and adds it to requests; the module can't read it. Without a key, or when a maker only allows CurseForge itself, download in your browser and use *Add a downloaded file*.
 - **Close PrismLauncher before changing versions, options or notes.** It keeps those in memory and would overwrite them.
-- **Controls in Dolphin** are the same on all your computers: one set for controllers and Steam Deck, and one for mouse and keyboard. Every computer keeps using its own controller. You can switch this off per computer, on the Controls tab. Graphics settings stay on each computer.
+- **Controls in Dolphin and Ryubing** are the same on all your computers: one set for controllers and Steam Deck, and one for mouse and keyboard. Every computer keeps using its own controller. You can switch this off per computer, on the Controls tab. Graphics settings stay on each computer.
 - **OpenRCT2** needs the files of the original RollerCoaster Tycoon 2. OpenClient looks for them in Steam, GOG and older settings. If it can't find them, OpenRCT2 asks.
 - **Dolphin** comes without games, and this module can't download any. Use copies of discs that you own. You can copy games to your own backup folder one by one, at your own risk: it may be against the rules of your cloud service. Never share that folder.
+- **Ryubing** comes without games, and this module can't download any. Use copies of games that you own. Console keys and firmware are never copied, downloaded or backed up: you add your own in Ryubing itself. Ryubing makes the place for a save when you first start a game, so for a new game: start it once, close it, and the save goes in. This one needs a recent OpenClient test build (59 or newer).
 - **RCTgo** asks programs not to use its download links. So you download in your browser, and *Add a downloaded file* puts the park in the game.
 
-MIT licensed. Not affiliated with PrismLauncher, OpenRCT2, Dolphin, Nintendo, Modrinth, New Element, RCTgo or openrct2plugins.org.
+MIT licensed. Not affiliated with PrismLauncher, OpenRCT2, Dolphin, Ryubing, Nintendo, Modrinth, New Element, RCTgo or openrct2plugins.org.

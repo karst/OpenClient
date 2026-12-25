@@ -790,6 +790,266 @@
       }
     },
     {
+      "id": "ryubing",
+      "kind": "integration",
+      "shelf": "apps",
+      "tiles_shelf": "games",
+      "name": "Ryubing",
+      "author": "karst",
+      "summary": "Your Switch games, with saves from other emulators",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "description": "Switch emulator. See your own games, play them, and keep their saves and mods in your backup. Also brings saves, settings and game folders over from Ryujinx, Yuzu, Suyu, Eden, Citron and Sudachi. You need your own copies of the games, and the keys and firmware of your own console, which you add in Ryubing itself.",
+      "steamgriddb": {
+        "game_name": "Ryujinx"
+      },
+      "source": {
+        "type": "github_release",
+        "repo": "https://git.ryujinx.app/projects/Ryubing",
+        "asset_match": {
+          "windows_x86_64": "^ryujinx-.*win_x64\\.zip$",
+          "windows_aarch64": "^ryujinx-.*win_arm64\\.zip$",
+          "linux_x86_64": "^ryujinx-.*x64\\.AppImage$",
+          "linux_aarch64": "^ryujinx-.*arm64\\.AppImage$"
+        }
+      },
+      "data": {
+        "args": [
+          "--root-data-dir",
+          "{data}"
+        ],
+        "fullscreen": [
+          "--fullscreen"
+        ]
+      },
+      "backup": {
+        "skip_app_folder": true,
+        "folders": {
+          "user": {
+            "windows": [
+              "{data}",
+              "%APPDATA%/Ryujinx"
+            ],
+            "linux": [
+              "{data}",
+              "~/.config/Ryujinx"
+            ]
+          }
+        },
+        "include": [
+          "OpenClient/saves/**",
+          "OpenClient/names.json",
+          "OpenClient/notes/**",
+          "mods/**",
+          "screenshots/**",
+          "OpenClient/controls/**"
+        ],
+        "exclude": [
+          "OpenClient/local.json"
+        ],
+        "items": [
+          {
+            "title": "Saves",
+            "match": "OpenClient/saves"
+          },
+          {
+            "title": "Mods",
+            "match": "mods"
+          },
+          {
+            "title": "Screenshots",
+            "match": "screenshots"
+          },
+          {
+            "title": "Controls",
+            "match": "OpenClient/controls"
+          }
+        ],
+        "own_games": {
+          "folder": "roms",
+          "include": [
+            "**/*.nsp",
+            "**/*.xci",
+            "**/*.nro"
+          ]
+        }
+      },
+      "module": {
+        "entry": "ryubing/index.js",
+        "permissions": [
+          "process:spawn",
+          "library:shortcuts",
+          "games:backup",
+          "fs:user_read",
+          "fs:user_write",
+          "fs:user_delete",
+          "fs:roms_read",
+          "fs:roms2_read",
+          "fs:other_read",
+          "fs:earlier_read",
+          "fs:ryujinx_read",
+          "fs:ryujinx_flatpak_read",
+          "fs:yuzu_read",
+          "fs:yuzu_config_read",
+          "fs:suyu_read",
+          "fs:suyu_config_read",
+          "fs:sudachi_read",
+          "fs:sudachi_config_read",
+          "fs:citron_read",
+          "fs:citron_config_read",
+          "fs:eden_read",
+          "fs:eden_config_read"
+        ],
+        "paths": {
+          "roms": {
+            "windows": [
+              "{folder:roms}"
+            ],
+            "linux": [
+              "{folder:roms}"
+            ]
+          },
+          "roms2": {
+            "windows": [
+              "{folder:roms2}"
+            ],
+            "linux": [
+              "{folder:roms2}"
+            ]
+          },
+          "other": {
+            "windows": [
+              "{folder:other}"
+            ],
+            "linux": [
+              "{folder:other}"
+            ]
+          },
+          "user": {
+            "windows": [
+              "{data}",
+              "%APPDATA%/Ryujinx"
+            ],
+            "linux": [
+              "{data}",
+              "~/.config/Ryujinx"
+            ]
+          },
+          "earlier": {
+            "windows": [
+              "{data}/AppData/Roaming/Ryujinx"
+            ],
+            "linux": [
+              "{data}/config/Ryujinx"
+            ]
+          },
+          "ryujinx": {
+            "windows": [
+              "%APPDATA%/Ryujinx"
+            ],
+            "linux": [
+              "~/.config/Ryujinx"
+            ]
+          },
+          "ryujinx_flatpak": {
+            "windows": [],
+            "linux": [
+              "~/.var/app/io.github.ryubing.Ryujinx/config/Ryujinx",
+              "~/.var/app/org.ryujinx.Ryujinx/config/Ryujinx"
+            ]
+          },
+          "yuzu": {
+            "windows": [
+              "%APPDATA%/yuzu"
+            ],
+            "linux": [
+              "~/.local/share/yuzu",
+              "~/.var/app/org.yuzu_emu.yuzu/data/yuzu"
+            ]
+          },
+          "yuzu_config": {
+            "windows": [
+              "%APPDATA%/yuzu/config"
+            ],
+            "linux": [
+              "~/.config/yuzu",
+              "~/.var/app/org.yuzu_emu.yuzu/config/yuzu"
+            ]
+          },
+          "suyu": {
+            "windows": [
+              "%APPDATA%/suyu"
+            ],
+            "linux": [
+              "~/.local/share/suyu",
+              "~/.var/app/dev.suyu_emu.suyu/data/suyu"
+            ]
+          },
+          "suyu_config": {
+            "windows": [
+              "%APPDATA%/suyu/config"
+            ],
+            "linux": [
+              "~/.config/suyu",
+              "~/.var/app/dev.suyu_emu.suyu/config/suyu"
+            ]
+          },
+          "sudachi": {
+            "windows": [
+              "%APPDATA%/sudachi"
+            ],
+            "linux": [
+              "~/.local/share/sudachi"
+            ]
+          },
+          "sudachi_config": {
+            "windows": [
+              "%APPDATA%/sudachi/config"
+            ],
+            "linux": [
+              "~/.config/sudachi"
+            ]
+          },
+          "citron": {
+            "windows": [
+              "%APPDATA%/citron"
+            ],
+            "linux": [
+              "~/.local/share/citron"
+            ]
+          },
+          "citron_config": {
+            "windows": [
+              "%APPDATA%/citron/config"
+            ],
+            "linux": [
+              "~/.config/citron"
+            ]
+          },
+          "eden": {
+            "windows": [
+              "%APPDATA%/eden"
+            ],
+            "linux": [
+              "~/.local/share/eden",
+              "~/.var/app/dev.eden_emu.eden/data/eden"
+            ]
+          },
+          "eden_config": {
+            "windows": [
+              "%APPDATA%/eden/config"
+            ],
+            "linux": [
+              "~/.config/eden",
+              "~/.var/app/dev.eden_emu.eden/config/eden"
+            ]
+          }
+        }
+      }
+    },
+    {
       "id": "retro-sounds",
       "kind": "module",
       "name": "Retro sounds",
