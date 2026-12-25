@@ -441,6 +441,22 @@ function yuzuConfig(text) {
   return { dirs: once(dirs), get: (k) => (all.get(`${k}\\default`) === "true" ? undefined : all.get(k)) };
 }
 
+/** Mods in another emulator. Every mod is a folder with "romfs", "exefs" or "cheats" in it, the same as in Ryubing. */
+async function oldMods(kind, root, base) {
+  const out = [], tops = [...(kind === "yuzu" ? ["load"] : ["mods/contents"]), "sdcard/atmosphere/contents"];
+  for (const top of tops) for (const g of await list(root, join(base, top))) {
+    if (!g.dir || !/^0100[0-9a-f]{12}$/i.test(g.name)) continue;
+    const dir = join(base, top, g.name), game = g.name.toLowerCase(), inside = (await list(root, dir)).filter((f) => f.dir).map((f) => f.name);
+    // On an SD card a mod can be there without a folder of its own.
+    const loose = inside.some((n) => /^(romfs|exefs|cheats)$/i.test(n));
+    for (const [name, path] of loose ? [["Mod from SD card", dir]] : inside.map((n) => [n, `${dir}/${n}`])) {
+      const is = await call("fs.size", { with: [{ root, path }] }).catch(() => null);
+      if (is?.files && !out.some((m) => m.game === game && m.name === name)) out.push({ id: `${game}/${name}`, game, name, root, path, size: is.size ?? is.bytes ?? 0 });
+    }
+  }
+  return out;
+}
+
 /** Looks for emulators in a folder and up to four levels deeper, but never through a whole drive. */
 async function lookIn(root) {
   const found = [], todo = [["", 0]];
@@ -462,11 +478,13 @@ async function findSources() {
     if (e.kind === "yuzu") conf = (e.config && await read(e.config, "qt-config.ini")) || await read(e.root, join(base, "config/qt-config.ini"));
     const old = e.kind === "yuzu" ? yuzuConfig(conf) : null;
     const dirs = old ? old.dirs : getSetting(await read(e.root, join(base, "Config.json")), "game_dirs") ?? [];
-    if (!saves.length && !dirs.length && !conf) return;
+    const mods = await oldMods(e.kind, e.root, base);
+    for (const m of mods) m.here = (await list("user", `mods/contents/${m.game}/${m.name}`)).length > 0;
+    if (!saves.length && !dirs.length && !conf && !mods.length) return;
     if (e.kind === "ryujinx") await titlesOf(e.root, base);
     const users = [...new Set(saves.map((x) => x.user).filter((u) => u !== NOBODY))].map((id) => ({ id, n: saves.filter((x) => x.user === id && x.files).length })).sort((a, b) => b.n - a.n);
     const last = e.kind === "ryujinx" ? await lastUser(e.root, base) : "";
-    out.push({ ...e, base, saves: saves.filter((x) => x.files), users, user: users.find((u) => u.id === last)?.id ?? users[0]?.id ?? "", dirs, old });
+    out.push({ ...e, base, saves: saves.filter((x) => x.files), users, user: users.find((u) => u.id === last)?.id ?? users[0]?.id ?? "", dirs, old, mods });
   };
   for (const e of EMULATORS) {
     // Ryubing can also use Ryujinx's old folder itself. Then there's nothing to bring over.
@@ -488,11 +506,13 @@ async function findSources() {
 
 const isEmpty = () => ![...s.saves.values()].some((x) => x.files);
 /** Only what's on this list comes along. So no keys, no firmware and no caches. The list of saves goes last. */
-const WHOLE = ["bis/user/save", "bis/user/saveMeta", "mods", "profiles", "system/Profiles.json", "Config.json", "bis/system/save"];
+const WHOLE = ["bis/user/save", "bis/user/saveMeta", "mods/exefs_patches", "mods/nro_patches", "profiles", "system/Profiles.json", "Config.json", "bis/system/save"];
 async function takeAll(e) {
   if (!isEmpty()) throw new Error("Ryubing already has saves here. Bring them over one by one.");
   const has = (path) => call("fs.size", { with: [{ root: e.root, path: join(e.base, path) }] }).then((x) => x.files > 0, () => false);
   for (const path of WHOLE) if (await has(path)) await copy({ root: e.root, path: join(e.base, path) }, path);
+  // One by one, so mods that you brought over from somewhere else stay.
+  for (const m of e.mods) if (!m.here) await copy({ root: m.root, path: m.path }, `mods/contents/${m.game}/${m.name}`);
   for (const g of await list(e.root, join(e.base, "games"))) { const p = `games/${g.name}/gui`; if (g.dir && await has(p)) await copy({ root: e.root, path: join(e.base, p) }, p); }
   await loadHome(); await findSources();
   s.note = `Ryubing now continues where ${e.name} stopped. Nothing was removed there.`;
@@ -560,7 +580,7 @@ function otherTab() {
     blocks.push(T("Brings your saves, settings and game folders from another emulator to Ryubing. The other emulator is only read, so everything stays there."), B("find", s.sources.length ? "Look again" : "Look for other emulators", { main: !s.sources.length }), B("folder:other", "Choose a folder myself"), ...(s.sources.some((x) => x.root === "other") ? [B("folder:other2", "Another folder")] : []), ...status(),
       T("Is yours portable, or on another drive? Choose the folder it's in. Several emulators in one folder is fine: they all show up."));
     if (s.looked && !s.sources.length) blocks.push(T("Nothing found in the usual places."));
-    blocks.push({ type: "list", id: "source", items: s.sources.map((x) => ({ id: idOfSource(x), title: x.name, subtitle: [x.where, count(new Set(x.saves.map((y) => y.game)).size, "game") + " with a save", x.dirs.length ? count(x.dirs.length, "game folder") : ""].filter(Boolean).join(" · "), action: "Look inside" })) });
+    blocks.push({ type: "list", id: "source", items: s.sources.map((x) => ({ id: idOfSource(x), title: x.name, subtitle: [x.where, count(new Set(x.saves.map((y) => y.game)).size, "game") + " with a save", x.mods.length ? count(x.mods.length, "mod") : "", x.dirs.length ? count(x.dirs.length, "game folder") : ""].filter(Boolean).join(" · "), action: "Look inside" })) });
     blocks.push(T("Console keys (prod.keys) and firmware don't come over. You add those of your own console in Ryubing itself, under Actions."));
     return { id: "other", title: "From other emulators", blocks };
   }
@@ -574,6 +594,8 @@ function otherTab() {
     return { id: x.key, title: nameOf(x.key) + (x.user === NOBODY ? " (shared by all users)" : ""), subtitle: `Saved ${date(x.time)} · ${what}`,
       action: s.info.running || same ? "" : here ? (here.files && here.time > x.time ? "Use this older one" : "Bring over") : s.info.installed ? "Start it once now" : "", more: here || asked ? [] : ONCE.slice(0, 1) };
   }) } : T("No saves found here."));
+  if (e.mods.length) blocks.push({ type: "heading", text: "Mods" }, T("After you bring one over, it's in Ryubing for that game. On the Games tab, press Details and then Mods to see it. Big mods also make your backup bigger."),
+    { type: "list", id: "oldmod", items: e.mods.map((m) => ({ id: m.id, title: m.name, subtitle: `${nameOf(m.game)} · ${size(m.size)}${m.here ? " · already in Ryubing" : ""}`, action: m.here || s.info.running ? "" : "Bring over" })) });
   if (e.old) {
     const rows = SETTINGS.map((x) => ({ ...x, there: e.old.get(x.from) })).filter((x) => x.there !== undefined).map((x) => ({ ...x, value: x.read(x.there, e), now: getSetting(s.config, x.key) }));
     blocks.push({ type: "heading", text: "Settings" });
@@ -649,6 +671,13 @@ openclient.on("action", ({ id, item, value, action }) => {
     case "user": e.user = value; return draw();
     case "all": return work("Copying. This can take a while...", () => takeAll(e));
     case "bring": { const x = e.saves.find((y) => y.key === item && (y.user === e.user || y.user === NOBODY)); return work("Copying the save...", () => (s.saves.has(item) ? bring(x) : later(x, action !== "later"))); }
+    case "oldmod": return work("Copying the mod. A big one can take a while...", async () => {
+      const m = e.mods.find((x) => x.id === item);
+      if (s.info.running) throw new Error("Close Ryubing first.");
+      await copy({ root: m.root, path: m.path }, `mods/contents/${m.game}/${m.name}`);
+      m.here = true;
+      s.note = `${m.name} is in Ryubing now. It's made for one version of ${nameOf(m.game)}, so if the game doesn't start, check that version or switch the mod off in Ryubing.`;
+    });
     case "setting": return work("", async () => { const x = SETTINGS.find((y) => y.key === item), v = x.read(e.old.get(x.from), e); await setSetting(x.key, () => v); s.config = await read("user", "Config.json"); s.note = `${x.title} is now ${shown(x, v)}.`; });
     case "dir": return work("Choose this folder...", async () => {
       // OpenClient only reads folders that you choose yourself, so this opens the window at the right place.
