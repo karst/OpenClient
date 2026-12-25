@@ -313,8 +313,11 @@ pub fn parse_manifest(text: &str) -> R<Manifest> {
                 matcher(p)?;
             }
         }
+        let inside = |p: &str| !p.is_empty() && !p.starts_with('/') && !p.contains("..") && !p.contains([':', '?', '#', '\\']);
+        if !e.changelog.is_empty() && !inside(&e.changelog) {
+            return Err("openclient-repo.json: \"changelog\" must be a file inside the repo.".into());
+        }
         if let Some(d) = &e.module {
-            let inside = |p: &str| !p.is_empty() && !p.starts_with('/') && !p.contains("..") && !p.contains([':', '?', '#', '\\']);
             // A module that only brings sounds doesn't need any code.
             if !inside(&d.entry) && !(d.entry.is_empty() && !d.sounds.is_empty()) {
                 return Err("openclient-repo.json: \"entry\" must be a file inside the repo.".into());
@@ -520,6 +523,15 @@ mod tests {
         assert_eq!(id("Big/Kart"), "big--kart", "what's stored now stays the same");
         assert_eq!(id("https://codeberg.org/Big/Kart"), "git_codeberg-org_big--kart");
         assert!(!crate::sync::belongs(&id("https://codeberg.org/Big/Kart"), &id("git-codeberg-org/Big")));
+    }
+
+    #[test]
+    fn a_changelog_is_a_file_inside_the_repo() {
+        let read = |path: &str| parse_manifest(&serde_json::json!({ "schema_version": 1, "name": "x", "entries": [{ "id": "a", "kind": "module", "name": "A", "changelog": path }] }).to_string());
+        assert_eq!(read("a/CHANGELOG.md").unwrap().entries[0].changelog, "a/CHANGELOG.md");
+        for p in ["../x.md", "/etc/passwd", "https://evil.org/x", "a?b"] { assert!(read(p).is_err(), "{p}"); }
+        let none = parse_manifest(r#"{ "schema_version": 1, "name": "x", "entries": [{ "id": "a", "kind": "module", "name": "A" }] }"#).unwrap();
+        assert_eq!(none.entries[0].changelog, "");
     }
 
     #[test]

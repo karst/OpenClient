@@ -33,6 +33,11 @@ function move(dir: Dir) {
   if (now instanceof HTMLPreElement && (dir === "down" ? now.scrollTop + now.clientHeight < now.scrollHeight - 1 : dir === "up" && now.scrollTop > 0)) {
     return now.scrollBy({ top: dir === "down" ? 80 : -80 });
   }
+  // A tab with only text below it: up and down read that text. Up leaves once you're back at the top.
+  const page = now.hasAttribute("data-read") && now.closest<HTMLElement>(".scroll");
+  if (page && (dir === "down" || (dir === "up" && now.getBoundingClientRect().top < page.getBoundingClientRect().top))) {
+    return page.scrollBy({ top: dir === "down" ? 120 : -120 });
+  }
   let others = all.filter((e) => e !== now);
   const pick = () => pickNext(now.getBoundingClientRect(), others.map((e) => e.getBoundingClientRect()), dir);
   // First stay in the part that scrolls. Something that scrolled out of view there comes before the bar above it.

@@ -117,6 +117,12 @@ On Linux, Steam adds that entry itself while it's open. Windows has no such way,
 
 GitHub puts a build number inside the program (`OPENCLIENT_BUILD`). `updater.rs` looks for a release with a higher number, downloads the file for your system, checks its SHA-256, swaps it with the running one, and restarts. Windows won't overwrite a running program but it will rename it, so the old one becomes `.old` and is deleted at the next start.
 
+## The changelog
+
+`CHANGELOG.md` is in the root of the repo. The build puts its text inside the program, so *Settings > Changelog* always fits the version you have, also without internet. Each module has its own file in its side repo, which comes along when OpenClient checks for updates. (`Changelog.tsx`, `changelog.ts`, and `changelog` in `sync_manifest` in `lib.rs`)
+
+When you change something that people notice, add a line under today's date. If two branches both add lines, git keeps them all (`.gitattributes`).
+
 ## The files
 
 | File | Job |
@@ -150,6 +156,7 @@ GitHub puts a build number inside the program (`OPENCLIENT_BUILD`). `updater.rs`
 | `src-tauri/src/secrets.rs` | API keys |
 | `src-tauri/src/gamepad.rs` | Controllers |
 | `src/App.tsx` | The main screen |
+| `src/changelog.ts` | Reads a CHANGELOG.md |
 | `src/input/` | Turns arrows, D-pad and mouse into one kind of movement |
 | `src/components/` | The visible parts |
 | `src/modules/` | Runs modules in a sealed frame and draws what they ask for |

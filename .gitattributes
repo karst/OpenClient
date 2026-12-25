@@ -1,2 +1,4 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+# Two branches that both add lines here: keep all of them, instead of a conflict
+CHANGELOG.md merge=union

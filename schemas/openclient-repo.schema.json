@@ -109,6 +109,10 @@
           "maxLength": 40,
           "description": "Shown in the module browser. Without it, the owner of the repo"
         },
+        "changelog": {
+          "type": "string",
+          "description": "A text file inside the repo with what changed, like my-game/CHANGELOG.md. Shown in Settings > Changelog > Modules"
+        },
         "platforms": {
           "type": "array",
           "items": {

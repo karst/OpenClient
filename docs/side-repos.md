@@ -222,6 +222,19 @@ Send `tiles: { "<id you pinned>": [tabs] }` along with `openclient.render` to fi
 
 List items can have an `image` (`{ root, path }` or `{ url }`), a switch (`on`, `onLabel`), and `more` buttons with a `confirm` text.
 
+## Changelog
+
+Tell people what changed in your module. Put a text file in the repo and name it in the entry, next to `name`: `"changelog": "my-game/CHANGELOG.md"`. OpenClient shows it in *Settings > Changelog > Modules*.
+
+```md
+## 2026-12-25
+
+- Mods can be sorted by name.
+- Fixed: maps with a space in their name didn't start.
+```
+
+Every `##` starts a day or a version, and every `-` is one change. The newest goes on top. A new changelog doesn't ask people to approve the module again. OpenClient reads at most 100 KB of it.
+
 ## Sounds
 
 A module can replace the menu sounds, with or without code of its own. Leave out the ones you don't want to change.

@@ -40,6 +40,8 @@ export type Box = {
   has_update: boolean; busy: boolean; running: boolean;
   /** From the backup, as of the last sync. device null = made by an older OpenClient, which didn't say. */
   latest_save: LatestSave;
+  /** The text of the module's CHANGELOG.md. "" = it has none. */
+  changelog: string;
   /** You pressed Launch, and we don't see the game yet. */
   starting: boolean;
   /** Only for a program that you added yourself (kind "own"): its full path. null = not here yet, or it's a copy from the backup. */

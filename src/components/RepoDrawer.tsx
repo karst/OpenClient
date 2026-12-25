@@ -4,6 +4,7 @@ import { api, fullName, place, type Preview, type Repo, type ShelfId, type State
 import { Layer } from "../input/input";
 import { attempt, toast, useStore } from "../state/store";
 import { BackupTab } from "./Backup";
+import { ChangelogTab } from "./Changelog";
 import { StorageTab } from "./Folders";
 import { AddOwn } from "./OwnApp";
 import { RemoveRepo } from "./RemoveRepo";
@@ -79,7 +80,7 @@ function Key({ which, title, hint, has }: { which: "sgdb" | "github"; title: str
   );
 }
 
-const TABS = { repos: "Repositories", modules: "Modules", storage: "Storage", backup: "Backup", sound: "Sound", app: "OpenClient" };
+const TABS = { repos: "Repositories", modules: "Modules", storage: "Storage", backup: "Backup", sound: "Sound", app: "OpenClient", changelog: "Changelog" };
 export type GearTab = keyof typeof TABS;
 
 function SoundTab({ data }: { data: State }) {
@@ -142,10 +143,10 @@ export function RepoDrawer({ onClose, start }: { onClose: () => void; start: Gea
     <div className="fixed inset-0 z-20 bg-black/60" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <Layer on={(a) => { if (a === "back" || a === "menu") onClose(); else if (a === "filter") step(1); else if (a === "filterBack") step(-1); }} label="Repositories and settings" className="scroll absolute inset-y-0 right-0 w-full max-w-2xl bg-panel px-8 py-6 shadow-2xl">
         <div className="flex items-center justify-between"><h2 className="text-2xl font-bold">{TABS[tab]}</h2><Btn onClick={onClose}>Close</Btn></div>
-        <div role="tablist" className="mt-4 -ml-3 flex flex-wrap gap-1 border-b border-line pb-2">
-          {names.map((t) => <button key={t} data-f type="button" role="tab" aria-selected={t === tab} onClick={() => setTab(t)} className={`rounded px-3 py-1.5 font-semibold ${t === tab ? "text-accent" : "text-dim focus:text-ink"}`}>{TABS[t]}{(t === "app" && data.app.update) || (t === "modules" && data.boxes.some((b) => b.module?.changed)) ? " •" : ""}</button>)}
+        <div role="tablist" className="mt-4 -ml-2 flex flex-wrap gap-0.5 border-b border-line pb-2">
+          {names.map((t) => <button key={t} data-f type="button" role="tab" aria-selected={t === tab} onClick={() => setTab(t)} className={`rounded px-2 py-1.5 font-semibold ${t === tab ? "text-accent" : "text-dim focus:text-ink"}`}>{TABS[t]}{(t === "app" && data.app.update) || (t === "modules" && data.boxes.some((b) => b.module?.changed)) ? " •" : ""}</button>)}
         </div>
-        {tab !== "repos" && <div className="pt-5">{tab === "modules" ? <ModulesTab data={data} /> : tab === "storage" ? <StorageTab data={data} /> : tab === "backup" ? <BackupTab data={data} /> : tab === "sound" ? <SoundTab data={data} /> : <AppTab data={data} />}</div>}
+        {tab !== "repos" && <div className="pt-5">{tab === "modules" ? <ModulesTab data={data} /> : tab === "storage" ? <StorageTab data={data} /> : tab === "backup" ? <BackupTab data={data} /> : tab === "sound" ? <SoundTab data={data} /> : tab === "changelog" ? <ChangelogTab data={data} /> : <AppTab data={data} />}</div>}
         {tab === "repos" && <>
         <Section title="Add from a Git site"><AddRepo browse={setBrowse} /><Btn className="mt-3" onClick={() => setBrowse("")}>Search for apps and games</Btn></Section>
         <Section title="Your own apps">

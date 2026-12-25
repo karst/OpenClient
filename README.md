@@ -37,6 +37,7 @@ These are test builds and they aren't signed, so Windows and macOS show a warnin
 - **One place for all updates**: OpenClient checks when it starts and every 6 hours. Update one app, update everything at once, or let an app update by itself.
 - **Checked downloads**: a file that doesn't match the fingerprint (SHA-256) its project published isn't installed.
 - **Go back**: the previous version stays on your computer, so you can switch back if an update doesn't work.
+- **Changelog**: the settings show what changed in OpenClient and in each of your modules.
 - **Develop versions**: a switch per app for betas, snapshots and nightlies.
 
 **Your files**

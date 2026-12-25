@@ -1,0 +1,90 @@
+# Changelog
+
+What changed in OpenClient, in plain words. You also see this list in the app: Settings > Changelog.
+Changed something that people notice? Add a line under today's date (year-month-day), one line per change.
+
+## 2026-12-25
+
+- New: a Changelog tab in the settings, with what changed in OpenClient and in your modules.
+- After you press Launch, the button says "Starting..." until the game is there, so you can't start it twice by accident.
+- Force close stops a game, and everything it started.
+- Windows: Resume brings a game that's still open back to the front.
+- Every app shows when its latest save was made, and on which computer.
+- Windows: games that you start from Steam's Big Picture fill the screen without edges, and come to the front. You can change this per app.
+- Windows: a game with its own entry in Steam now shows its own name in Steam's menu, and closing it there closes only the game.
+- Windows: Steam's menu closes properly when a game starts, and your buttons go to the right window.
+- Windows: controller presses no longer get lost.
+- Controllers: even steps while you hold a direction, and a controller that shows up twice counts once.
+- Steam Deck: an app can listen to Steam's controller only, so that your presses in Steam's menu stay out of the game.
+- Linux: an app can start without Steam's graphics layer, which may help with games that crash.
+- OpenClient finds out how a game ended: a crash, full memory, or stopped by something else. Modules can show that.
+- Google Drive: a sync no longer stops when another computer just replaced its list, or when one file is damaged. The message now names the file.
+- A progress bar while a module copies something big.
+
+## 2026-12-24
+
+- Add apps from GitLab, Codeberg, and sites that run Forgejo or Gitea.
+- Search for projects on those sites from the app browser.
+- Add your own programs from your computer, and back up their saves or the whole program.
+- Did you already have an app before OpenClient? It can bring over the saves and settings, and uninstall the old one. You choose per setting what comes along.
+- Scan again for apps that you already had, with a button in Settings > Storage.
+- Apps, games and ROMs from your other computers wait in "In your cloud" until you choose them. Saves still sync by themselves.
+- Covers that you change on one computer now also change on the others.
+- Choose per tile if the title is shown on its cover.
+- Every progress bar says how much is done, how fast it goes and how long it still takes.
+- Started from Steam on Windows, OpenClient fills the screen and leaves room for Steam's menu.
+- Windows: add a game or app to Steam from its settings.
+- Steam Deck: the keyboard opens when you choose a text box.
+- Modules can back up a game together with the files it needs, and copy saves between folders.
+
+## 2026-12-23
+
+- Shelves on the main page: Games, Media and Apps.
+- A module browser: you pick the modules you want from a repository, instead of getting all of them.
+- Side repos can suggest apps and games, which you find in the same browser.
+- Back up to Google Drive by signing in, also on a Steam Deck.
+- A sync icon next to the gear shows how much is left.
+- Show in Steam: adds OpenClient to your Steam library with its own artwork.
+- A controller layout of its own for each app, through Steam, with a Controller button next to Launch.
+- Battery percentage at the top right, on computers with a battery.
+- Turn on the modules that you use on another computer with one question.
+- You can keep API keys in your backup. This is off until you switch it on.
+- OpenClient finds saves that are missing from the backup and puts them back, or tells you which ones are gone.
+- Choose in which folder OpenClient keeps its own files.
+- OpenClient asks before it closes, and warns you if a backup is still running.
+- Linux: a .tar.gz download that updates itself.
+- Install apps from inside their module, and .7z downloads on Windows.
+- Long windows now fit on the screen of a Steam Deck.
+- Steam Deck: links open in your own browser instead of Discover.
+
+## 2026-12-22
+
+- OpenClient updates itself, with a switch for test versions.
+- Backup and sync of saves, settings and play time through a folder. You choose per app what goes in.
+- Storage locations: choose where apps go, and move them.
+- Apps keep their files in a folder of their own.
+- Play time per app.
+- Develop versions: a switch per app for betas and nightlies.
+- Menu sounds.
+- A Modules tab in the settings.
+- Modules can put tiles on the main page, and can have a full page for one thing inside an app.
+- Install apps from a project's own website, if its side repo says where.
+- Keep copies of your own games in your backup.
+- OpenClient looks for the files of an original game by itself.
+- Tiles look for their own artwork.
+- A repo that you added twice, by itself and through a side repo, becomes one app.
+- Apps from side repos are in the repo list, and stay when you remove the side repo.
+- A clear message when Windows can't delete a file because it's in use.
+- Downloads for Windows, Linux and macOS.
+
+## 2026-12-21
+
+- OpenClient was rebuilt from the ground up, for Windows, Linux and macOS.
+- A main page with covers in the style of Steam's Big Picture, for controller, keyboard and mouse.
+- Add a GitHub repo, then install, update and launch its app, or go back to the previous version.
+- Covers from SteamGridDB, which you can change.
+- Modules, which run in a sealed frame and ask for permission first.
+
+## 2026-10-29
+
+- The first try-out of OpenClient, which could update and launch apps.

@@ -218,7 +218,10 @@ impl Core {
                     Some((def.clone(), print, code))
                 }
             };
+            // Only text to read, so it isn't part of what you approve. Can't get it now? Then keep the one we have.
+            let changelog = if e.changelog.is_empty() { Some(String::new()) } else { self.github().file(r, &e.changelog).await.ok().map(|t| cut(t.unwrap_or_default(), 100_000)) };
             let apply = |b: &mut AppBox| {
+                if let Some(t) = changelog { b.changelog = t; }
                 b.kind = e.kind.clone();
                 b.name = e.name.clone();
                 b.description = e.description.clone();
@@ -1083,6 +1086,16 @@ async fn unpick_module(c: St<'_>, id: String) -> R<()> {
     c.changed();
     c.sync_later(None);
     Ok(())
+}
+
+/// At most this many bytes, without cutting a line in two.
+fn cut(mut text: String, most: usize) -> String {
+    if text.len() > most {
+        let mut end = most;
+        while !text.is_char_boundary(end) { end -= 1; }
+        text.truncate(text[..end].rfind('\n').unwrap_or(end));
+    }
+    text
 }
 
 /// The lines for the module browser.
@@ -2050,6 +2063,14 @@ mod tests {
         let m = serde_json::from_str(r#"{ "schema_version": 1, "name": "x", "entries": [], "apps": [{ "repo": "https://github.com/me/My-Game" }, { "repo": "not a repo" }, { "repo": "https://codeberg.org/c/d@v2" }, { "repo": "a/b@v1", "name": "B", "author": "Bee", "summary": "Buzz", "platforms": ["beos"] }] }"#).unwrap();
         let l = suggested(&m);
         assert_eq!(l.iter().map(|a| (a.repo.as_str(), a.name.as_str(), a.author.as_str(), a.here)).collect::<Vec<_>>(), [("me/My-Game", "My-Game", "me", true), ("https://codeberg.org/c/d@v2", "d", "c", true), ("a/b@v1", "B", "Bee", false)]);
+    }
+
+    #[test]
+    fn a_very_long_changelog_stops_after_a_whole_line() {
+        use super::cut;
+        assert_eq!(cut("- one\n- two".into(), 100), "- one\n- two");
+        assert_eq!(cut("- one\n- two".into(), 8), "- one");
+        assert_eq!(cut("éé".into(), 3), "é");
     }
 
     #[test]

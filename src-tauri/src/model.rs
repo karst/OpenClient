@@ -227,6 +227,8 @@ pub struct AppBox {
     pub tiles_shelf: String,
     /// The shelf you chose yourself. Always wins.
     pub own_shelf: Option<String>,
+    /// What changed in the module, from the side repo: the text of its CHANGELOG.md.
+    pub changelog: String,
     /// Set for a tile that a module added: it starts another box with extra options.
     pub shortcut: Option<Shortcut>,
     /// Only for your own programs, on this computer: the folder of the whole program, if you chose another one than usual.
@@ -485,6 +487,9 @@ pub struct ManifestEntry {
     pub summary: String,
     #[serde(default)]
     pub author: String,
+    /// A file in the repo with what changed, like "my-game/CHANGELOG.md".
+    #[serde(default)]
+    pub changelog: String,
     /// "linux", "windows", "macos". Empty = everywhere.
     #[serde(default)]
     pub platforms: Vec<String>,
