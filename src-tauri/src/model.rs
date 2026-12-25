@@ -284,6 +284,8 @@ pub struct Shortcut { pub parent: String, /** What the module itself calls it. *
 #[serde(default)]
 pub struct DataDef {
     pub args: Vec<String>, pub env: BTreeMap<String, String>,
+    /// system -> values that differ there, like a shorter folder on Windows, where a path can have 259 characters.
+    pub os_env: BTreeMap<String, BTreeMap<String, String>>,
     /// Put `args` after everything else, for apps that want a file to open first.
     pub args_last: bool,
     /// Options that make a game fill the screen, for when you play from Steam's Big Picture or Gaming Mode.

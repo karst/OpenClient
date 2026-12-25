@@ -1461,7 +1461,7 @@ async fn module_rpc(c: St<'_>, id: String, method: String, params: Value) -> R<V
         rpc::Reply::Value(v) => Ok(v),
         rpc::Reply::Fetch(url, body) => c.module_fetch(&b, m, &url, body.as_ref()).await,
         rpc::Reply::ImageUrl(url) => c.module_image(m, &url).await,
-        rpc::Reply::Info => Ok(json!({ "os": OS, "running": c.running.lock().unwrap().contains(&id), "installed": b.installed.is_some(), "installing": b.installed.is_none() && c.busy.lock().unwrap().contains(&id), "backup": c.backup_folder().is_some() && !b.no_backup, "packs": true, "copy": true, "progress": true, "left": c.left_running(&id).map(|f| f.open()), "partners": b.module.iter().flat_map(|m| rpc::partners(&m.def, false)).map(|n| {
+        rpc::Reply::Info => Ok(json!({ "os": OS, "running": c.running.lock().unwrap().contains(&id), "installed": b.installed.is_some(), "installing": b.installed.is_none() && c.busy.lock().unwrap().contains(&id), "backup": c.backup_folder().is_some() && !b.no_backup, "packs": true, "copy": true, "progress": true, "osEnv": true, "left": c.left_running(&id).map(|f| f.open()), "partners": b.module.iter().flat_map(|m| rpc::partners(&m.def, false)).map(|n| {
             let o = c.db.get(&format!("{}--{}", b.repo_id, repos::slug(&n))).ok();
             let running = o.as_ref().is_some_and(|o| c.running.lock().unwrap().contains(&o.id));
             (n, json!({ "here": o.is_some(), "installed": o.is_some_and(|o| o.installed.is_some()), "running": running }))

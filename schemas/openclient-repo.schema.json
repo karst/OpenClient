@@ -362,6 +362,11 @@
                 "type": "string"
               }
             },
+            "os_env": {
+              "type": "object",
+              "description": "windows, linux or macos -> values of env that differ there",
+              "additionalProperties": { "type": "object", "additionalProperties": { "type": "string" } }
+            },
             "args_last": {
               "type": "boolean",
               "description": "Put args after everything else, for apps that want a file to open first"

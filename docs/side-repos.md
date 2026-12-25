@@ -43,6 +43,8 @@ If the project publishes snapshots in another repo, name it in `source.develop_r
 "data": { "args": ["--user-data-path={data}"] }
 ```
 
+Does it take that from an environment variable? Use `"env": { "MY_DATA": "{data}" }`. With `"os_env": { "windows": { "MY_DATA": "{data}" } }` a system gets another value.
+
 Without it, OpenClient tries the ways many apps listen to: `XDG_DATA_HOME` and friends on Linux, `APPDATA` and `LOCALAPPDATA` on Windows. The user can switch this off per app, so also list the usual folder after `{data}` in `paths` and `backup`.
 
 Does the app take a file to open, with options only after it? Then add `"args_last": true` to `data`.
@@ -151,7 +153,7 @@ A module without one, like a tool or a sound set, isn't in the library. Its tabs
 | `ui.openFolder { root, path }` | `fs:<root>_read` | Opens it in the file manager |
 | `ui.show { tab }` | none | Switches to one of your tabs |
 | `ui.install` | none | Offers to install the app that your module belongs to. The user confirms it |
-| `fs.rename { root, from, to }` | `fs:<root>_write` | Never overwrites |
+| `fs.rename { root, from, to }` | `fs:<root>_write` | A file or a folder. Never overwrites |
 | `fs.copy { root, path, to: { root, path }, keep, title }` | `fs:<root>_read` and `fs:<to>_write` | Copies a file or folder over another one, with its dates. A big copy shows a progress bar at the top, with the text "Copying" and your `title`. What it replaces goes to `save-backups`, unless `keep` is `false`. Only while the app is closed. Check `system.info` for `copy: true` first |
 | `fs.remove { root, path }` | `fs:<root>_write` | Only for files this module downloaded |
 | `fs.import { root, path, types }` | `fs:<root>_write` | Lets the user pick a file, and copies it into the folder `path` |

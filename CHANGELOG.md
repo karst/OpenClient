@@ -5,6 +5,7 @@ Changed something that people notice? Add a line under today's date (year-month-
 
 ## 2026-12-25
 
+- Windows: an app can get a shorter folder for its files, because Windows can't handle very long paths. PokeV-Recomp needed that.
 - Linux: OpenClient finds back what a module started before you closed OpenClient, and can stop it.
 - A progress bar, with the time that's left, while a program does a long job for a module.
 - New: a Folders tab for every app. It shows where the program, saves, games and mods are, and opens them in Explorer or your file manager.

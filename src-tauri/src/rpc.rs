@@ -425,8 +425,9 @@ pub fn handle(m: &Module, at: &Place, method: &str, params: &Value) -> R<Reply> 
         "fs.rename" => {
             let (root, from, to) = (arg(params, "root")?, arg(params, "from")?, arg(params, "to")?);
             let (from, to) = (target(m, at, root, from)?, target(m, at, root, to)?);
-            if !from.is_file() { return Err("That file doesn't exist.".into()) }
+            if !from.exists() { return Err("That file doesn't exist.".into()) }
             if to.exists() { return Err("There is already a file with that name.".into()) }
+            if to.starts_with(&from) { return Err("A folder can't go inside itself.".into()) }
             fs::rename(from, to).map_err(|e| format!("Can't rename it: {e}"))?;
             json!(true)
         }
@@ -503,6 +504,18 @@ mod tests {
         m.def.permissions = perms.iter().map(|s| s.to_string()).collect();
         m.def.paths.entry("data".into()).or_default().insert(OS.into(), vec!["/does/not/exist".into(), dir.into()]);
         m
+    }
+
+    #[test]
+    fn moves_a_whole_folder_but_never_over_another_one() {
+        let t = tempfile::tempdir().unwrap();
+        let mut m = module(t.path().to_str().unwrap(), &["fs:data_read", "fs:data_write"]);
+        m.def.paths.get_mut("data").unwrap().insert(OS.into(), vec![t.path().to_string_lossy().into_owned()]);
+        fs::create_dir_all(t.path().join("old/deep/game")).unwrap(); fs::write(t.path().join("old/deep/game/main"), "x").unwrap(); fs::create_dir_all(t.path().join("taken")).unwrap();
+        let go = |from: &str, to: &str| handle(&m, &root(), "fs.rename", &json!({ "root": "data", "from": from, "to": to }));
+        assert!(go("old/deep/game", "game").is_ok());
+        assert!(t.path().join("game/main").is_file() && !t.path().join("old/deep/game").exists());
+        assert!(go("game", "taken").is_err() && go("game", "game/inside").is_err() && go("game", "../out").is_err() && go("gone", "x").is_err());
     }
 
     #[test]

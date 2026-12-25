@@ -167,6 +167,7 @@ pub fn command(b: &AppBox, dir: &Path, extra_args: &[String]) -> R<Command> {
     if !b.data.args_last { cmd.args(&own); } else { cmd.args(extra_args); }
     if b.is_contained() {
         cmd.envs(b.data.env.iter().map(|(k, v)| (k, fill(v))));
+        cmd.envs(b.data.os_env.get(OS).into_iter().flatten().map(|(k, v)| (k, fill(v))));
         // No instructions from a side repo? Then try the ways that most apps listen to.
         if b.data == (DataDef { fullscreen: b.data.fullscreen.clone(), no_steam_layer: b.data.no_steam_layer, only_steam_pad: b.data.only_steam_pad, ..Default::default() }) { for (k, v) in own_folders(OS, runner, &data) { let _ = fs::create_dir_all(&v); cmd.env(k, v); } }
     }
