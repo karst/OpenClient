@@ -308,6 +308,25 @@ async function tellRyubing() {
 
 /** The game that an update or DLC belongs to. A game has room for 8192 numbers, and its own is the first. */
 const gameOf = (id) => (BigInt(`0x${id}`) & ~0x1fffn).toString(16).padStart(16, "0");
+/** Updates and DLC of a game that can be in your backup. Only from your first folder, like the games themselves. */
+const extrasOf = (g) => (g.id ? s.extras.filter((x) => x.root === "roms" && x.id && gameOf(x.id) === g.id) : []);
+/** Brings a game here, with the updates and DLC that you kept with it. */
+async function getGame(g) {
+  if (!g.here) await call("games.get", { path: g.path });
+  for (const x of extrasOf(g)) if (!x.here && x.saved && !x.busy) await call("games.get", { path: x.path });
+}
+async function forgetGame(g) {
+  await call("games.forget", { path: g.path });
+  if (!g.here) for (const x of extrasOf(g)) if (!x.here && x.saved) await call("games.forget", { path: x.path });
+}
+/** What goes in your backup, in words. */
+function extraBlocks(g) {
+  const all = extrasOf(g), here = all.filter((x) => x.here), away = all.filter((x) => !x.here && x.saved), sum = (l) => size(l.reduce((n, x) => n + (x.here ? x.size : x.saved_size ?? x.size), 0));
+  if (all.some((x) => x.busy)) return [T("Its updates and DLC are being copied. You can keep using OpenClient.")];
+  return [...(here.length ? [{ type: "toggle", id: "extras", label: `Also keep its ${count(here.length, "update or DLC file", "update and DLC files")} (${sum(here)})`, value: here.every((x) => x.saved) }] : []),
+    ...(away.length ? [B("getextras", `Download ${count(away.length, "update or DLC file", "update and DLC files")} from your backup (${sum(away)})`)] : []),
+    T("Saves and mods always go in your backup by themselves. For the game itself and its updates and DLC you choose, because those can be big.")];
+}
 const texts = (x) => (typeof x === "string" ? [x] : x && typeof x === "object" ? Object.values(x).flatMap(texts) : []);
 /** Ryubing only looks for updates and DLC when you open it without a game. This finds the ones it doesn't know yet. */
 async function findNew() {
@@ -711,7 +730,7 @@ function gameTabs(g, back) {
   if (!g.here) return [tab("info", "Game", [...top, ...(g.busy ? [] : [B("get", "Download from your backup", { main: true }), B("forget", "Remove from backup", { confirm: LAST(g) })]), ...status(), T(about(g))])];
   return [
     tab("info", "Game", [...top, ...(s.info.installed ? [B("play", "Play", { main: true })] : setup()), B("pin", canPin(g)), ...status(), T([about(g), g.path, g.id ? `Number: ${g.id.toUpperCase()}` : ""].filter(Boolean).join("\n")),
-      ...(s.info.backup && g.root === "roms" ? [g.busy ? T("This game is being copied. You can keep using OpenClient.") : { type: "toggle", id: "backup", label: `Keep a copy in your backup (${size(g.size)})`, value: g.saved }] : [])]),
+      ...(s.info.backup && g.root === "roms" ? [g.busy ? T("This game is being copied. You can keep using OpenClient.") : { type: "toggle", id: "backup", label: `Keep a copy in your backup (${size(g.size)})`, value: g.saved }, ...extraBlocks(g)] : [])]),
     tab("saves", "Saves", [...status(), ...(save ? [T(save.files ? `Last saved ${date(save.time)}. ${count(save.files, "file")}, ${size(save.size)}.` : "No save yet. Save in the game first."), B("saveopen", "Open folder")] : [T(g.id ? "No save yet. Ryubing makes a place for it when you start the game." : "OpenClient doesn't know yet which save belongs to this file. Start the game once, then press Refresh. Or put the number of the game in the file name, like [0100ABCD00001000].")]),
       ...(s.info.backup ? [T("OpenClient keeps a copy of this save in your backup. It's renewed after you close Ryubing.")] : [])]),
     tab("mods", "Mods", [...status(), ...(g.id ? [B("modopen", "Open the mods folder"), T("Every mod has its own folder in there. You switch them on and off in Ryubing.")] : [T("Start the game once first.")]),
@@ -755,11 +774,11 @@ openclient.on("action", ({ id, item, value, action }) => {
       if (!there.length) throw new Error("There are no saves or settings of an emulator in that folder. Look for a folder that has \"nand\" (Yuzu and similar) or \"bis\" (Ryujinx) in it, and choose the one above it.");
     });
     case "game":
-      if (value !== undefined) return work("", async () => { await call(value ? "games.save" : "games.forget", { path: g.path }); await loadHome(); });
+      if (value !== undefined) return work("", async () => { await call(value ? "games.save" : "games.forget", { path: g.path }); await loadHome(); const n = extrasOf(g).filter((x) => x.here && !x.saved).length; if (value && n) s.note = `This is only ${g.name} itself. It also has ${count(n, "update or DLC file", "update and DLC files")}: press Details if you want to keep those too.`; });
       if (action === "pin") return work("", () => togglePin(g));
-      if (action === "forget") return work("", async () => { await call("games.forget", { path: g.path }); await loadHome(); });
+      if (action === "forget") return work("", async () => { await forgetGame(g); await loadHome(); });
       if (action === "edit") return work("Reading...", async () => { await loadGame(item); s.view = "game"; });
-      return g.here ? work("Starting...", () => start(g)) : work("", async () => { await call("games.get", { path: g.path }); await loadHome(); });
+      return g.here ? work("Starting...", () => start(g)) : work("", async () => { await getGame(g); await loadHome(); });
 
     case "find": return work("Looking for other emulators...", async () => { await findSources(); s.looked = true; });
     case "source": return work("", async () => { s.source = s.sources.find((x) => idOfSource(x) === item) ?? null; });
@@ -796,8 +815,10 @@ openclient.on("action", ({ id, item, value, action }) => {
 
     case "play": return work("Starting...", () => start(c));
     case "pin": return work("", () => togglePin(c));
-    case "get": return work("", async () => { await call("games.get", { path: c.path }); await loadHome(); await loadGame(c.ref); });
-    case "forget": return work("", async () => { await call("games.forget", { path: c.path }); s.cur = null; s.view = "home"; await loadHome(); });
+    case "get": return work("", async () => { await getGame(c); await loadHome(); await loadGame(c.ref); });
+    case "getextras": return work("", async () => { await getGame(c); await loadHome(); await loadGame(c.ref); });
+    case "extras": return work("", async () => { for (const x of extrasOf(c)) if (x.here && x.saved !== value) await call(value ? "games.save" : "games.forget", { path: x.path }); await loadHome(); await loadGame(c.ref); });
+    case "forget": return work("", async () => { await forgetGame(c); s.cur = null; s.view = "home"; await loadHome(); });
     case "backup": return work("", async () => { await call(value ? "games.save" : "games.forget", { path: c.path }); await loadHome(); await loadGame(c.ref); });
     case "saveopen": return work("", () => call("ui.openFolder", { root: "user", path: saveOf(c).dir }));
     case "modopen": return work("", async () => {
