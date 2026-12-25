@@ -539,6 +539,8 @@ impl Core {
         }
         self.changed();
         self.log(id, format!("Started {}", b.name));
+        let steam_pad = runner::only_steam_pad(&b);
+        if steam_pad { self.log(id, "It only listens to the controller that Steam makes, so Steam's menu keeps your presses to itself"); }
 
         for out in child.output() {
             let (me, id) = (self.clone(), id.to_string());
@@ -573,7 +575,8 @@ impl Core {
             save(&mut unsaved);
             let secs = t.elapsed().as_secs();
             let (code, signal) = child.status();
-            let end = watch.result(code, signal, secs);
+            let mut end = watch.result(code, signal, secs);
+            end["steamPad"] = json!(steam_pad);
             me.log(&id, ended::in_words(&end));
             me.ends.lock().unwrap().insert(id.clone(), end);
             me.running.lock().unwrap().remove(&id);

@@ -289,6 +289,9 @@ pub struct DataDef {
     /// On Linux Steam puts its own layer between a game and the graphics chip, for its menu. Since December 2026 some
     /// programs crash in there. True: this app starts without it. In Gaming Mode Steam's menu doesn't need it.
     pub no_steam_layer: bool,
+    /// On a Steam Deck a program can read the buttons directly, around Steam. Then your presses still go to the game while
+    /// Steam's menu is open. True: when you play through Steam, this app only sees the controller that Steam makes.
+    pub only_steam_pad: bool,
     pub find: Vec<FindDef>,
 }
 
