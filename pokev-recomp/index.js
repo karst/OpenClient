@@ -12,7 +12,7 @@
 //   ryuroms, ryuroms2     the folders with games that you chose in Ryubing. Only read
 
 const call = openclient.call;
-const LOCAL = "OpenClient/local.json", INI = "larecomp.ini", READY = "extracted/exefs/main";
+const LOCAL = "OpenClient/local.json", INI = "larecomp.ini";
 const GAMES = [
   { id: "0100a3d008c5c000", name: "Pokémon Scarlet", word: /scarlet/i, save: "save/scarlet/save_0", off: "mods_violet_off" },
   { id: "01008f6008c5e000", name: "Pokémon Violet", word: /violet/i, save: "save/save_0", off: "mods_scarlet_off" },
@@ -185,11 +185,24 @@ async function setUp(id) {
   if (!s.info.installed) throw new Error("Install PokeV-Recomp first.");
   if (!g.update) throw new Error(`Ryubing has no update for ${g.name}. PokeV-Recomp needs update 4.0.0.`);
   // Only the first time. After that, your own choices stay.
-  if (!s.ini) { const small = isDeck(); setIni("fps60", small ? 0 : 1); setIni("resolution", small ? "auto" : "1x"); setIni("fullscreen", 1); }
+  if (!s.local.chosen) { s.local.chosen = true; const small = isDeck(); setIni("fps60", small ? 0 : 1); setIni("resolution", small ? "auto" : "1x"); setIni("fullscreen", 1); }
   await bringMods(g);
   s.local.making = id; s.failed = ""; await saveLocal();
   // {ryuroms} becomes the full path of that folder. OpenClient fills it in.
   await call("process.launch", { args: ["--prepare", `--game=${g.game}`, `--update=${g.update}`, ...g.dlc.map((d) => `--dlc=${d}`)] }).catch(async (e) => { delete s.local.making; await saveLocal(); throw e; });
+}
+const show = () => call("ui.show", { tab: "play" });
+/** The Launch button. Is your game not there yet? Then this makes it first. */
+async function play() {
+  await load();
+  if (s.info.running) return;
+  if (s.ready && !s.both.length) return void await call("process.launch", { args: [] });
+  await show();
+  // Two games? Then you choose. Is something missing? Then the screen says what.
+  const can = s.found.filter((g) => g.update);
+  if (s.ready || can.length !== 1) return;
+  await setUp(can[0].id);
+  s.info = await call("system.info");
 }
 function isDeck() {
   if (s.info.os !== "linux") return false;
@@ -203,9 +216,9 @@ async function finish() {
   delete s.local.making;
   if (s.ready && !e?.code && !e?.signal) { s.local.game = g?.id; s.note = `${g?.name} is ready. Press Play.`; }
   else {
-    const log = await read("user", "logs/play.log", { tail: 20000 });
-    s.failed = /prod\.keys not found|not a valid prod\.keys/i.test(log) || (!log && e?.secs < 20) ? "keys" : "other";
-    s.why = log.trim().split("\n").slice(-12).join("\n");
+    const said = (e?.last ?? []).filter((l) => l.trim()).slice(-12).join("\n");
+    s.failed = /prod\.keys not found|not a valid prod\.keys/i.test(said) ? "keys" : "other";
+    s.why = said;
   }
   await saveLocal();
 }
@@ -215,7 +228,8 @@ async function load() {
   s.local = parse(await read("user", LOCAL)) ?? {};
   if (s.info.installed && !(await list("user", "OpenClient")).length) await saveLocal(); // this also makes the folder
   s.ini = await read("user", INI);
-  s.ready = (await list("user", "extracted/exefs")).some((f) => f.name === "main");
+  s.ready = false;
+  for (const at of ["extracted", "games/scarlet", "games/violet"]) s.ready ||= (await list("user", `${at}/exefs`)).some((f) => f.name === "main");
   s.mods = (await list("user", "mods")).filter((f) => f.dir && !/^[._]/.test(f.name)).map((f) => f.name);
   if (s.local.making && !s.info.running) await finish();
   await findAll();
@@ -248,13 +262,13 @@ function draw() {
   else if (s.info.os) {
     if (!s.info.installed) home.push(s.info.installing ? T("Installing...") : B("install", "Install PokeV-Recomp"));
     if (s.failed) home.push({ type: "heading", text: "That didn't work" }, T(s.failed === "keys" ? KEYS : "PokeV-Recomp stopped before your game was ready."), ...(s.why ? [{ type: "log", text: s.why }] : []));
-    if (s.ready && s.info.installed) home.push(B("play", "Play"), T("This opens PokeV-Recomp. Press PLAY there. After an update, or with a new mod, it first gets things ready."));
+    if (s.ready && s.info.installed) home.push(B("play", "Play"), T("This opens PokeV-Recomp, just like Launch. Press PLAY there. After an update, or with a new mod, it first gets things ready."));
     for (const g of s.both) home.push({ type: "heading", text: `Two different saves of ${g.name}` }, T(`PokeV-Recomp: ${date(g.here)}. Ryubing: ${date(g.there)}. Which one do you want to use in both?`), B(`use:${g.id}:here`, "The one from PokeV-Recomp"), B(`use:${g.id}:there`, "The one from Ryubing"));
     if (!ryu?.here) home.push(T("This module gets everything from Ryubing. First turn on the Ryubing module, and choose your game folder there."));
     else {
       if (!s.found.length) home.push(T("There's no Pokémon Scarlet or Violet in your game folders of Ryubing. Choose the right folder in the Ryubing module."));
       for (const g of s.found) home.push(...gameBlocks(g));
-      if (s.found.length && !s.ready && !s.failed) home.push(T(KEYS));
+      if (s.found.length && !s.ready && !s.failed) home.push(T("Use the button here, or Launch above. The button \"Set up the game\" in PokeV-Recomp itself doesn't know your files from Ryubing."), T(KEYS));
       home.push(T("Ryubing and PokeV-Recomp use the same save, and it goes in your backup once, with Ryubing."));
     }
     home.push(B("reload", "Look again"));
@@ -274,7 +288,7 @@ openclient.on("action", ({ id, item, value }) => {
     case "reload": return work("Looking in Ryubing...", load);
     case "setup": return work("Getting everything ready...", async () => { await setUp(name); s.info = await call("system.info"); });
     case "mods": return work("Copying the mods...", async () => { closed(); await bringMods(s.found.find((x) => x.id === name)); await load(); s.note = "The mods are in PokeV-Recomp now."; });
-    case "play": return work("Starting...", async () => { await load(); if (s.both.length) return; await call("process.launch", { args: [] }); });
+    case "play": return work("Getting everything ready...", play);
     case "use": return work("Copying your save...", () => choose(name, more));
     case "set": return work("", async () => { closed(); s.ini = await read("user", INI); setIni(name, value); await write(INI, s.ini); });
     case "mod": return work("", async () => { closed(); s.ini = await read("user", INI); switchName("mods_off", item, !value); await write(INI, s.ini); });

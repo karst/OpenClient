@@ -1130,6 +1130,7 @@
       },
       "module": {
         "entry": "pokev-recomp/index.js",
+        "launch": "play",
         "permissions": [
           "process:spawn",
           "fs:user_read",
