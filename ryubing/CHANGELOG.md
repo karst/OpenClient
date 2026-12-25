@@ -12,6 +12,7 @@
 - All settings of Ryubing in a tab, and settings for a single game.
 - Advice per game and per computer, from Ryubing's own list and by comparing your computers.
 - After a crash it says in plain words what went wrong, with fixes that you can press. It tells a crash, full memory and closing apart.
+- Steam Deck: harmless messages from Steam no longer count as errors in the crash report.
 - Switch mods on and off, and bring over the mods of your other emulators.
 - Looks for updates and DLC in your game folders, and says when you have to open Ryubing once for new ones. A folder that you chose in Ryubing itself is respected.
 - Updates and DLC can go in your backup, and come along when you download the game.

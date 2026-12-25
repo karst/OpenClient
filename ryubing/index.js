@@ -1029,7 +1029,7 @@ const CAUSES = [
 ];
 const lineOf = (text, re) => text.match(re)?.[1]?.trim() ?? "";
 /** On Linux, Steam and Gamescope write notes to the place for errors. Ryubing marks those as errors too, but nothing is wrong. */
-const NOISE = /\|E\| \.NET TP Worker\s+(\[Gamescope WSI\]|Fossilize INFO|(layer client flags|server hdr output enabled|hdr formats exposed to client|steam app id|window xid|wayland surface res id|flags|present mode|surface state)\b)/i;
+const NOISE = /\|E\| \.NET TP Worker\s+(\[Gamescope WSI\]|Fossilize INFO|(layer client flags|server hdr output enabled|hdr formats exposed to client|steam app id|window xid|wayland surface res id|flags|present mode|surface state|ATTENTION: default value of option|p?(application|engine)(Name|Version)|(app|engine|api) ?version|swapchain)\b)/i;
 /** The settings that can make a game stop. They go in the report, so you can compare your computers. */
 const TELLING = ["graphics_backend", "docked_mode", "res_scale", "memory_manager_mode", "dram_size", "enable_ptc"];
 /** How it ended, from the system itself: [what happened, what may help]. OpenClient tells this since build 66. */

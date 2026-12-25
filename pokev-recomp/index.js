@@ -1,0 +1,285 @@
+// Pokémon Scarlet and Violet as a normal PC program, made by PokeV-Recomp from your own copy of the game.
+//
+// This module finds your game, update, DLC and mods in Ryubing, and hands the paths to PokeV-Recomp. Both use the same
+// save: Ryubing's module keeps a copy per game in OpenClient/saves, and this module uses that one too.
+//
+// It never downloads games, and it never touches console keys. It can't even see Ryubing's folder with keys: look at
+// "paths" in openclient-repo.json. PokeV-Recomp looks for the keys of your own console itself.
+//
+//   user                  PokeV-Recomp's own folder
+//   shared                the copies of your saves, together with Ryubing
+//   ryugames, ryumods     what Ryubing knows about your games, and its mods. Only read
+//   ryuroms, ryuroms2     the folders with games that you chose in Ryubing. Only read
+
+const call = openclient.call;
+const LOCAL = "OpenClient/local.json", INI = "larecomp.ini", READY = "extracted/exefs/main";
+const GAMES = [
+  { id: "0100a3d008c5c000", name: "Pokémon Scarlet", word: /scarlet/i, save: "save/scarlet/save_0", off: "mods_violet_off" },
+  { id: "01008f6008c5e000", name: "Pokémon Violet", word: /violet/i, save: "save/save_0", off: "mods_scarlet_off" },
+];
+const FILE = /\.(nsp|xci)$/i;
+
+/** Everything the screen depends on. Change it, then call draw(). */
+const s = { busy: "", error: "", note: "", info: {}, local: {}, ini: "", ready: false, found: [], both: [], mods: [], failed: "" };
+
+// ------------------------------------------------------------------ helpers
+
+async function work(text, job) {
+  if (s.busy) return;
+  s.busy = text || "One moment..."; s.error = ""; s.note = "";
+  draw();
+  try { return await job(); } catch (e) { s.error = e.message; } finally { s.busy = ""; draw(); }
+}
+const idle = async () => { while (s.busy) await new Promise((r) => setTimeout(r, 100)); };
+const list = async (root, path) => (await call("fs.list", { root, path }).catch(() => null)) ?? [];
+const read = (root, path, more = {}) => call("fs.readText", { root, path, ...more }).catch(() => "");
+const write = (path, text) => call("fs.writeText", { root: "user", path, text });
+const bytes = async (root, path, offset, length) => Uint8Array.from(atob(await call("fs.readBytes", { root, path, offset, length })), (c) => c.charCodeAt(0));
+const parse = (text) => { try { return JSON.parse(text.replace(/^\uFEFF/, "")); } catch { return null; } };
+const join = (...p) => p.filter(Boolean).join("/");
+const last = (path) => path.split(/[\\/]/).pop();
+const date = (sec) => new Date(sec * 1000).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+const T = (text) => ({ type: "text", text });
+const B = (id, label, more = {}) => ({ type: "button", id, label, ...more });
+const saveLocal = () => write(LOCAL, JSON.stringify(s.local));
+const closed = () => { if (s.info.running) throw new Error("Close PokeV-Recomp first."); };
+
+/** What's in a folder: how much, when it last changed, and a text that changes when anything in it does. */
+async function look(root, path) {
+  const out = { files: 0, time: 0, print: "", main: false }, lines = [];
+  const walk = async (rel, depth) => { for (const f of await list(root, join(path, rel))) {
+    const at = join(rel, f.name);
+    if (f.dir) { if (depth < 6) await walk(at, depth + 1); continue; }
+    if (at === "main") out.main = true;
+    out.files++; out.time = Math.max(out.time, f.time); lines.push(`${at}|${f.size}|${f.time}`);
+  } };
+  await walk("", 0);
+  out.print = lines.sort().join("\n");
+  return out;
+}
+
+// ------------------------------------------------------------------ settings, in larecomp.ini: one "name=value" per line
+
+const getIni = (key) => s.ini.match(new RegExp(`^${key}=(.*)$`, "m"))?.[1].trim();
+function setIni(key, value) {
+  const line = `${key}=${value}`, old = new RegExp(`^${key}=.*$`, "m");
+  s.ini = old.test(s.ini) ? s.ini.replace(old, () => line) : `${s.ini}${s.ini && !s.ini.endsWith("\n") ? "\n" : ""}${line}\n`;
+}
+const names = (key) => (getIni(key) ?? "").split("|").filter(Boolean);
+const switchName = (key, name, on) => setIni(key, [...new Set(names(key).filter((n) => n !== name).concat(on ? [name] : []))].join("|"));
+const SETTINGS = [
+  ["fps60", "Frames per second", [["0", "30, like on the Switch"], ["1", "60"]]],
+  ["resolution", "Resolution", [["auto", "Let PokeV-Recomp choose"], ["50%", "50%, the fastest"], ["75%", "75%"], ["1x", "100%"], ["1.5x", "150%"], ["2x", "200%"]]],
+  ["fullscreen", "Window", [["1", "Full screen"], ["0", "In a window"]]],
+];
+
+// ------------------------------------------------------------------ finding everything in Ryubing
+
+async function filesIn(root, path = "", depth = 0) {
+  const out = [];
+  for (const f of await list(root, path)) {
+    const at = join(path, f.name);
+    if (f.dir) { if (depth < 4) out.push(...await filesIn(root, at, depth + 1)); } else if (FILE.test(f.name)) out.push({ root, path: at });
+  }
+  return out;
+}
+/** The number of a game is often in the file name. In an .nsp, the names of the files inside can tell it too. */
+async function identify(f) {
+  const inName = f.path.match(/\[?(0[01][0-9a-f]{14})/i);
+  if (inName) return inName[1].toLowerCase();
+  if (!/\.nsp$/i.test(f.path)) return "";
+  const h = await bytes(f.root, f.path, 0, 16);
+  if (String.fromCharCode(...h.subarray(0, 4)) !== "PFS0") return "";
+  const v = new DataView(h.buffer), start = 16 + v.getUint32(4, true) * 24, length = v.getUint32(8, true);
+  if (length > 1 << 20) return "";
+  return new TextDecoder().decode(await bytes(f.root, f.path, start, length)).match(/(0[01][0-9a-f]{14})[0-9a-f]{16}\.tik/i)?.[1].toLowerCase() ?? "";
+}
+const known = new Map();
+/** All texts in a list of Ryubing that are a file with an update or DLC. */
+const paths = (x) => (typeof x === "string" ? (FILE.test(x) ? [x] : []) : x && typeof x === "object" ? Object.values(x).flatMap(paths) : []);
+
+async function findMods(id) {
+  const out = [], off = (parse(await read("ryugames", `${id}/mods.json`))?.mods ?? []).filter((m) => m.enabled === false).map((m) => m.path.replace(/\\/g, "/"));
+  const deeper = async (rel, depth) => {
+    const dirs = (await list("ryumods", `${id}${rel}`)).filter((f) => f.dir).map((f) => f.name), romfs = dirs.find((n) => /^romfs$/i.test(n)), exefs = dirs.find((n) => /^exefs$/i.test(n));
+    if (rel && (romfs || exefs)) {
+      if (off.some((p) => p.endsWith(`/${id}${rel}`))) return;
+      const code = !!exefs && (await list("ryumods", `${id}${rel}/${exefs}`)).some((f) => /^(subsdk\d|main)$/i.test(f.name));
+      // The same rules for names as PokeV-Recomp has.
+      const name = rel.split("/").pop().replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").replace(/^[._\s]+|[.\s]+$/g, "") || "mod";
+      out.push({ path: `${id}${rel}`, romfs, exefs, code, name, works: !!romfs && (!code || /compass/i.test(rel)) });
+    } else if (depth < 3) for (const n of dirs) await deeper(`${rel}/${n}`, depth + 1);
+  };
+  await deeper("", 0);
+  return out;
+}
+
+async function findAll() {
+  const files = [...await filesIn("ryuroms"), ...await filesIn("ryuroms2")];
+  for (const f of files) {
+    const key = `${f.root}/${f.path}`;
+    if (!known.has(key)) known.set(key, await identify(f).catch(() => ""));
+    f.id = known.get(key);
+  }
+  s.found = [];
+  for (const g of GAMES) {
+    const mine = files.filter((f) => (f.id ? f.id.slice(0, 12) === g.id.slice(0, 12) : g.word.test(last(f.path)) && /pok.?.?mon/i.test(last(f.path)))), extra = (f) => /\b(update|upd|dlc)\b/i.test(last(f.path));
+    const arg = (f) => `{${f.root}}/${f.path}`;
+    const game = mine.find((f) => f.id === g.id) ?? mine.find((f) => !f.id && !extra(f));
+    if (!game) continue;
+    // What Ryubing really uses goes first. It keeps full paths. If the file is in your game folder, we know that it's still there.
+    const here = (p) => { const f = files.find((x) => last(x.path) === last(p)); return f ? arg(f) : p; };
+    const up = parse(await read("ryugames", `${g.id}/updates.json`));
+    const update = typeof up?.selected === "string" && up.selected ? here(up.selected) : mine.filter((f) => f.id.endsWith("800")).map(arg).sort().at(-1) ?? "";
+    const dlc = [...new Set([...paths(parse(await read("ryugames", `${g.id}/dlc.json`))).map(here), ...mine.filter((f) => f.id && !f.id.endsWith("000") && !f.id.endsWith("800")).map(arg)])];
+    s.found.push({ ...g, game: arg(game), update, dlc, mods: await findMods(g.id) });
+  }
+}
+
+// ------------------------------------------------------------------ one save for both
+
+const copy = (from, to, keep, title = "") => call("fs.copy", { root: from.root, path: from.path, to, keep, title });
+const sharedPath = (g) => `${g.id}/user`;
+const up = (g) => copy({ root: "user", path: g.save }, { root: "shared", path: sharedPath(g) }, true);
+const down = (g) => copy({ root: "shared", path: sharedPath(g) }, { root: "user", path: g.save }, true);
+
+/** Copies in the direction where something changed. Changed on both sides? Then you choose. */
+async function settle() {
+  s.both = [];
+  if (s.info.running || !s.info.partners?.ryubing?.here) return;
+  const done = (s.local.done ??= {}), before = JSON.stringify(done);
+  for (const g of GAMES) {
+    const mine = await look("user", g.save), there = await look("shared", sharedPath(g)), was = done[g.id];
+    if (!mine.main && !there.main) continue;
+    if (mine.print === there.print) done[g.id] = mine.print;
+    else if (mine.main && (!there.main || there.print === was)) { await up(g); done[g.id] = mine.print; }
+    else if (there.main && (!mine.main || mine.print === was)) { if (!s.ready) continue; await down(g); done[g.id] = there.print; s.note = `Your newest save of ${g.name} is in PokeV-Recomp now.`; }
+    else s.both.push({ ...g, here: mine.time, there: there.time });
+  }
+  if (JSON.stringify(done) !== before) await saveLocal();
+}
+async function choose(id, which) {
+  closed();
+  const g = GAMES.find((x) => x.id === id);
+  await (which === "here" ? up(g) : down(g));
+  s.local.done[id] = (await look("shared", sharedPath(g))).print; await saveLocal(); await load();
+  s.note = "Done. The other save is kept too, in save-backups in OpenClient's folder.";
+}
+
+// ------------------------------------------------------------------ setting up
+
+/** Copies the mods that are on in Ryubing. PokeV-Recomp has one folder with mods for both games, so they're off for the other one. */
+async function bringMods(g) {
+  for (const m of g.mods.filter((x) => x.romfs)) {
+    for (const part of ["romfs", "exefs"]) if (m[part]) await copy({ root: "ryumods", path: `${m.path}/${m[part]}` }, { root: "user", path: `mods/${m.name}/${part}` }, false, m.name);
+    switchName(g.off, m.name, true);
+    // PokeV-Recomp can't run the code of every mod. With only half of a mod the screen stays black.
+    if (!m.works) switchName("mods_off", m.name, true);
+  }
+  await write(INI, s.ini);
+}
+
+async function setUp(id) {
+  closed();
+  const g = s.found.find((x) => x.id === id);
+  if (!s.info.installed) throw new Error("Install PokeV-Recomp first.");
+  if (!g.update) throw new Error(`Ryubing has no update for ${g.name}. PokeV-Recomp needs update 4.0.0.`);
+  // Only the first time. After that, your own choices stay.
+  if (!s.ini) { const small = isDeck(); setIni("fps60", small ? 0 : 1); setIni("resolution", small ? "auto" : "1x"); setIni("fullscreen", 1); }
+  await bringMods(g);
+  s.local.making = id; s.failed = ""; await saveLocal();
+  // {ryuroms} becomes the full path of that folder. OpenClient fills it in.
+  await call("process.launch", { args: ["--prepare", `--game=${g.game}`, `--update=${g.update}`, ...g.dlc.map((d) => `--dlc=${d}`)] }).catch(async (e) => { delete s.local.making; await saveLocal(); throw e; });
+}
+function isDeck() {
+  if (s.info.os !== "linux") return false;
+  const [a, b] = [screen.width, screen.height].map((x) => Math.round(x * (globalThis.devicePixelRatio || 1))).sort((x, y) => x - y);
+  return a === 800 && b === 1280;
+}
+
+/** The preparing is over. Did it work? */
+async function finish() {
+  const g = GAMES.find((x) => x.id === s.local.making), e = s.info.ended;
+  delete s.local.making;
+  if (s.ready && !e?.code && !e?.signal) { s.local.game = g?.id; s.note = `${g?.name} is ready. Press Play.`; }
+  else {
+    const log = await read("user", "logs/play.log", { tail: 20000 });
+    s.failed = /prod\.keys not found|not a valid prod\.keys/i.test(log) || (!log && e?.secs < 20) ? "keys" : "other";
+    s.why = log.trim().split("\n").slice(-12).join("\n");
+  }
+  await saveLocal();
+}
+
+async function load() {
+  s.info = await call("system.info");
+  s.local = parse(await read("user", LOCAL)) ?? {};
+  if (s.info.installed && !(await list("user", "OpenClient")).length) await saveLocal(); // this also makes the folder
+  s.ini = await read("user", INI);
+  s.ready = (await list("user", "extracted/exefs")).some((f) => f.name === "main");
+  s.mods = (await list("user", "mods")).filter((f) => f.dir && !/^[._]/.test(f.name)).map((f) => f.name);
+  if (s.local.making && !s.info.running) await finish();
+  await findAll();
+  await settle();
+}
+
+// ------------------------------------------------------------------ the screen
+
+const KEYS = "PokeV-Recomp needs prod.keys from your own console to open your game. This module never touches that file, so you put it there yourself, once. PokeV-Recomp looks next to your game, and in the folder \".switch\" in your home folder.";
+const COMPASS = "Compass only loads a save that was made with Compass. Another save isn't damaged: it works again when you switch Compass off.";
+
+function gameBlocks(g) {
+  const need = [["Game", last(g.game)], ["Update", g.update ? last(g.update) : "Not found. Add update 4.0.0 in Ryubing first"], ["DLC", g.dlc.map(last).join(", ") || "None"], ["Mods", g.mods.map((m) => `${m.name}${m.works ? "" : m.romfs ? " (stays off: its code doesn't run here)" : " (can't come along: it only changes code)"}`).join(", ") || "None that are on"]];
+  const done = s.ready && (!s.local.game || s.local.game === g.id), other = s.ready && s.local.game && !done;
+  return [{ type: "heading", text: g.name }, { type: "list", id: "files", items: need.map(([title, subtitle]) => ({ id: `${g.id}:${title}`, title, subtitle })) },
+    ...(other ? [T("PokeV-Recomp already has your other game. Add this one in PokeV-Recomp itself.")] : [
+      ...(g.update ? [B(`setup:${g.id}`, done ? "Set up again" : "Set up")] : []),
+      ...(g.mods.some((m) => m.romfs) ? [B(`mods:${g.id}`, "Copy the mods from Ryubing")] : []),
+      ...(g.mods.some((m) => /compass/i.test(m.name)) ? [T(COMPASS)] : [])])];
+}
+
+function draw() {
+  const ryu = s.info.partners?.ryubing, home = [], tabs = [{ id: "play", title: "My game", blocks: home }];
+  if (s.error) home.push({ type: "text", text: s.error });
+  if (s.note) home.push(T(s.note));
+  if (s.busy) home.push(T(s.busy));
+  if (s.info.os && !s.info.partners) home.push(T("This module needs a newer OpenClient. Update it in the settings."));
+  else if (s.info.running && s.local.making) home.push({ type: "heading", text: "Making your game..." }, T("PokeV-Recomp turns your own copy into a PC program. The first time this takes 10 to 30 minutes, and you see nothing happen. Keep OpenClient open, and plug in your Steam Deck or laptop."));
+  else if (s.info.running) home.push(T("PokeV-Recomp is open. Your save is shared again when you close it."));
+  else if (s.info.os) {
+    if (!s.info.installed) home.push(s.info.installing ? T("Installing...") : B("install", "Install PokeV-Recomp"));
+    if (s.failed) home.push({ type: "heading", text: "That didn't work" }, T(s.failed === "keys" ? KEYS : "PokeV-Recomp stopped before your game was ready."), ...(s.why ? [{ type: "log", text: s.why }] : []));
+    if (s.ready && s.info.installed) home.push(B("play", "Play"), T("This opens PokeV-Recomp. Press PLAY there. After an update, or with a new mod, it first gets things ready."));
+    for (const g of s.both) home.push({ type: "heading", text: `Two different saves of ${g.name}` }, T(`PokeV-Recomp: ${date(g.here)}. Ryubing: ${date(g.there)}. Which one do you want to use in both?`), B(`use:${g.id}:here`, "The one from PokeV-Recomp"), B(`use:${g.id}:there`, "The one from Ryubing"));
+    if (!ryu?.here) home.push(T("This module gets everything from Ryubing. First turn on the Ryubing module, and choose your game folder there."));
+    else {
+      if (!s.found.length) home.push(T("There's no Pokémon Scarlet or Violet in your game folders of Ryubing. Choose the right folder in the Ryubing module."));
+      for (const g of s.found) home.push(...gameBlocks(g));
+      if (s.found.length && !s.ready && !s.failed) home.push(T(KEYS));
+      home.push(T("Ryubing and PokeV-Recomp use the same save, and it goes in your backup once, with Ryubing."));
+    }
+    home.push(B("reload", "Look again"));
+    if (s.ini) tabs.push({ id: "picture", title: "Picture", blocks: [T("These are for this computer only. Press F1 in the game for all settings."), ...SETTINGS.map(([key, label, all]) => {
+      const now = getIni(key) ?? all[0][0];
+      return { type: "select", id: `set:${key}`, label, value: now, options: [...all, ...(all.some(([v]) => v === now) ? [] : [[now, now]])].map(([id, title]) => ({ id, title })) };
+    })] });
+    if (s.mods.length) tabs.push({ id: "mods", title: "Mods", blocks: [{ type: "list", id: "mod", items: s.mods.map((m) => ({ id: m, title: m, on: !names("mods_off").includes(m), onLabel: "On" })) }, T(COMPASS)] });
+  }
+  openclient.render({ tabs });
+}
+
+openclient.on("action", ({ id, item, value }) => {
+  const [what, name, more] = id.split(":");
+  switch (what) {
+    case "install": return work("", () => call("ui.install"));
+    case "reload": return work("Looking in Ryubing...", load);
+    case "setup": return work("Getting everything ready...", async () => { await setUp(name); s.info = await call("system.info"); });
+    case "mods": return work("Copying the mods...", async () => { closed(); await bringMods(s.found.find((x) => x.id === name)); await load(); s.note = "The mods are in PokeV-Recomp now."; });
+    case "play": return work("Starting...", async () => { await load(); if (s.both.length) return; await call("process.launch", { args: [] }); });
+    case "use": return work("Copying your save...", () => choose(name, more));
+    case "set": return work("", async () => { closed(); s.ini = await read("user", INI); setIni(name, value); await write(INI, s.ini); });
+    case "mod": return work("", async () => { closed(); s.ini = await read("user", INI); switchName("mods_off", item, !value); await write(INI, s.ini); });
+  }
+});
+let again = false;
+openclient.on("refresh", async () => { if (again) return; again = true; await idle(); again = false; await work("Looking in Ryubing...", load); });
+work("Looking in Ryubing...", load);

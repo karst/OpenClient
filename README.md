@@ -9,6 +9,7 @@ Then pick the ones you want. OpenClient first shows what each module wants to do
 | **OpenRCT2** | Installs plugins from openrct2plugins.org and parks from New Element. Lists parks on RCTgo and opens their page. |
 | **Dolphin** | Shows the GameCube and Wii games in a folder that you choose, and starts them. Every game has a page for its saves, save states, settings, textures, cheats, screenshots and notes. Mods with Riivolution patches are in the list too: put the `.json` that Dolphin makes (*Start with Riivolution Patches > Save as Preset*) in your games folder, and the files of the mod in Dolphin's `Load/Riivolution`. |
 | **Ryubing** | Shows the Switch games in folders that you choose, starts them, and puts them on the main page. Keeps a copy of every save and mod in your backup, per game. Brings saves, mods, some settings and game folders over from Ryujinx, Yuzu, Suyu, Eden, Citron and Sudachi, which are only read. |
+| **PokeV-Recomp** | Turns your own copy of Pokémon Scarlet or Violet into a PC program. Finds your game, update, DLC and mods in the Ryubing module, and uses the same save, with one backup for both. Needs OpenClient build 73 or newer. |
 | **Retro sounds** | Replaces the menu sounds. An example of a module without code. |
 
 ## No code from other projects
@@ -30,6 +31,7 @@ The PrismLauncher module uses its documented command line options (`--launch`, `
 - **Controllers in Ryubing** work right away if you use them through Steam, also the buttons of a Steam Deck. The keyboard works at the same time. Without Steam, choose your controller once in Ryubing.
 - **Advice for Ryubing** compares the update, DLC and mods of a game with your other computers, shows what Ryubing's own list says about the game, and suggests settings for a Steam Deck or a computer. You can use them for one game. After a crash it says in plain words what Ryubing's log means, also on your other computers.
 - **Ryubing** comes without games, and this module can't download any. Use copies of games that you own. Console keys and firmware are never copied, downloaded or backed up: you add your own in Ryubing itself. Ryubing makes the place for a save when you first start a game, so for a new game: start it once, close it, and the save goes in. This one needs a recent OpenClient test build (59 or newer).
+- **PokeV-Recomp** comes without games too. For your own files it needs `prod.keys` of your own console. The module never touches that file, and has no access to Ryubing's folder with keys.
 - **RCTgo** asks programs not to use its download links. So you download in your browser, and *Add a downloaded file* puts the park in the game.
 
 Each module has its own `CHANGELOG.md`, which OpenClient shows in *Settings > Changelog > Modules*. Changed something that people notice? Add a line there under today's date.

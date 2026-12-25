@@ -1076,6 +1076,130 @@
       }
     },
     {
+      "id": "pokev-recomp",
+      "kind": "integration",
+      "shelf": "games",
+      "name": "PokeV-Recomp",
+      "author": "karst",
+      "summary": "Pokémon Scarlet and Violet as a normal PC program",
+      "changelog": "pokev-recomp/CHANGELOG.md",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "description": "Turns your own copy of Pokémon Scarlet or Violet into a PC program, so it needs less power than in an emulator. Finds your game, update, DLC and mods in the Ryubing module, and shares your save with it. You need your own copy of the game, and prod.keys from your own console, which you put in place yourself.",
+      "steamgriddb": {
+        "game_name": "Pokémon Scarlet"
+      },
+      "source": {
+        "type": "github_release",
+        "repo": "didslima/PokeV-Recomp",
+        "asset_match": {
+          "windows_x86_64": "^PokeV-Recomp-windows-x64\\.zip$",
+          "linux_x86_64": "^PokeV-Recomp-linux-x86_64\\.AppImage$"
+        }
+      },
+      "data": {
+        "env": {
+          "LARECOMP_DATA_ROOT": "{data}/share/pokev-recomp"
+        },
+        "no_steam_layer": true,
+        "only_steam_pad": true
+      },
+      "backup": {
+        "skip_app_folder": true,
+        "folders": {
+          "user": {
+            "windows": [
+              "{data}/share/pokev-recomp"
+            ],
+            "linux": [
+              "{data}/share/pokev-recomp"
+            ]
+          }
+        },
+        "include": [
+          "screenshots/**"
+        ],
+        "items": [
+          {
+            "title": "Screenshots",
+            "match": "screenshots"
+          }
+        ]
+      },
+      "module": {
+        "entry": "pokev-recomp/index.js",
+        "permissions": [
+          "process:spawn",
+          "fs:user_read",
+          "fs:user_write",
+          "fs:shared_read",
+          "fs:shared_write",
+          "fs:ryugames_read",
+          "fs:ryumods_read",
+          "fs:ryuroms_read",
+          "fs:ryuroms2_read"
+        ],
+        "paths": {
+          "user": {
+            "windows": [
+              "{data}/share/pokev-recomp"
+            ],
+            "linux": [
+              "{data}/share/pokev-recomp"
+            ]
+          },
+          "shared": {
+            "windows": [
+              "{of:ryubing}/OpenClient/saves",
+              "%APPDATA%/Ryujinx/OpenClient/saves"
+            ],
+            "linux": [
+              "{of:ryubing}/OpenClient/saves",
+              "~/.config/Ryujinx/OpenClient/saves"
+            ]
+          },
+          "ryugames": {
+            "windows": [
+              "{of:ryubing}/games",
+              "%APPDATA%/Ryujinx/games"
+            ],
+            "linux": [
+              "{of:ryubing}/games",
+              "~/.config/Ryujinx/games"
+            ]
+          },
+          "ryumods": {
+            "windows": [
+              "{of:ryubing}/mods/contents",
+              "%APPDATA%/Ryujinx/mods/contents"
+            ],
+            "linux": [
+              "{of:ryubing}/mods/contents",
+              "~/.config/Ryujinx/mods/contents"
+            ]
+          },
+          "ryuroms": {
+            "windows": [
+              "{of:ryubing:roms}"
+            ],
+            "linux": [
+              "{of:ryubing:roms}"
+            ]
+          },
+          "ryuroms2": {
+            "windows": [
+              "{of:ryubing:roms2}"
+            ],
+            "linux": [
+              "{of:ryubing:roms2}"
+            ]
+          }
+        }
+      }
+    },
+    {
       "id": "retro-sounds",
       "kind": "module",
       "name": "Retro sounds",
