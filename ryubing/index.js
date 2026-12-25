@@ -441,6 +441,19 @@ function yuzuConfig(text) {
   return { dirs: once(dirs), get: (k) => (all.get(`${k}\\default`) === "true" ? undefined : all.get(k)) };
 }
 
+/** Looks for emulators in a folder and up to four levels deeper, but never through a whole drive. */
+async function lookIn(root) {
+  const found = [], todo = [["", 0]];
+  for (let n = 0; todo.length && n < 600; n++) {
+    const [base, deep] = todo.shift(), names = (await list(root, base)).filter((f) => f.dir).map((f) => f.name);
+    const kind = names.includes("nand") ? "yuzu" : names.includes("bis") ? "ryujinx" : "";
+    if (kind) found.push({ base, kind });
+    else if (deep < 4) for (const f of names) if (!/^([.$]|windows$|program ?data$|system volume information$|node_modules$|steamapps$)/i.test(f)) todo.push([join(base, f), deep + 1]);
+  }
+  return found;
+}
+const idOfSource = (x) => `${x.root}|${x.base}`;
+
 async function findSources() {
   const out = [], mine = JSON.stringify(await list("user", "bis/user/save"));
   const add = async (e, base) => {
@@ -460,14 +473,16 @@ async function findSources() {
     if (e.kind === "ryujinx" && mine !== "[]" && JSON.stringify(await list(e.root, "bis/user/save")) === mine) continue;
     await add(e, "");
   }
-  // A folder you pointed to: the emulator's own folder, or the one above it.
-  for (const base of ["", "user", "portable"]) {
-    const names = (await list("other", base)).filter((f) => f.dir).map((f) => f.name);
-    if (names.includes("nand")) await add({ root: "other", name: "The folder you chose (Yuzu or similar)", kind: "yuzu" }, base);
-    else if (names.includes("bis")) await add({ root: "other", name: "The folder you chose (Ryujinx)", kind: "ryujinx" }, base);
+  // Folders you pointed to, for portable ones or another drive. The emulator may be a few folders deeper.
+  const conf = await read("user", "Config.json");
+  for (const root of ["other", "other2"]) for (const { base, kind } of await lookIn(root)) {
+    // Ryubing's own folder can be in there too.
+    if (kind === "ryujinx" && (mine !== "[]" ? JSON.stringify(await list(root, join(base, "bis/user/save"))) === mine : conf && await read(root, join(base, "Config.json")) === conf)) continue;
+    const name = kind === "ryujinx" ? "Ryujinx" : ["Yuzu", "Suyu", "Sudachi", "Citron", "Eden"].find((n) => base.toLowerCase().includes(n.toLowerCase())) ?? "Yuzu or similar";
+    await add({ root, name, where: base || "The folder you chose", kind }, base);
   }
   s.sources = out;
-  s.source = out.find((x) => x.root === s.source?.root) ?? null;
+  s.source = out.find((x) => s.source && idOfSource(x) === idOfSource(s.source)) ?? null;
   s.config = await read("user", "Config.json");
 }
 
@@ -542,10 +557,11 @@ function gamesTab() {
 function otherTab() {
   const e = s.source, blocks = [];
   if (!e) {
-    blocks.push(T("Brings your saves, settings and game folders from another emulator to Ryubing. The other emulator is only read, so everything stays there."), B("find", s.sources.length ? "Look again" : "Look for other emulators", { main: !s.sources.length }), B("folder:other", "Choose a folder myself"), ...status());
-    if (s.looked && !s.sources.length) blocks.push(T("Nothing found in the usual places. Is yours portable? Then choose its folder yourself: the one with \"user\", \"portable\", \"nand\" or \"bis\" in it."));
-    blocks.push({ type: "list", id: "source", items: s.sources.map((x) => ({ id: x.root, title: x.name, subtitle: [count(new Set(x.saves.map((y) => y.game)).size, "game") + " with a save", x.dirs.length ? count(x.dirs.length, "game folder") : ""].filter(Boolean).join(" · "), action: "Look inside" })) });
-    blocks.push(T("Console keys and firmware don't come over. You add your own in Ryubing itself."));
+    blocks.push(T("Brings your saves, settings and game folders from another emulator to Ryubing. The other emulator is only read, so everything stays there."), B("find", s.sources.length ? "Look again" : "Look for other emulators", { main: !s.sources.length }), B("folder:other", "Choose a folder myself"), ...(s.sources.some((x) => x.root === "other") ? [B("folder:other2", "Another folder")] : []), ...status(),
+      T("Is yours portable, or on another drive? Choose the folder it's in. Several emulators in one folder is fine: they all show up."));
+    if (s.looked && !s.sources.length) blocks.push(T("Nothing found in the usual places."));
+    blocks.push({ type: "list", id: "source", items: s.sources.map((x) => ({ id: idOfSource(x), title: x.name, subtitle: [x.where, count(new Set(x.saves.map((y) => y.game)).size, "game") + " with a save", x.dirs.length ? count(x.dirs.length, "game folder") : ""].filter(Boolean).join(" · "), action: "Look inside" })) });
+    blocks.push(T("Console keys (prod.keys) and firmware don't come over. You add those of your own console in Ryubing itself, under Actions."));
     return { id: "other", title: "From other emulators", blocks };
   }
   const saves = e.saves.filter((x) => x.user === e.user || x.user === NOBODY).sort((a, b) => nameOf(a.key).localeCompare(nameOf(b.key)));
@@ -595,7 +611,7 @@ function draw() {
 // ------------------------------------------------------------------ actions
 
 const remove = (path) => call("fs.delete", { root: "user", paths: [path] });
-const pick = (name, start) => call("ui.pickFolder", { name, start, title: name === "other" ? "The folder of your other emulator" : "The folder with your games" });
+const pick = (name, start) => call("ui.pickFolder", { name, start, title: name.startsWith("other") ? "The folder of your other emulator" : "The folder with your games" });
 async function useFolder(name, start) {
   if (!await pick(name, start)) return false;
   await loadHome();
@@ -612,8 +628,13 @@ openclient.on("action", ({ id, item, value, action }) => {
     case "home": s.view = "home"; return work("Reading your games...", loadHome);
     case "search": s.query = value; return draw();
     case "folder": return work("Choose a folder...", async () => {
-      if (name !== "other") return void await useFolder(name);
-      if (await pick(name)) { await findSources(); s.looked = true; s.source = s.sources.find((x) => x.root === "other") ?? null; if (!s.source) throw new Error("There's nothing in that folder that this module knows. Choose the one with \"user\", \"portable\", \"nand\" or \"bis\" in it."); }
+      if (!name.startsWith("other")) return void await useFolder(name);
+      if (!await pick(name)) return;
+      s.busy = "Looking for emulators in that folder..."; draw();
+      await findSources(); s.looked = true;
+      const there = s.sources.filter((x) => x.root === name);
+      s.source = there.length === 1 ? there[0] : null; // more than one? Then you choose
+      if (!there.length) throw new Error("There are no saves or settings of an emulator in that folder. Look for a folder that has \"nand\" (Yuzu and similar) or \"bis\" (Ryujinx) in it, and choose the one above it.");
     });
     case "game":
       if (value !== undefined) return work("", async () => { await call(value ? "games.save" : "games.forget", { path: g.path }); await loadHome(); });
@@ -623,7 +644,7 @@ openclient.on("action", ({ id, item, value, action }) => {
       return g.here ? work("Starting...", () => start(g)) : work("", async () => { await call("games.get", { path: g.path }); await loadHome(); });
 
     case "find": return work("Looking for other emulators...", async () => { await findSources(); s.looked = true; });
-    case "source": return work("", async () => { s.source = s.sources.find((x) => x.root === item); });
+    case "source": return work("", async () => { s.source = s.sources.find((x) => idOfSource(x) === item) ?? null; });
     case "back": s.source = null; return draw();
     case "user": e.user = value; return draw();
     case "all": return work("Copying. This can take a while...", () => takeAll(e));

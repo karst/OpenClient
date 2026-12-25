@@ -888,6 +888,7 @@
           "fs:roms_read",
           "fs:roms2_read",
           "fs:other_read",
+          "fs:other2_read",
           "fs:earlier_read",
           "fs:ryujinx_read",
           "fs:ryujinx_flatpak_read",
@@ -925,6 +926,14 @@
             ],
             "linux": [
               "{folder:other}"
+            ]
+          },
+          "other2": {
+            "windows": [
+              "{folder:other2}"
+            ],
+            "linux": [
+              "{folder:other2}"
             ]
           },
           "user": {
