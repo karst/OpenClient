@@ -39,6 +39,8 @@ const FIELDS: &str = "id,size,modifiedTime,sha256Checksum";
 const SMALL: u64 = 4 << 20;
 const PIECE: u64 = 8 << 20;
 const AT_ONCE: usize = 6;
+/// Part of the error for a file that isn't what Google said it would be.
+const DAMAGED: &str = "arrived damaged";
 
 /// OpenClient's own ID at Google. It isn't in the source code, because Google doesn't allow that for open-source projects.
 /// The official builds get it from a GitHub secret. If you build OpenClient yourself, set these two for `npm run tauri build`.
@@ -279,7 +281,11 @@ impl Drive {
             let to = self.inside(path);
             // Only this computer writes its own list, so the one here is never older.
             if to.exists() && (name.strip_suffix(".json") == Some(me) || installer::sha256_file(&to)? == e.sha) { continue }
-            self.download(e, &to, &|_, _| {}).await?;
+            match self.download(e, &to, &|_, _| {}).await {
+                // We still have an older list of that computer. Go on with that one, the next sync tries again.
+                Err(why) if why.contains(DAMAGED) && to.exists() => {}
+                r => r?,
+            }
         }
         Ok(())
     }
@@ -321,7 +327,10 @@ impl Drive {
             Some(((e, to), size))
         }).collect();
         let me = self.clone();
-        each(list, note, move |(e, to), meter| { let me = me.clone(); async move { me.download(&e, &to, &meter.file()).await } }).await
+        each(list, note, move |(e, to), meter| { let me = me.clone(); async move {
+            // One bad save shouldn't stop all the others. `sync_files` tries it again, and says which app it belongs to.
+            match me.download(&e, &to, &meter.file()).await { Err(why) if why.contains(DAMAGED) => Ok(()), r => r }
+        } }).await
     }
 
     /// The same for one save, from ordinary code that can wait. False = it isn't in your Drive.
@@ -438,8 +447,24 @@ impl Drive {
         }
     }
 
-    /// Goes on where it was if the connection drops. The file only gets its real name when it's whole.
+    /// Gets a file. Another computer may have replaced it since we looked, because every sync writes a new list.
+    /// Then it isn't damaged, only newer: ask Google again what it should be, and get that.
     pub async fn download(&self, e: &Entry, to: &Path, step: &(dyn Fn(u64, u64) + Sync)) -> R<()> {
+        let mut e = e.clone();
+        for n in 0.. {
+            let Err(why) = self.download_as(&e, to, step).await else { return Ok(()) };
+            if n >= 3 { return Err(why) }
+            let Ok(r) = self.call(Method::GET, &format!("{API}/files/{}?fields={FIELDS}", e.id), |r| r).await else { return Err(why) };
+            let Some(now) = r.json::<Value>().await.ok().and_then(|v| entry(&v)) else { return Err(why) };
+            if now.sha == e.sha && !why.contains(DAMAGED) { return Err(why) }
+            e = now;
+            wait(n).await;
+        }
+        unreachable!()
+    }
+
+    /// Goes on where it was if the connection drops. The file only gets its real name when it's whole.
+    async fn download_as(&self, e: &Entry, to: &Path, step: &(dyn Fn(u64, u64) + Sync)) -> R<()> {
         let bad = |e: std::io::Error| match e.raw_os_error() {
             Some(28 | 112) => "There isn't enough space left on that drive.".to_string(),
             _ => format!("Can't write {}: {e}", to.display()),
@@ -470,7 +495,7 @@ impl Drive {
             }
             out.sync_all().map_err(bad)?;
             drop(out);
-            if !e.sha.is_empty() && installer::sha256_file(&tmp)? != e.sha { return Err("A file from Google Drive arrived damaged. The next sync tries again.".to_string()) }
+            if !e.sha.is_empty() && installer::sha256_file(&tmp)? != e.sha { return Err(format!("{} {DAMAGED} from Google Drive. The next sync tries again.", to.file_name().unwrap_or_default().to_string_lossy())) }
             fs::rename(&tmp, to).map_err(bad)
         }.await;
         if result.is_err() { let _ = fs::remove_file(&tmp); }
@@ -566,6 +591,58 @@ mod tests {
         assert_eq!(seconds("2024-02-29T12:30:05.250Z"), 1709209805);
         assert_eq!(seconds("2026-12-23T00:00:00Z"), 1797984000);
         assert_eq!(seconds("nonsense"), 0);
+    }
+
+    /// A pretend Google Drive with files: id, what's in it, and the fingerprint that Google tells about it.
+    fn pretend_google(files: Vec<(&'static str, &'static str, String)>, list: Value) -> String {
+        let door = TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = format!("http://{}", door.local_addr().unwrap());
+        std::thread::spawn(move || for s in door.incoming() {
+            let (mut s, mut buf, mut n) = (s.unwrap(), [0; 8192], 0);
+            while !buf[..n].windows(4).any(|w| w == b"\r\n\r\n") { match s.read(&mut buf[n..]) { Ok(m) if m > 0 => n += m, _ => break } }
+            let q = String::from_utf8_lossy(&buf[..n]).to_lowercase();
+            let path = q.split(' ').nth(1).unwrap_or("").to_string();
+            let from: usize = q.split("range: bytes=").nth(1).and_then(|r| r.split('-').next()?.parse().ok()).unwrap_or(0);
+            let (status, body) = match files.iter().find(|(id, ..)| path.contains(&format!("/files/{id}?"))) {
+                None => ("200 OK", list.to_string()),
+                Some((id, text, sha)) if !path.contains("alt=media") => ("200 OK", json!({ "id": id, "size": text.len().to_string(), "sha256Checksum": sha }).to_string()),
+                Some((_, text, _)) if from > 0 && from >= text.len() => ("416 Range Not Satisfiable", "{}".into()),
+                Some((_, text, _)) => (if from > 0 { "206 Partial Content" } else { "200 OK" }, text[from..].to_string()),
+            };
+            let _ = write!(s, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        });
+        at
+    }
+
+    #[tokio::test]
+    async fn another_computer_replaces_its_list_while_we_look() {
+        let sha = |t: &str| installer::sha256(t.as_bytes());
+        let dir = |id: &str, k: &str, p: &str| json!({ "id": id, "name": k, "parents": [p], "appProperties": { "openclient": k } });
+        let old = "the list as it was";
+        let file = |id: &str, name: &str| json!({ "id": id, "name": name, "parents": ["d"], "size": old.len().to_string(), "sha256Checksum": sha(old), "modifiedTime": "2026-12-25T00:00:00Z" });
+        // What Drive told us is already old: "longer" and "shorter" have just been replaced. "bad" never arrives whole.
+        let list = json!({ "files": [dir("r", "root", "my"), dir("d", "devices", "r"), file("longer", "longer.json"), file("shorter", "shorter.json"), file("bad", "bad.json")] });
+        let net = pretend_google(vec![("longer", "the list as it is now, a bit longer", sha("the list as it is now, a bit longer")), ("shorter", "short", sha("short")), ("bad", "something else entirely", sha("x"))], list);
+        std::env::set_var("OPENCLIENT_TEST_NET", net);
+        let t = tempfile::tempdir().unwrap();
+        let d = Arc::new(Drive::new(reqwest::Client::new(), t.path()));
+        *d.pass.lock().await = Some(Pass { key: "k".into(), until: Instant::now() + Duration::from_secs(600) });
+        let was = d.inside("devices/bad.json");
+        fs::create_dir_all(was.parent().unwrap()).unwrap();
+        fs::write(&was, "from last time").unwrap();
+        d.pull("me").await.unwrap();
+        assert_eq!(fs::read_to_string(d.inside("devices/longer.json")).unwrap(), "the list as it is now, a bit longer");
+        assert_eq!(fs::read_to_string(d.inside("devices/shorter.json")).unwrap(), "short");
+        assert_eq!(fs::read_to_string(&was).unwrap(), "from last time", "keep using what we had");
+        // Without an older list we'd miss what that computer needs, so then stop.
+        fs::remove_file(&was).unwrap();
+        assert!(d.pull("me").await.unwrap_err().contains("bad.json arrived damaged"));
+        // One bad save doesn't stop all the others.
+        let (a, b) = ("a".repeat(64), "b".repeat(64));
+        let e = |id: &str, size, sha| vec![Entry { id: id.into(), size, sha, time: 1 }];
+        d.index.lock().unwrap().files = [(format!("files/{a}"), e("bad", 5, sha("x"))), (format!("files/{b}"), e("shorter", 5, sha("short")))].into();
+        d.fetch([a.clone(), b.clone()].into(), &|_| {}).await.unwrap();
+        assert!(!d.inside(&format!("files/aa/{a}")).exists() && d.inside(&format!("files/bb/{b}")).exists());
     }
 
     #[test]
