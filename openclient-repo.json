@@ -844,7 +844,8 @@
           "OpenClient/notes/**",
           "mods/**",
           "screenshots/**",
-          "OpenClient/controls/**"
+          "OpenClient/controls/**",
+          "OpenClient/setups/**"
         ],
         "exclude": [
           "OpenClient/local.json"

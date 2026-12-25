@@ -27,6 +27,7 @@ The PrismLauncher module uses its documented command line options (`--launch`, `
 - **OpenRCT2** needs the files of the original RollerCoaster Tycoon 2. OpenClient looks for them in Steam, GOG and older settings. If it can't find them, OpenRCT2 asks.
 - **Dolphin** comes without games, and this module can't download any. Use copies of discs that you own. You can copy games to your own backup folder one by one, at your own risk: it may be against the rules of your cloud service. Never share that folder.
 - **Controllers in Ryubing** work right away if you use them through Steam, also the buttons of a Steam Deck. The keyboard works at the same time. Without Steam, choose your controller once in Ryubing.
+- **Advice for Ryubing** compares the update, DLC and mods of a game with your other computers, shows what Ryubing's own list says about the game, and suggests settings for a Steam Deck or a computer. You can use them for one game.
 - **Ryubing** comes without games, and this module can't download any. Use copies of games that you own. Console keys and firmware are never copied, downloaded or backed up: you add your own in Ryubing itself. Ryubing makes the place for a save when you first start a game, so for a new game: start it once, close it, and the save goes in. This one needs a recent OpenClient test build (59 or newer).
 - **RCTgo** asks programs not to use its download links. So you download in your browser, and *Add a downloaded file* puts the park in the game.
 
