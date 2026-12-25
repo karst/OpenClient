@@ -168,15 +168,33 @@ async function choose(id, which) {
 
 // ------------------------------------------------------------------ setting up
 
-/** Copies the mods that are on in Ryubing. PokeV-Recomp has one folder with mods for both games, so they're off for the other one. */
-async function bringMods(g) {
+/** How much is in a mod: "2035:699806749". Quick, also for a big one. */
+async function weigh(root, m, base) {
+  const out = [];
+  for (const part of ["romfs", "exefs"]) if (m[part]) { const is = await call("fs.size", { with: [{ root, path: base(part) }] }).catch(() => null); out.push(is?.files ? `${is.files}:${is.size}` : ""); }
+  return out.every(Boolean) ? out.join("+") : "";
+}
+/** Copies the mods that are on in Ryubing, but only the new and changed ones. PokeV-Recomp has one folder with mods for both
+ *  games, so they're off for the other one. `all`: also what you took away in PokeV-Recomp yourself. */
+async function bringMods(g, all) {
+  const had = (s.local.mods ??= {}), before = JSON.stringify(had), names = [];
   for (const m of g.mods.filter((x) => x.romfs)) {
-    for (const part of ["romfs", "exefs"]) if (m[part]) await copy({ root: "ryumods", path: `${m.path}/${m[part]}` }, { root: "user", path: `mods/${m.name}/${part}` }, false, m.name);
-    switchName(g.off, m.name, true);
-    // PokeV-Recomp can't run the code of every mod. With only half of a mod the screen stays black.
-    if (!m.works) switchName("mods_off", m.name, true);
+    const there = await weigh("ryumods", m, (part) => `${m.path}/${m[part]}`), here = await weigh("user", m, (part) => `mods/${m.name}/${part}`);
+    if (there !== here && (all || had[m.name] !== there)) {
+      for (const part of ["romfs", "exefs"]) if (m[part]) await copy({ root: "ryumods", path: `${m.path}/${m[part]}` }, { root: "user", path: `mods/${m.name}/${part}` }, false, m.name);
+      names.push(m.name);
+      // Only a new one. After that, your own choices stay.
+      if (!here) {
+        switchName(g.off, m.name, true);
+        // PokeV-Recomp can't run the code of every mod. With only half of a mod the screen stays black.
+        if (!m.works) switchName("mods_off", m.name, true);
+      }
+    }
+    had[m.name] = there;
   }
-  await write(INI, s.ini);
+  if (names.length) await write(INI, s.ini);
+  if (JSON.stringify(had) !== before) await saveLocal();
+  return names;
 }
 
 async function setUp(id) {
@@ -186,7 +204,8 @@ async function setUp(id) {
   if (!g.update) throw new Error(`Ryubing has no update for ${g.name}. PokeV-Recomp needs update 4.0.0.`);
   // Only the first time. After that, your own choices stay.
   if (!s.local.chosen) { s.local.chosen = true; const small = isDeck(); setIni("fps60", small ? 0 : 1); setIni("resolution", small ? "auto" : "1x"); setIni("fullscreen", 1); }
-  await bringMods(g);
+  await write(INI, s.ini);
+  await bringMods(g, true);
   s.local.making = id; s.failed = ""; await saveLocal();
   // {ryuroms} becomes the full path of that folder. OpenClient fills it in.
   await call("process.launch", { args: ["--prepare", `--game=${g.game}`, `--update=${g.update}`, ...g.dlc.map((d) => `--dlc=${d}`)], progress: true, ...(s.info.os === "windows" ? {} : { log: { root: "user", path: "lasrecomp.log" } }) }).catch(async (e) => { delete s.local.making; await saveLocal(); throw e; });
@@ -196,7 +215,11 @@ const show = () => call("ui.show", { tab: "play" });
 async function play() {
   await load();
   if (s.info.running) return;
-  if (s.ready && !s.both.length) return void await call("process.launch", { args: [] });
+  if (s.ready && !s.both.length) {
+    s.busy = "Looking for new mods..."; draw();
+    for (const g of s.found) if (!s.local.game || s.local.game === g.id) await bringMods(g);
+    return void await call("process.launch", { args: [] });
+  }
   await show();
   // Two games? Then you choose. Is something missing? Then the screen says what.
   const can = s.found.filter((g) => g.update);
@@ -297,7 +320,7 @@ function gameBlocks(g) {
   return [{ type: "heading", text: g.name }, { type: "list", id: "files", items: need.map(([title, subtitle]) => ({ id: `${g.id}:${title}`, title, subtitle })) },
     ...(other ? [T("PokeV-Recomp already has your other game. Add this one in PokeV-Recomp itself.")] : [
       ...(g.update ? [B(`setup:${g.id}`, done ? "Set up again" : "Set up")] : []),
-      ...(g.mods.some((m) => m.romfs) ? [B(`mods:${g.id}`, "Copy the mods from Ryubing")] : []),
+      ...(g.mods.some((m) => m.romfs) ? [T("New and changed mods come along from Ryubing by themselves, when you press Launch.")] : []),
       ...(g.mods.some((m) => /compass/i.test(m.name)) ? [T(COMPASS)] : [])])];
 }
 
@@ -339,7 +362,6 @@ openclient.on("action", ({ id, item, value }) => {
     case "install": return work("", () => call("ui.install"));
     case "reload": return work("Looking in Ryubing...", load);
     case "setup": return work("Getting everything ready...", async () => { await setUp(name); s.info = await call("system.info"); });
-    case "mods": return work("Copying the mods...", async () => { closed(); await bringMods(s.found.find((x) => x.id === name)); await load(); s.note = "The mods are in PokeV-Recomp now."; });
     case "again": return work("Stopping it...", async () => {
       await call("process.stopLeft");
       s.failed = ""; s.far = null; await load();

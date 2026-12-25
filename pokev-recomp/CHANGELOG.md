@@ -15,3 +15,4 @@
 - Only says that your game is ready when it really is.
 - Picks up a game that's still being made every time you open OpenClient, not only the first time.
 - A button to stop it and start again, if making your game got stuck in the background (Linux).
+- Copies only new and changed mods, also when you press Launch. The separate button for that is gone.
