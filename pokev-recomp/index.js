@@ -200,6 +200,7 @@ async function bringMods(g, all) {
 async function setUp(id) {
   closed();
   const g = s.found.find((x) => x.id === id);
+  if (s.info.os === "windows" && !s.info.osEnv) throw new Error("On Windows this needs OpenClient build 79 or newer. Update it in the settings.");
   if (!s.info.installed) throw new Error("Install PokeV-Recomp first.");
   if (!g.update) throw new Error(`Ryubing has no update for ${g.name}. PokeV-Recomp needs update 4.0.0.`);
   // Only the first time. After that, your own choices stay.
@@ -280,15 +281,23 @@ async function finish() {
   else {
     const said = (e?.last?.length ? e.last : await ownLog(e)).filter((l) => l.trim()).slice(-14).join("\n");
     // OpenClient forgets how an app ended when it's closed itself. And only build 74 and newer pass on what the app wrote.
-    s.failed = /already being compiled/i.test(said) || (!e && await background()) ? "busy" : !e ? "cut" : !e.last && !said ? "old" : /prod\.keys not found|not a valid prod\.keys/i.test(said) ? "keys" : "other";
+    s.failed = /already being compiled/i.test(said) || (!e && await background()) ? "busy" : !e ? "cut" : !e.last && !said ? "old" : s.info.os === "windows" && /filesystem error[^]*No such file or directory/i.test(said) ? "long" : /prod\.keys not found|not a valid prod\.keys/i.test(said) ? "keys" : "other";
     s.why = e ? [said, `It stopped after ${e.secs} seconds${e.signal ? `, with signal ${e.signal}` : e.code ? `, with number ${e.code}` : ""}.`].filter(Boolean).join("\n") : "";
   }
   await saveLocal();
   if (s.failed === "busy") follow();
 }
 
+/** On Windows a path can have 259 characters, and PokeV-Recomp makes files with very long names. So there its folder moved up. */
+async function moveUp() {
+  const old = "share/pokev-recomp";
+  if (s.info.os !== "windows" || !s.info.osEnv || s.info.running) return;
+  for (const f of await list("user", old)) await call("fs.rename", { root: "user", from: `${old}/${f.name}`, to: f.name }).catch(() => {}); // already there? Then that one counts
+}
+
 async function load() {
   s.info = await call("system.info");
+  await moveUp();
   s.local = parse(await read("user", LOCAL)) ?? {};
   if (s.info.installed && !(await list("user", "OpenClient")).length) await saveLocal(); // this also makes the folder
   s.ini = await read("user", INI);
@@ -310,6 +319,7 @@ const WHY = {
   keys: `One file is missing. ${KEYS}`,
   cut: "OpenClient was closed or updated while your game was being made, so this isn't an error. Press Launch to go on, and keep OpenClient open until it's ready.",
   old: "PokeV-Recomp stopped before your game was ready. To see why, update OpenClient to build 74 or newer, and press Launch again.",
+  long: "The path of its folder is too long for Windows. Go to Settings > Stored in, move PokeV-Recomp to a folder with a short name, like C:\\Games, and press Launch again. You add such a folder first in OpenClient's settings, under Storage, with Add a location.",
   other: "PokeV-Recomp stopped before your game was ready. This is what it said:",
 };
 const COMPASS = "Compass only loads a save that was made with Compass. Another save isn't damaged: it works again when you switch Compass off.";

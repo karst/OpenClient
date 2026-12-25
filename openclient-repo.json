@@ -1124,6 +1124,11 @@
         "env": {
           "LARECOMP_DATA_ROOT": "{data}/share/pokev-recomp"
         },
+        "os_env": {
+          "windows": {
+            "LARECOMP_DATA_ROOT": "{data}"
+          }
+        },
         "no_steam_layer": true,
         "only_steam_pad": true
       },
@@ -1132,7 +1137,7 @@
         "folders": {
           "user": {
             "windows": [
-              "{data}/share/pokev-recomp"
+              "{data}"
             ],
             "linux": [
               "{data}/share/pokev-recomp"
@@ -1174,7 +1179,7 @@
         "paths": {
           "user": {
             "windows": [
-              "{data}/share/pokev-recomp"
+              "{data}"
             ],
             "linux": [
               "{data}/share/pokev-recomp"
