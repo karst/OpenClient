@@ -39,6 +39,8 @@ const parse = (text) => { try { return JSON.parse(text.replace(/^\uFEFF/, "")); 
 const join = (...p) => p.filter(Boolean).join("/");
 const last = (path) => path.split(/[\\/]/).pop();
 const date = (sec) => new Date(sec * 1000).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+/** "26 Dec 2026, 00:12, on KARST-PC" */
+const saveLine = (g) => `Latest save of ${g.name}: ${date(g.at)}${g.on ? `, on ${g.on}` : ""}.`;
 const T = (text) => ({ type: "text", text });
 const B = (id, label, more = {}) => ({ type: "button", id, label, ...more });
 const saveLocal = () => write(LOCAL, JSON.stringify(s.local));
@@ -145,17 +147,21 @@ const down = (g) => copy({ root: "shared", path: sharedPath(g) }, { root: "user"
 
 /** Copies in the direction where something changed. Changed on both sides? Then you choose. */
 async function settle() {
-  s.both = [];
+  s.both = []; s.latest = [];
   if (s.info.running || !s.info.partners?.ryubing?.here) return;
   const done = (s.local.done ??= {}), before = JSON.stringify(done);
   for (const g of GAMES) {
     const mine = await look("user", g.save), there = await look("shared", sharedPath(g)), was = done[g.id];
     if (!mine.main && !there.main) continue;
+    // OpenClient knows which computer made the newest save in Ryubing's folder. Is that one of another game? Then we don't know it.
+    const at = Math.max(mine.time, there.time), last = s.info.partners.ryubing.latestSave;
+    s.latest.push({ id: g.id, name: g.name, at, on: last?.device && Math.abs(last.time - at) < 3 ? last.device : "" });
     if (mine.print === there.print) done[g.id] = mine.print;
-    else if (mine.main && (!there.main || there.print === was)) { await up(g); done[g.id] = mine.print; }
+    else if (mine.main && (!there.main || there.print === was)) { await up(g); done[g.id] = mine.print; (s.local.here ??= {})[g.id] = mine.time; }
     else if (there.main && (!mine.main || mine.print === was)) { if (!s.ready) continue; await down(g); done[g.id] = there.print; s.note = `Your newest save of ${g.name} is in PokeV-Recomp now.`; }
     else s.both.push({ ...g, here: mine.time, there: there.time });
   }
+  for (const g of s.latest) if (s.local.here?.[g.id] === g.at) g.on ||= "this computer";
   if (JSON.stringify(done) !== before) await saveLocal();
 }
 async function choose(id, which) {
@@ -214,6 +220,7 @@ async function setUp(id) {
 const show = () => call("ui.show", { tab: "play" });
 /** The Launch button. Is your game not there yet? Then this makes it first. */
 async function play() {
+  if (!s.info.running) { s.busy = "Getting your newest save..."; draw(); await call("backup.newest").catch(() => {}); s.busy = ""; } // older builds can't
   await load();
   if (s.info.running) return;
   if (s.ready && !s.both.length) {
@@ -348,6 +355,7 @@ function draw() {
       ...(s.far?.share != null ? [{ type: "progress", label: `${s.far.what} · ${Math.floor(s.far.share * 100)}%`, value: s.far.share }] : [T("It hasn't said how far it is for a while. Does this stay for more than half an hour? Then restart your computer and press Launch. It goes on where it was.")]), ...(s.info.left ? [B("again", "Stop it and start again"), T("Is it stuck? The parts that are done stay, so it goes on where it was.")] : []));
     else if (s.failed) home.push({ type: "heading", text: s.failed === "cut" ? "Not finished yet" : s.failed === "keys" ? "Almost there" : "That didn't work" }, T(WHY[s.failed]), ...(s.failed === "keys" && s.found[0] ? [B("where", "Open the folder with my game")] : []), ...(s.why ? [{ type: "log", text: s.why }] : []));
     if (s.ready && s.info.installed) home.push(B("play", "Play"), T("This opens PokeV-Recomp, just like Launch. Press PLAY there. After an update, or with a new mod, it first gets things ready."));
+    if (!s.both.length) for (const g of s.latest ?? []) home.push(T(saveLine(g)));
     for (const g of s.both) home.push({ type: "heading", text: `Two different saves of ${g.name}` }, T(`PokeV-Recomp: ${date(g.here)}. Ryubing: ${date(g.there)}. Which one do you want to use in both?`), B(`use:${g.id}:here`, "The one from PokeV-Recomp"), B(`use:${g.id}:there`, "The one from Ryubing"));
     if (!ryu?.here) home.push(T("This module gets everything from Ryubing. First turn on the Ryubing module, and choose your game folder there."));
     else {

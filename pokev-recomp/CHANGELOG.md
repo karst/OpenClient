@@ -1,5 +1,10 @@
 # PokeV-Recomp module
 
+## 2026-12-26
+
+- Shows when your latest save was made, and on which computer.
+- Gets your newest save from your other computers when you press Launch. This needs build 81 or newer.
+
 ## 2026-12-25
 
 - Shows its folders in the new Folders tab, like the ones with games and mods.
