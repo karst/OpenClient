@@ -201,6 +201,7 @@ async function play() {
   // Two games? Then you choose. Is something missing? Then the screen says what.
   const can = s.found.filter((g) => g.update);
   if (s.ready || can.length !== 1) return;
+  if (await background()) { s.failed = "busy"; return void follow(); }
   await setUp(can[0].id);
   s.info = await call("system.info");
 }
@@ -220,18 +221,46 @@ async function ownLog(e) {
   return [];
 }
 
+/** Is PokeV-Recomp still making your game, from before OpenClient restarted? We can't see that program, but its log still grows. */
+async function background() {
+  const all = [...(await list("user", "")).filter((f) => f.name === "lasrecomp.log"), ...(await list("user", "logs/sessions")).map((f) => ({ ...f, dir: "logs/sessions" }))]
+    .filter((f) => !f.dir || typeof f.dir === "string").filter((f) => f.time > Date.now() / 1000 - 300).sort((a, b) => b.time - a.time);
+  for (const f of all.slice(0, 4)) {
+    const text = await read("user", join(f.dir || "", f.name), { tail: 6000 }), now = text.match(/^progress [\d.]+ .*$/gm)?.at(-1)?.match(/^progress ([\d.]+) (.*?)[.\s]*$/);
+    if (now && +now[1] < 1 && !/already being compiled|failed:|cancelled/i.test(text)) return { share: +now[1], what: now[2] };
+  }
+  return null;
+}
+let looking = false;
+/** Looks every ten seconds, until your game is there. */
+async function follow() {
+  if (looking) return;
+  looking = true;
+  while (s.failed === "busy") {
+    s.far = await background().catch(() => null);
+    draw();
+    await new Promise((r) => setTimeout(r, 10000));
+    if (s.failed === "busy" && !s.busy && !s.info.running) await work("", load);
+    if (s.ready) { s.failed = ""; s.note = "Your game is ready. Press Launch."; }
+  }
+  looking = false;
+  draw();
+}
+
 /** The preparing is over. Did it work? */
 async function finish() {
   const g = GAMES.find((x) => x.id === s.local.making), e = s.info.ended;
   delete s.local.making;
-  if (s.ready && !e?.code && !e?.signal) { s.local.game = g?.id; s.note = `${g?.name} is ready. Press Play.`; }
+  if (e && !e.code && !e.signal && s.info.progress) s.ready = true; // it says so itself
+  if (s.ready && !e?.code && !e?.signal) { s.failed = ""; s.local.game = g?.id; s.note = `${g?.name} is ready. Press Play.`; }
   else {
     const said = (e?.last?.length ? e.last : await ownLog(e)).filter((l) => l.trim()).slice(-14).join("\n");
     // OpenClient forgets how an app ended when it's closed itself. And only build 74 and newer pass on what the app wrote.
-    s.failed = !e ? "cut" : !e.last && !said ? "old" : /prod\.keys not found|not a valid prod\.keys/i.test(said) ? "keys" : "other";
+    s.failed = /already being compiled/i.test(said) || (!e && await background()) ? "busy" : !e ? "cut" : !e.last && !said ? "old" : /prod\.keys not found|not a valid prod\.keys/i.test(said) ? "keys" : "other";
     s.why = e ? [said, `It stopped after ${e.secs} seconds${e.signal ? `, with signal ${e.signal}` : e.code ? `, with number ${e.code}` : ""}.`].filter(Boolean).join("\n") : "";
   }
   await saveLocal();
+  if (s.failed === "busy") follow();
 }
 
 async function load() {
@@ -240,7 +269,8 @@ async function load() {
   if (s.info.installed && !(await list("user", "OpenClient")).length) await saveLocal(); // this also makes the folder
   s.ini = await read("user", INI);
   s.ready = false;
-  for (const at of ["extracted", "games/scarlet", "games/violet"]) s.ready ||= (await list("user", `${at}/exefs`)).some((f) => f.name === "main");
+  // First it copies your game, and then it makes lasgame out of that. Only with both you can play.
+  for (const at of ["extracted", "games/scarlet", "games/violet"]) s.ready ||= (await list("user", `${at}/exefs`)).some((f) => f.name === "main") && (!!s.local.game || (await list("user", at)).some((f) => /^lasgame\.(so|dll)$/.test(f.name)));
   s.mods = (await list("user", "mods")).filter((f) => f.dir && !/^[._]/.test(f.name)).map((f) => f.name);
   if (s.local.making && !s.info.running) await finish();
   await findAll();
@@ -278,7 +308,9 @@ function draw() {
   else if (s.info.running) home.push(T("PokeV-Recomp is open. Your save is shared again when you close it."));
   else if (s.info.os) {
     if (!s.info.installed) home.push(s.info.installing ? T("Installing...") : B("install", "Install PokeV-Recomp"));
-    if (s.failed) home.push({ type: "heading", text: s.failed === "cut" ? "Not finished yet" : s.failed === "keys" ? "Almost there" : "That didn't work" }, T(WHY[s.failed]), ...(s.failed === "keys" && s.found[0] ? [B("where", "Open the folder with my game")] : []), ...(s.why ? [{ type: "log", text: s.why }] : []));
+    if (s.failed === "busy") home.push({ type: "heading", text: "Still making your game..." }, T("PokeV-Recomp is still busy in the background, from before OpenClient restarted. That's fine. Leave your computer on and awake, and this page says when it's ready."),
+      ...(s.far ? [{ type: "progress", label: `${s.far.what} · ${Math.floor(s.far.share * 100)}%`, value: s.far.share }] : [T("It hasn't said how far it is for a while. Does this stay for more than half an hour? Then restart your computer and press Launch. It goes on where it was.")]));
+    else if (s.failed) home.push({ type: "heading", text: s.failed === "cut" ? "Not finished yet" : s.failed === "keys" ? "Almost there" : "That didn't work" }, T(WHY[s.failed]), ...(s.failed === "keys" && s.found[0] ? [B("where", "Open the folder with my game")] : []), ...(s.why ? [{ type: "log", text: s.why }] : []));
     if (s.ready && s.info.installed) home.push(B("play", "Play"), T("This opens PokeV-Recomp, just like Launch. Press PLAY there. After an update, or with a new mod, it first gets things ready."));
     for (const g of s.both) home.push({ type: "heading", text: `Two different saves of ${g.name}` }, T(`PokeV-Recomp: ${date(g.here)}. Ryubing: ${date(g.there)}. Which one do you want to use in both?`), B(`use:${g.id}:here`, "The one from PokeV-Recomp"), B(`use:${g.id}:there`, "The one from Ryubing"));
     if (!ryu?.here) home.push(T("This module gets everything from Ryubing. First turn on the Ryubing module, and choose your game folder there."));
