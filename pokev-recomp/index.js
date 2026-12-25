@@ -189,7 +189,7 @@ async function setUp(id) {
   await bringMods(g);
   s.local.making = id; s.failed = ""; await saveLocal();
   // {ryuroms} becomes the full path of that folder. OpenClient fills it in.
-  await call("process.launch", { args: ["--prepare", `--game=${g.game}`, `--update=${g.update}`, ...g.dlc.map((d) => `--dlc=${d}`)], progress: true }).catch(async (e) => { delete s.local.making; await saveLocal(); throw e; });
+  await call("process.launch", { args: ["--prepare", `--game=${g.game}`, `--update=${g.update}`, ...g.dlc.map((d) => `--dlc=${d}`)], progress: true, ...(s.info.os === "windows" ? {} : { log: { root: "user", path: "lasrecomp.log" } }) }).catch(async (e) => { delete s.local.making; await saveLocal(); throw e; });
 }
 const show = () => call("ui.show", { tab: "play" });
 /** The Launch button. Is your game not there yet? Then this makes it first. */
@@ -226,7 +226,7 @@ async function finish() {
   delete s.local.making;
   if (s.ready && !e?.code && !e?.signal) { s.local.game = g?.id; s.note = `${g?.name} is ready. Press Play.`; }
   else {
-    const said = [...(e?.last ?? []), ...await ownLog(e)].filter((l) => l.trim()).slice(-14).join("\n");
+    const said = (e?.last?.length ? e.last : await ownLog(e)).filter((l) => l.trim()).slice(-14).join("\n");
     // OpenClient forgets how an app ended when it's closed itself. And only build 74 and newer pass on what the app wrote.
     s.failed = !e ? "cut" : !e.last && !said ? "old" : /prod\.keys not found|not a valid prod\.keys/i.test(said) ? "keys" : "other";
     s.why = e ? [said, `It stopped after ${e.secs} seconds${e.signal ? `, with signal ${e.signal}` : e.code ? `, with number ${e.code}` : ""}.`].filter(Boolean).join("\n") : "";
@@ -249,9 +249,9 @@ async function load() {
 
 // ------------------------------------------------------------------ the screen
 
-const KEYS = "PokeV-Recomp needs prod.keys from your own console to open your game. This module never touches that file, so you put it there yourself, once. PokeV-Recomp looks next to your game, and in the folder \".switch\" in your home folder.";
+const KEYS = "PokeV-Recomp can only open your game with one more file: prod.keys, from your own console. Put it in the same folder as your game, and press Launch again. You do this once on every computer. This module never touches that file.";
 const WHY = {
-  keys: KEYS,
+  keys: `One file is missing. ${KEYS}`,
   cut: "OpenClient was closed or updated while your game was being made, so this isn't an error. Press Launch to go on, and keep OpenClient open until it's ready.",
   old: "PokeV-Recomp stopped before your game was ready. To see why, update OpenClient to build 74 or newer, and press Launch again.",
   other: "PokeV-Recomp stopped before your game was ready. This is what it said:",
@@ -278,7 +278,7 @@ function draw() {
   else if (s.info.running) home.push(T("PokeV-Recomp is open. Your save is shared again when you close it."));
   else if (s.info.os) {
     if (!s.info.installed) home.push(s.info.installing ? T("Installing...") : B("install", "Install PokeV-Recomp"));
-    if (s.failed) home.push({ type: "heading", text: s.failed === "cut" ? "Not finished yet" : "That didn't work" }, T(WHY[s.failed]), ...(s.why ? [{ type: "log", text: s.why }] : []));
+    if (s.failed) home.push({ type: "heading", text: s.failed === "cut" ? "Not finished yet" : s.failed === "keys" ? "Almost there" : "That didn't work" }, T(WHY[s.failed]), ...(s.failed === "keys" && s.found[0] ? [B("where", "Open the folder with my game")] : []), ...(s.why ? [{ type: "log", text: s.why }] : []));
     if (s.ready && s.info.installed) home.push(B("play", "Play"), T("This opens PokeV-Recomp, just like Launch. Press PLAY there. After an update, or with a new mod, it first gets things ready."));
     for (const g of s.both) home.push({ type: "heading", text: `Two different saves of ${g.name}` }, T(`PokeV-Recomp: ${date(g.here)}. Ryubing: ${date(g.there)}. Which one do you want to use in both?`), B(`use:${g.id}:here`, "The one from PokeV-Recomp"), B(`use:${g.id}:there`, "The one from Ryubing"));
     if (!ryu?.here) home.push(T("This module gets everything from Ryubing. First turn on the Ryubing module, and choose your game folder there."));
@@ -305,6 +305,7 @@ openclient.on("action", ({ id, item, value }) => {
     case "reload": return work("Looking in Ryubing...", load);
     case "setup": return work("Getting everything ready...", async () => { await setUp(name); s.info = await call("system.info"); });
     case "mods": return work("Copying the mods...", async () => { closed(); await bringMods(s.found.find((x) => x.id === name)); await load(); s.note = "The mods are in PokeV-Recomp now."; });
+    case "where": return work("", async () => { const [, root, path] = s.found[0].game.match(/^\{(\w+)\}\/(.*)$/); await call("ui.openFolder", { root, path }); });
     case "play": return work("Getting everything ready...", play);
     case "use": return work("Copying your save...", () => choose(name, more));
     case "set": return work("", async () => { closed(); s.ini = await read("user", INI); setIni(name, value); await write(INI, s.ini); });

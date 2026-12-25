@@ -10,3 +10,4 @@
 - Says it when setting up was cut off because OpenClient closed, instead of calling that an error.
 - Shows a progress bar while your game is being made.
 - Linux: reads why PokeV-Recomp stopped from its own log file.
+- Clearer about the one file that you add yourself, with a button that opens the right folder.
