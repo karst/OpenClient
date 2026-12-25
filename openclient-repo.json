@@ -822,7 +822,8 @@
         ],
         "fullscreen": [
           "--fullscreen"
-        ]
+        ],
+        "no_steam_layer": true
       },
       "backup": {
         "skip_app_folder": true,

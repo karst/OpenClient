@@ -960,28 +960,49 @@ const CAUSES = [
   [/Unhandled exception caught/, "Ryubing itself went wrong.", "Clear the processor cache first. Does it stay? Then the lines below are what Ryubing's makers need.", ["cpu", "shader"]],
 ];
 const lineOf = (text, re) => text.match(re)?.[1]?.trim() ?? "";
+/** On Linux, Steam and Gamescope write notes to the place for errors. Ryubing marks those as errors too, but nothing is wrong. */
+const NOISE = /\|E\| \.NET TP Worker\s+(\[Gamescope WSI\]|Fossilize INFO|(layer client flags|server hdr output enabled|hdr formats exposed to client|steam app id|window xid|wayland surface res id|flags|present mode|surface state)\b)/i;
+/** The settings that can make a game stop. They go in the report, so you can compare your computers. */
+const TELLING = ["graphics_backend", "docked_mode", "res_scale", "memory_manager_mode", "dram_size", "enable_ptc"];
+/** How it ended, from the system itself: [what happened, what may help]. OpenClient tells this since build 66. */
+const HOW = {
+  memory: ["The system stopped it, because the memory was full. Close other programs, and restart the computer before you play.", []],
+  crash: ["It crashed so suddenly that Ryubing couldn't write down why. That happens in the graphics driver, or in Ryubing's own memory part. Try the buttons one at a time, from top to bottom.", ["shader", "cpu", "memory"]],
+  stopped: ["Something else stopped it. Did you close it with Steam's menu? Then that was it, and all is well.", []],
+  error: ["It stopped with an error, but didn't write down which.", ["cpu", "shader", "memory"]],
+  ok: ["It closed normally.", []],
+};
 /** A log is long. This keeps what matters. */
 function readLog(text) {
   const lines = text.split(/\r?\n/), id = (lineOf(text, /mods for Application (0100[0-9a-f]{12})/i) || lineOf(text, /title: (0100[0-9a-f]{12})/i)).toLowerCase();
   if (!id) return null;
-  const bad = lines.map((l, i) => [l, i]).filter(([l]) => /\|E\||Unhandled exception|Exception:/.test(l));
+  const bad = lines.map((l, i) => [l, i]).filter(([l]) => /\|E\||Unhandled exception|Exception:/.test(l) && !NOISE.test(l));
   let hit = null;
   for (const [l] of bad) hit = CAUSES.findIndex(([re]) => re.test(l)) === -1 ? hit : CAUSES.findIndex(([re]) => re.test(l)); // the last one counts
-  const last = bad.at(-1)?.[1] ?? -1;
+  while (lines.length && !lines.at(-1).trim()) lines.pop();
+  // The last error and the real end of the log. Those can be far apart.
+  const last = bad.at(-1)?.[1] ?? -1, tail = Math.max(0, lines.length - 40);
   return { id, cause: hit ?? -1, version: lineOf(text, /Ryujinx Version: (.*)/), system: lineOf(text, /Operating System: (.*)/), ram: lineOf(text, /RAM: (.*)/), gpu: lineOf(text, /PrintGpuInformation: (.*)/), firmware: lineOf(text, /Firmware Version: (.*)/),
     update: fileName(lineOf(text, /Loading update NCA from '(.*)'/)), dlc: (text.match(/Found AddOnContent/g) ?? []).length, mods: [...new Set([...text.matchAll(/Found enabled mod '(.*?)'/g)].map((m) => m[1]))],
-    played: lines.findLast((l) => /^\d\d:\d\d:\d\d/.test(l))?.slice(0, 8) ?? "", errors: [...new Set(bad.map(([l]) => l.slice(0, 300)))].slice(-12), end: lines.slice(Math.max(0, last >= 0 ? last - 5 : lines.length - 20), last >= 0 ? last + 35 : undefined).map((l) => l.slice(0, 300)).slice(-45) };
+    played: lines.findLast((l) => /^\d\d:\d\d:\d\d/.test(l))?.slice(0, 8) ?? "", errors: [...new Set(bad.map(([l]) => l.slice(0, 300)))].slice(-12), around: last >= 0 && last < tail ? lines.slice(Math.max(0, last - 5), Math.min(last + 20, tail)).map((l) => l.slice(0, 300)) : [], end: lines.slice(tail).map((l) => l.slice(0, 300)) };
 }
 const REPORTS = "OpenClient/reports";
 async function loadReports() {
   const logs = (await list("logs", "")).filter((f) => !f.dir && f.name.endsWith(".log")).sort((a, b) => b.time - a.time), path = `${REPORTS}/${s.local.me}.json`;
-  if (logs[0] && !s.info.running && s.local.log !== `${logs[0].name}.${logs[0].size}`) {
+  const seen = logs[0] && `2.${logs[0].name}.${logs[0].size}`; // another number in front makes every computer read its log again
+  if (seen && !s.info.running && s.local.log !== seen) {
     // The newest one can be from opening Ryubing without a game.
     for (const f of logs.slice(0, 3)) {
       const x = readLog(await call("fs.readText", { root: "logs", path: f.name, tail: 1000000 }).catch(() => ""));
-      if (x) { await call("fs.writeText", { root: "user", path, text: JSON.stringify({ os: s.info.os, deck: isDeck(), time: f.time, ...x }) }); break; }
+      if (!x) continue;
+      const own = await read("user", gameFile(x.id)), e = s.info.ended, ended = e && Math.abs(e.time - f.time) < 180 ? e : null;
+      const now = { time: f.time, played: x.played, how: ended?.how, signal: ended?.signal ?? ended?.code ?? undefined, lowest: ended?.lowest };
+      const runs = [now, ...(parse(await read("user", path))?.runs ?? []).filter((r) => r.time !== f.time)].slice(0, 8);
+      const settings = Object.fromEntries(TELLING.map((k) => [k, getSetting(own || s.config, k)]).filter(([, v]) => v !== undefined));
+      await call("fs.writeText", { root: "user", path, text: JSON.stringify({ os: s.info.os, deck: isDeck(), ...now, ...x, settings, ownSettings: !!own, runs }) });
+      break;
     }
-    s.local.log = `${logs[0].name}.${logs[0].size}`; await saveLocal();
+    s.local.log = seen; await saveLocal();
   }
   s.reports = [];
   for (const f of await list("user", REPORTS)) { const x = f.name.endsWith(".json") ? parse(await read("user", `${REPORTS}/${f.name}`)) : null; if (x?.id) s.reports.push({ ...x, mine: f.name === `${s.local.me}.json` }); }
@@ -1015,11 +1036,11 @@ function reportBlocks(g) {
   if (!l.length) return [...out, T("Nothing yet. After you play it, this says what went wrong, if something did.")];
   for (const r of l) {
     const c = CAUSES[r.cause], who = r.mine ? "Here" : `On your ${deviceName(r)}`;
-    out.push(T(`${who}, ${date(r.time)}. It ran for ${r.played}. ${c ? `${c[1]} ${c[2]}` : r.errors.length ? "Ryubing wrote down errors, but none that this module knows." : "Ryubing wrote down no error. Did you close it yourself? Then all is well. Did it stop suddenly? Then the system or the graphics driver stopped it, mostly because the memory was full. Use the settings of part 3."}`),
-      T([r.update ? `Update: ${r.update}` : "Without an update", `${r.dlc} DLC`, r.mods.length ? `mods: ${r.mods.join(", ")}` : "no mods", `firmware ${r.firmware || "unknown"}`, `Ryubing ${r.version}`, r.ram && `memory: ${r.ram}`].filter(Boolean).join(" · ")));
-    if (r.errors.length || r.mine) logs.push(T(`The end of the log ${r.mine ? "here" : `on your ${deviceName(r)}`}:`), { type: "log", text: r.end.join("\n") });
+    out.push(T(`${who}, ${date(r.time)}. It ran for ${r.played}. ${c ? `${c[1]} ${c[2]}` : HOW[r.how] ? HOW[r.how][0] : r.errors.length ? "Ryubing wrote down errors, but none that this module knows." : "Ryubing wrote down no error. Did you close it yourself? Then all is well. Did it stop suddenly? Then it crashed too fast to write down why, or the system stopped it."}`),
+      T([r.update ? `Update: ${r.update}` : "Without an update", `${r.dlc} DLC`, r.mods.length ? `mods: ${r.mods.join(", ")}` : "no mods", `firmware ${r.firmware || "unknown"}`, `Ryubing ${r.version}`, r.ram && `memory: ${r.ram}`, r.lowest && `lowest free memory: ${r.lowest} MB`, r.signal && `end code ${r.signal}`].filter(Boolean).join(" · ")));
+    if (r.errors.length || r.mine) logs.push(T(`The end of the log ${r.mine ? "here" : `on your ${deviceName(r)}`}:`), { type: "log", text: [...(r.around?.length ? [...r.around, "..."] : []), ...r.end].join("\n") });
   }
-  const c = l[0].mine ? CAUSES[l[0].cause]?.[3] ?? ["cpu", "shader", "memory"] : [];
+  const c = l[0].mine ? CAUSES[l[0].cause]?.[3] ?? HOW[l[0].how]?.[1] ?? ["cpu", "shader", "memory"] : [];
   if (s.info.running || !c.length) return [...out, ...logs];
   out.push({ type: "heading", text: "Things to try, one at a time" });
   if (g.cache?.includes("cpu")) out.push(B("clear:cpu", "Clear the processor cache of this game"));
