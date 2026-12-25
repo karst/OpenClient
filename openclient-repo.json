@@ -1130,7 +1130,8 @@
           }
         },
         "no_steam_layer": true,
-        "only_steam_pad": true
+        "only_steam_pad": true,
+        "through_steam": true
       },
       "backup": {
         "skip_app_folder": true,
