@@ -286,6 +286,9 @@ pub struct DataDef {
     pub args_last: bool,
     /// Options that make a game fill the screen, for when you play from Steam's Big Picture or Gaming Mode.
     pub fullscreen: Vec<String>,
+    /// On Linux Steam puts its own layer between a game and the graphics chip, for its menu. Since December 2026 some
+    /// programs crash in there. True: this app starts without it. In Gaming Mode Steam's menu doesn't need it.
+    pub no_steam_layer: bool,
     pub find: Vec<FindDef>,
 }
 

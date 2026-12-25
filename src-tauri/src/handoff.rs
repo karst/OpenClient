@@ -98,6 +98,16 @@ impl Playing {
             Playing::Steams { log, over, .. } => File::open(log).map(|f| Box::new(Tail(f, over.clone())) as Box<dyn Read + Send>).into_iter().collect(),
         }
     }
+    /// After it ended: the number and signal that the system gives. Steam doesn't tell us for its own.
+    pub fn status(&mut self) -> (Option<i32>, Option<i32>) {
+        let Playing::Ours(c) = self else { return (None, None) };
+        let Ok(Some(s)) = c.try_wait() else { return (None, None) };
+        #[cfg(unix)]
+        let signal = std::os::unix::process::ExitStatusExt::signal(&s);
+        #[cfg(not(unix))]
+        let signal = None;
+        (s.code(), signal)
+    }
     /// None: still open. Otherwise if it ended well.
     pub fn ended(&mut self) -> Option<bool> {
         match self {

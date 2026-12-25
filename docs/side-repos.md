@@ -49,6 +49,8 @@ Does the app take a file to open, with options only after it? Then add `"args_la
 
 Does it have an option to fill the screen? Put it in `"fullscreen"`, like `"fullscreen": ["-f"]`. It's only used when you play from Steam's Big Picture or on a Steam Deck in Gaming Mode.
 
+Does the app crash on Linux when Steam starts it? Then try `"no_steam_layer": true`. The app then starts without Steam's own graphics layer.
+
 Does it need the files of another game? Then `data.find` fills in where they are, before the app starts. It looks in all Steam folders, in GOG's games and in `folders`, and never changes what's already filled in:
 
 ```json

@@ -29,6 +29,7 @@ mod shortcuts;
 mod sounds;
 mod layouts;
 mod overlay;
+mod ended;
 mod handoff;
 mod steam;
 mod swap;
@@ -92,6 +93,8 @@ struct Core {
     sync_step: Mutex<Value>,
     /// Steam started OpenClient just for this app, so close when it's done.
     quit_after: Mutex<Option<String>>,
+    /// How each app ended the last time, for modules. See ended.rs.
+    ends: Mutex<std::collections::HashMap<String, Value>>,
     /// Your Google Drive, if you signed in.
     drive: Arc<drive::Drive>,
     sounds: sounds::Sounds,
@@ -550,7 +553,7 @@ impl Core {
         let (me, id, t) = (self.clone(), id.to_string(), Instant::now());
         std::thread::spawn(move || {
             // Count the seconds, and save them every minute so that a crash or power cut costs you little.
-            let (mut unsaved, mut tick) = (0f64, Instant::now());
+            let (mut unsaved, mut tick, mut watch) = (0f64, Instant::now(), ended::Watch::new());
             let save = |unsaved: &mut f64| {
                 let whole = unsaved.floor();
                 if whole >= 1.0 { if let Some(t) = &tile { let _ = me.db.edit(t, |b| *b.playtime.entry(me.device.clone()).or_default() += whole as u64); } }
@@ -559,6 +562,7 @@ impl Core {
             let ok = loop {
                 if let Some(ok) = child.ended() { break ok }
                 std::thread::sleep(Duration::from_millis(500));
+                watch.look();
                 // A long gap means the computer was asleep. That isn't playing.
                 let gap = tick.elapsed().as_secs_f64();
                 tick = Instant::now();
@@ -567,12 +571,15 @@ impl Core {
             };
             unsaved += tick.elapsed().as_secs_f64().min(1.0);
             save(&mut unsaved);
+            let secs = t.elapsed().as_secs();
+            let (code, signal) = child.status();
+            let end = watch.result(code, signal, secs);
+            me.log(&id, ended::in_words(&end));
+            me.ends.lock().unwrap().insert(id.clone(), end);
             me.running.lock().unwrap().remove(&id);
             if let Some(t) = &tile { me.running.lock().unwrap().remove(t); }
             overlay::game(!me.running.lock().unwrap().is_empty());
             if layout { me.free_layout(); }
-            let secs = t.elapsed().as_secs();
-            me.log(&id, format!("Closed after {secs} s{}", if ok { "" } else { " with an error" }));
             let _ = me.app.emit("ended", json!({ "id": id, "name": b.name, "failed": !ok && secs < 20, "canRollback": b.can_go_back() }));
             me.changed();
             let quit = me.quit_after.lock().unwrap().take_if(|q| *q == id).is_some();
@@ -1280,7 +1287,7 @@ async fn module_rpc(c: St<'_>, id: String, method: String, params: Value) -> R<V
         rpc::Reply::Value(v) => Ok(v),
         rpc::Reply::Fetch(url, body) => c.module_fetch(&b, m, &url, body.as_ref()).await,
         rpc::Reply::ImageUrl(url) => c.module_image(m, &url).await,
-        rpc::Reply::Info => Ok(json!({ "os": OS, "running": c.running.lock().unwrap().contains(&id), "installed": b.installed.is_some(), "installing": b.installed.is_none() && c.busy.lock().unwrap().contains(&id), "backup": c.backup_folder().is_some() && !b.no_backup, "packs": true, "copy": true, "controller": gamepad::there() })),
+        rpc::Reply::Info => Ok(json!({ "os": OS, "running": c.running.lock().unwrap().contains(&id), "installed": b.installed.is_some(), "installing": b.installed.is_none() && c.busy.lock().unwrap().contains(&id), "backup": c.backup_folder().is_some() && !b.no_backup, "packs": true, "copy": true, "ended": c.ends.lock().unwrap().get(&id), "controller": gamepad::there() })),
         rpc::Reply::Secrets => {
             let have = c.module_keys.lock().unwrap();
             Ok(json!(m.def.secrets.keys().map(|n| (n.clone(), have.contains_key(&Core::secret_id(&b, n)))).collect::<HashMap<_, _>>()))
@@ -1809,7 +1816,7 @@ pub fn run() {
             let core = Arc::new(Core {
                 drive: Arc::new(drive::Drive::new(http.clone(), &data)), http,
                 app: h.clone(), db, device,
-                sounds: sounds::Sounds::start(), custom_sounds: Default::default(), app_update: Default::default(), syncing: Default::default(), sync_step: Mutex::new(json!(false)), quit_after: Default::default(),
+                sounds: sounds::Sounds::start(), custom_sounds: Default::default(), app_update: Default::default(), syncing: Default::default(), sync_step: Mutex::new(json!(false)), quit_after: Default::default(), ends: Default::default(),
                 data, usual, keys: Default::default(), module_keys: Default::default(), old: Default::default(), copying: Default::default(), copy_turn: Default::default(), changes: Default::default(), busy: Default::default(), running: Default::default(),
                 offers: Default::default(), checking: Default::default(), wake: Default::default(),
             });

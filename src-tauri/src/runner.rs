@@ -104,6 +104,9 @@ pub fn launch(b: &AppBox, dir: &Path, extra_args: &[String]) -> R<Child> { start
 
 pub fn start(b: &AppBox, mut c: Command) -> R<Child> { c.spawn().map_err(|e| format!("Couldn't start {}: {e}", b.name)) }
 
+/// Steam's own switch. See https://github.com/ValveSoftware/steam-for-linux/issues/13921
+const STEAM_LAYER: &str = "DISABLE_VK_LAYER_VALVE_steam_overlay_1";
+
 /// How to start an app: which program, with which options, and where it keeps its files.
 pub fn command(b: &AppBox, dir: &Path, extra_args: &[String]) -> R<Command> {
     let inst = b.installed.as_ref().ok_or("This app isn't installed yet.")?;
@@ -152,10 +155,13 @@ pub fn command(b: &AppBox, dir: &Path, extra_args: &[String]) -> R<Command> {
     if b.is_contained() {
         cmd.envs(b.data.env.iter().map(|(k, v)| (k, fill(v))));
         // No instructions from a side repo? Then try the ways that most apps listen to.
-        if b.data == (DataDef { fullscreen: b.data.fullscreen.clone(), ..Default::default() }) { for (k, v) in own_folders(OS, runner, &data) { let _ = fs::create_dir_all(&v); cmd.env(k, v); } }
+        if b.data == (DataDef { fullscreen: b.data.fullscreen.clone(), no_steam_layer: b.data.no_steam_layer, ..Default::default() }) { for (k, v) in own_folders(OS, runner, &data) { let _ = fs::create_dir_all(&v); cmd.env(k, v); } }
     }
+    if OS == "linux" && b.data.no_steam_layer { cmd.env(STEAM_LAYER, "1"); }
     let args = shell_words::split(&b.settings.args).map_err(|_| "The launch arguments have an unclosed quote.".to_string())?;
     cmd.args(args.iter().map(|a| fill(a))).envs(&b.settings.env);
+    // Your own choice in Settings > Environment variables goes first. 0 = do load it.
+    if b.settings.env.get(STEAM_LAYER).is_some_and(|v| v.trim() == "0") { cmd.env_remove(STEAM_LAYER); }
     // Some apps, like OpenRCT2, only accept options after the file they should open.
     if !b.data.args_last { cmd.args(extra_args); } else { cmd.args(&own); }
     let cwd = if b.settings.cwd.trim().is_empty() {
