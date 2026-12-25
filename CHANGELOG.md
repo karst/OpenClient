@@ -5,6 +5,7 @@ Changed something that people notice? Add a line under today's date (year-month-
 
 ## 2026-12-25
 
+- Windows: Steam can start a game for you, also when you opened OpenClient without Steam. A controller then works as a controller, and not as a keyboard. PokeV-Recomp uses it.
 - Windows: an app can get a shorter folder for its files, because Windows can't handle very long paths. PokeV-Recomp needed that.
 - Linux: OpenClient finds back what a module started before you closed OpenClient, and can stop it.
 - A progress bar, with the time that's left, while a program does a long job for a module.

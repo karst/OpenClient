@@ -245,7 +245,7 @@ fn config() -> Option<PathBuf> {
 pub fn found() -> bool { config().is_some() }
 
 /// The file that Steam should start.
-fn program() -> R<PathBuf> {
+pub fn program() -> R<PathBuf> {
     // An AppImage runs from a temporary folder, so we need the file itself.
     let exe = std::env::var_os("APPIMAGE").map(PathBuf::from).map_or_else(std::env::current_exe, Ok).map_err(|e| format!("Can't find OpenClient's own file: {e}"))?;
     if exe.components().any(|c| c.as_os_str() == "AppTranslocation") { return Err("Move OpenClient to your Applications folder first, and start it from there.".into()) }

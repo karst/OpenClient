@@ -55,6 +55,8 @@ Does the app crash on Linux when Steam starts it? Then try `"no_steam_layer": tr
 
 Do your presses still go to the app on a Steam Deck while Steam's menu is open? Then it reads the buttons around Steam. With `"only_steam_pad": true` it only sees the controller that Steam makes. This works for apps that use SDL for controllers.
 
+Does a controller act like a keyboard on Windows? That's Steam, when you opened OpenClient without it. With `"through_steam": true` Steam starts the app. That works if the app or OpenClient itself is in Steam's library, and Steam is open.
+
 Does it need the files of another game? Then `data.find` fills in where they are, before the app starts. It looks in all Steam folders, in GOG's games and in `folders`, and never changes what's already filled in:
 
 ```json

@@ -27,6 +27,9 @@ fn parse(data: &[u8]) -> Vec<Entry> {
 /// Does this entry start OpenClient for exactly this app?
 fn plays(e: &Entry, id: &str) -> bool { format!("{} {}", e.exe, e.options).split(['"', ' ']).filter(|w| !w.is_empty()).collect::<Vec<_>>().windows(2).any(|w| w == ["--play", id]) }
 
+/// The entry that opens OpenClient itself.
+fn ours(all: &[Entry], exe: &Path) -> Option<u32> { all.iter().find(|e| e.id != 0 && !e.options.contains("--") && e.exe.trim_matches('"').eq_ignore_ascii_case(&exe.to_string_lossy())).map(|e| e.id) }
+
 /// The link that starts an entry. For a game that you added yourself, Steam uses a longer number there.
 fn start_link(id: u32) -> String { format!("steam://rungameid/{}", (id as u64) << 32 | 0x0200_0000) }
 
@@ -219,7 +222,10 @@ impl Core {
         // With "quit_after", Steam already started us for this one game.
         if !handoff::possible() || !running() || self.quit_after.lock().unwrap().is_some() || self.steam_is_behind() { return Ok(None) }
         let all = entries();
-        let Some((id, entry)) = tile.into_iter().chain([app.id.as_str()]).find_map(|id| all.iter().find(|e| e.id != 0 && plays(e, id)).map(|e| (id, e.id))) else { return Ok(None) };
+        let own = tile.into_iter().chain([app.id.as_str()]).find_map(|id| all.iter().find(|e| e.id != 0 && plays(e, id)).map(|e| (id, e.id)));
+        // Opened from Windows: only for apps that ask for it. No entry of its own? Then OpenClient's will do.
+        let found = if crate::overlay::by_steam() { own } else if app.data.through_steam { own.or_else(|| ours(&all, &steam::program().ok()?).map(|e| (handoff::OURS, e))) } else { None };
+        let Some((id, entry)) = found else { return Ok(None) };
         let p = handoff::through_steam(&self.usual, id, c, || ask(&start_link(entry)))?;
         self.log(&app.id, if p.is_some() { "Steam started it as its own game" } else { "Steam didn't start it, so OpenClient does" });
         Ok(p)
@@ -289,6 +295,9 @@ mod tests {
         assert_eq!(pick(&all, "z", Some(Path::new("/x/dolphin")), "?"), Some(4_000_000_001));
         assert_eq!(pick(&all, "z", None, "dolphin "), Some(4_000_000_001));
         assert_eq!(pick(&all, "z", None, "Nope"), None);
+        let exe = Path::new("/home/deck/openclient.appimage");
+        assert_eq!(ours(&all, exe), None, "those start one game");
+        assert_eq!(ours(&parse(&file(&[(7, "Launcher", "\"/home/deck/OpenClient.AppImage\"", "")])), exe), Some(7));
         assert_eq!(start_link(0x8000_0001), "steam://rungameid/9223372041183297536");
         assert!(parse(b"").is_empty() && parse(b"\x00shortcuts\x00\x00").is_empty() && parse(&file(&[(1, "a", "b", "c")])[..30]).is_empty());
     }

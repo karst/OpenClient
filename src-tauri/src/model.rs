@@ -296,6 +296,9 @@ pub struct DataDef {
     /// On a Steam Deck a program can read the buttons directly, around Steam. Then your presses still go to the game while
     /// Steam's menu is open. True: when you play through Steam, this app only sees the controller that Steam makes.
     pub only_steam_pad: bool,
+    /// On Windows Steam turns a controller into a keyboard, until it starts a game itself. True: Steam starts this app,
+    /// also when you opened OpenClient without Steam. That needs OpenClient or the app in Steam's library.
+    pub through_steam: bool,
     pub find: Vec<FindDef>,
 }
 

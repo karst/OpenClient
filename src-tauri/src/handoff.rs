@@ -23,7 +23,9 @@ const FRESH: Duration = Duration::from_secs(120);
 static GAVE_UP: AtomicBool = AtomicBool::new(false);
 
 fn testing() -> bool { cfg!(debug_assertions) && std::env::var_os("OPENCLIENT_TEST_HANDOFF").is_some() }
-pub fn possible() -> bool { (cfg!(windows) && crate::overlay::by_steam() || testing()) && !GAVE_UP.load(Ordering::Relaxed) }
+pub fn possible() -> bool { (cfg!(windows) || testing()) && !GAVE_UP.load(Ordering::Relaxed) }
+/// The ticket for a game without its own entry. Then Steam starts the entry of OpenClient, which has no "--play".
+pub const OURS: &str = "_openclient";
 
 #[derive(Serialize, Deserialize)]
 struct Ticket { program: String, args: Vec<String>, env: BTreeMap<String, Option<String>>, dir: Option<String> }
@@ -63,13 +65,17 @@ impl Desk {
 pub fn helper() -> Option<i32> {
     if !cfg!(windows) && !testing() { return None }
     let args: Vec<String> = std::env::args().collect();
-    let id = args.iter().position(|a| a == "--play").and_then(|i| args.get(i + 1)).filter(|id| crate::sync::safe(id))?;
+    let id = ticket_for(&args)?;
     let test = if cfg!(debug_assertions) { std::env::var_os("OPENCLIENT_DATA").map(PathBuf::from) } else { None };
     serve(&Desk::new(&test.or_else(|| dirs::data_dir().map(|d| d.join("openclient")))?, id))
 }
 
+fn ticket_for(args: &[String]) -> Option<&str> {
+    match args.iter().position(|a| a == "--play") { Some(i) => args.get(i + 1).map(String::as_str).filter(|id| crate::sync::safe(id)), None => Some(OURS) }
+}
+
 fn serve(desk: &Desk) -> Option<i32> {
-    if desk.fresh("gone") { let _ = fs::remove_file(desk.file("gone")); return Some(0) } // too late, the game is already open
+    if desk.fresh("gone") && (desk.1 != OURS || crate::overlay::by_steam()) { let _ = fs::remove_file(desk.file("gone")); return Some(0) } // too late, the game is already open
     if !desk.fresh("json") { return None } // you chose the game in Steam itself
     // Only one can win this: we take the ticket, or the other OpenClient takes it back.
     fs::rename(desk.file("json"), desk.file("taken")).ok()?;
@@ -210,6 +216,14 @@ mod tests {
         assert_eq!(read.join().unwrap().trim(), "me hello");
         assert_eq!(helper.unwrap().join().unwrap(), Some(1));
         assert_eq!(serve(&desk), None, "a ticket works only once");
+    }
+
+    #[test]
+    fn finds_the_right_ticket() {
+        let f = |a: &[&str]| ticket_for(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>()).map(str::to_string);
+        assert_eq!(f(&["OpenClient.exe"]).as_deref(), Some(OURS));
+        assert_eq!(f(&["OpenClient.exe", "--play", "a--b"]).as_deref(), Some("a--b"));
+        assert_eq!((f(&["OpenClient.exe", "--play"]), f(&["OpenClient.exe", "--play", "../x"])), (None, None));
     }
 
     #[test]

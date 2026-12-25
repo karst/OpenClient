@@ -610,7 +610,9 @@ impl Core {
             let args = if fill { with_fullscreen(&b.data, extra) } else { extra.to_vec() };
             let mut command = runner::command(&b, &self.dir(id).current(), &args)?;
             if OS == "linux" { command.env(family::MARK, &mark); let _ = self.db.set_setting(&format!("mark:{id}"), &mark); }
-            if let Some(p) = self.through_steam(&b, tile.as_deref(), &command)? { return Ok((b, p, fill)) }
+            // A job, like making a game, has no window and needs no controller. And we want to know how it ended.
+            let job = self.jobs.lock().unwrap().contains_key(id);
+            if let Some(p) = if job { None } else { self.through_steam(&b, tile.as_deref(), &command)? } { return Ok((b, p, fill)) }
             layout = self.use_layout(&b, tile.as_deref());
             runner::start(&b, command).map(|c| (b, handoff::Playing::Ours(c), fill))
         });
