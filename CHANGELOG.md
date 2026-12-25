@@ -5,6 +5,7 @@ Changed something that people notice? Add a line under today's date (year-month-
 
 ## 2026-12-25
 
+- A progress bar, with the time that's left, while a program does a long job for a module.
 - New: a Folders tab for every app. It shows where the program, saves, games and mods are, and opens them in Explorer or your file manager.
 - The Launch button can go through a module, for an app that first needs something from it.
 - Two modules can share files, like the save of a game that both can play.

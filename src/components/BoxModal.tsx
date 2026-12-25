@@ -86,6 +86,7 @@ export function BoxModal({ box, start, onClose }: { box: Box; start: string; onC
   const primary: { label: string; kind: "main" | "play" | ""; run?: () => void } =
     box.busy ? { label: p?.stage ? `${p.stage}${p.stage === "Downloading" ? ` ${pct}%` : "..."}` : "Working...", kind: "" }
     : box.starting ? { label: "Starting...", kind: "" }
+    : box.running && p?.stage ? { label: "Working...", kind: "" }
     : box.running ? (data!.canResume ? { label: "Resume", kind: "play", run: () => attempt(api.resume(box.id)) } : { label: "Running", kind: "" })
     : starting ? { label: box.installed || box.shortcut ? "Starting..." : "Checking...", kind: "" }
     : box.shortcut ? (parent?.installed ? { label: "Launch", kind: "play", run: () => launch(false) } : parent?.busy ? { label: `Installing ${parent.name}...`, kind: "" } : { label: `Install ${parent?.name ?? "its app"}`, kind: "main", run: () => { if (parent) set({ install: parent.id }); } })

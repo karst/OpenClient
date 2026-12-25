@@ -110,6 +110,8 @@ struct Core {
     ends: Mutex<std::collections::HashMap<String, Value>>,
     /// Goes up when another app changed a folder that this one shares. Then its module looks again.
     touched: Mutex<std::collections::HashMap<String, u64>>,
+    /// Apps that a module starts to do a job, and not to play. They tell how far they are, see `how_far`.
+    jobs: Mutex<HashSet<String>>,
     /// Your Google Drive, if you signed in.
     drive: Arc<drive::Drive>,
     sounds: sounds::Sounds,
@@ -621,11 +623,15 @@ impl Core {
 
         // The last lines, for a module that wants to tell why it stopped.
         let last = Arc::new(Mutex::new(std::collections::VecDeque::<String>::new()));
+        let job = self.jobs.lock().unwrap().remove(id);
         for out in child.output() {
             let (me, id, last) = (self.clone(), id.to_string(), last.clone());
             std::thread::spawn(move || for line in BufReader::new(out).split(b'\n').map_while(Result::ok) {
                 let line = String::from_utf8_lossy(&line).chars().take(500).collect::<String>();
                 { let mut l = last.lock().unwrap(); l.push_back(line.clone()); if l.len() > 20 { l.pop_front(); } }
+                if let Some((share, what)) = how_far(&line).filter(|_| job) {
+                    let _ = me.app.emit("progress", json!({ "id": id, "stage": what, "done": share, "total": 1000, "share": true }));
+                }
                 me.log(&id, line);
             });
         }
@@ -642,7 +648,9 @@ impl Core {
                 if whole >= 1.0 { if let Some(t) = &tile { let _ = me.db.edit(t, |b| *b.playtime.entry(me.device.clone()).or_default() += whole as u64); } }
                 if whole >= 1.0 && me.db.edit(&id, |b| *b.playtime.entry(me.device.clone()).or_default() += whole as u64).is_ok() { *unsaved -= whole; }
             };
-            let mut up = false;
+            // A job has no window, so there's nothing to wait for.
+            let mut up = job;
+            if job { me.begun(&id, tile.as_deref()); }
             let ok = loop {
                 if let Some(ok) = child.ended() { break ok }
                 std::thread::sleep(Duration::from_millis(500));
@@ -657,10 +665,10 @@ impl Core {
                 // A long gap means the computer was asleep. That isn't playing.
                 let gap = tick.elapsed().as_secs_f64();
                 tick = Instant::now();
-                if gap < 10.0 { unsaved += gap; }
+                if gap < 10.0 && !job { unsaved += gap; } // a job isn't playing either
                 if unsaved >= 60.0 { save(&mut unsaved); }
             };
-            unsaved += tick.elapsed().as_secs_f64().min(1.0);
+            if !job { unsaved += tick.elapsed().as_secs_f64().min(1.0); }
             save(&mut unsaved);
             let secs = t.elapsed().as_secs();
             let (code, signal) = child.status();
@@ -668,6 +676,7 @@ impl Core {
             end["steamPad"] = json!(steam_pad);
             std::thread::sleep(Duration::from_millis(100)); // its last words may still be on their way
             end["last"] = json!(*last.lock().unwrap());
+            if job { let _ = me.app.emit("progress", json!({ "id": id, "stage": "", "done": 0, "total": 0 })); }
             let forced = me.games_open.lock().unwrap().remove(&id).is_some_and(|g| g.1);
             if forced { end["how"] = json!("stopped"); }
             me.log(&id, if forced { format!("You forced it to close after {secs} s") } else { ended::in_words(&end) });
@@ -1437,7 +1446,7 @@ async fn module_rpc(c: St<'_>, id: String, method: String, params: Value) -> R<V
         rpc::Reply::Value(v) => Ok(v),
         rpc::Reply::Fetch(url, body) => c.module_fetch(&b, m, &url, body.as_ref()).await,
         rpc::Reply::ImageUrl(url) => c.module_image(m, &url).await,
-        rpc::Reply::Info => Ok(json!({ "os": OS, "running": c.running.lock().unwrap().contains(&id), "installed": b.installed.is_some(), "installing": b.installed.is_none() && c.busy.lock().unwrap().contains(&id), "backup": c.backup_folder().is_some() && !b.no_backup, "packs": true, "copy": true, "partners": b.module.iter().flat_map(|m| rpc::partners(&m.def, false)).map(|n| {
+        rpc::Reply::Info => Ok(json!({ "os": OS, "running": c.running.lock().unwrap().contains(&id), "installed": b.installed.is_some(), "installing": b.installed.is_none() && c.busy.lock().unwrap().contains(&id), "backup": c.backup_folder().is_some() && !b.no_backup, "packs": true, "copy": true, "progress": true, "partners": b.module.iter().flat_map(|m| rpc::partners(&m.def, false)).map(|n| {
             let o = c.db.get(&format!("{}--{}", b.repo_id, repos::slug(&n))).ok();
             let running = o.as_ref().is_some_and(|o| c.running.lock().unwrap().contains(&o.id));
             (n, json!({ "here": o.is_some(), "installed": o.is_some_and(|o| o.installed.is_some()), "running": running }))
@@ -1479,7 +1488,10 @@ async fn module_rpc(c: St<'_>, id: String, method: String, params: Value) -> R<V
             if b.installed.is_none() { return Err(format!("Install {} first.", b.name)) }
             if !b.trusted { return Err("untrusted".into()) } // our page then asks you, see ModuleHost.tsx
             c.begin(&id, None)?;
-            c.launch(&id, &args, None).map(|_| json!(true))
+            if params["progress"] == true { c.jobs.lock().unwrap().insert(id.clone()); }
+            let started = c.launch(&id, &args, None);
+            c.jobs.lock().unwrap().remove(&id);
+            started.map(|_| json!(true))
         }
         rpc::Reply::Pin { id, shortcut } => c.pin(&b, &id, shortcut),
         rpc::Reply::Pins => {
@@ -1845,6 +1857,14 @@ fn with_fullscreen(d: &model::DataDef, extra: &[String]) -> Vec<String> {
     if d.args_last { extra.iter().cloned().chain(new).collect() } else { new.chain(extra.iter().cloned()).collect() }
 }
 
+/// "progress 0.25 Building the game..." -> (250, "Building the game"). Several programs use these lines to tell how far they are.
+fn how_far(line: &str) -> Option<(u64, String)> {
+    let (share, what) = line.trim().strip_prefix("progress ")?.split_once(' ')?;
+    let share: f64 = share.parse().ok().filter(|s| (0.0..=1.0).contains(s))?;
+    let what = what.trim().trim_end_matches(['.', '…']).trim();
+    Some(((share * 1000.0).round() as u64, if what.is_empty() { "Working".into() } else { what.chars().take(80).collect() }))
+}
+
 /// "Window in Big Picture" in the settings of an app.
 fn whole_screen(choice: &str, game: bool) -> bool { choice == "fill" || (choice != "leave" && game) }
 
@@ -1972,7 +1992,7 @@ pub fn run() {
             let core = Arc::new(Core {
                 drive: Arc::new(drive::Drive::new(http.clone(), &data)), http,
                 app: h.clone(), db, device,
-                sounds: sounds::Sounds::start(), custom_sounds: Default::default(), app_update: Default::default(), syncing: Default::default(), sync_step: Mutex::new(json!(false)), quit_after: Default::default(), ends: Default::default(), touched: Default::default(),
+                sounds: sounds::Sounds::start(), custom_sounds: Default::default(), app_update: Default::default(), syncing: Default::default(), sync_step: Mutex::new(json!(false)), quit_after: Default::default(), ends: Default::default(), touched: Default::default(), jobs: Default::default(),
                 data, usual, keys: Default::default(), module_keys: Default::default(), old: Default::default(), copying: Default::default(), copy_turn: Default::default(), changes: Default::default(), busy: Default::default(), running: Default::default(), starting: Default::default(), games_open: Default::default(),
                 offers: Default::default(), checking: Default::default(), wake: Default::default(),
             });
@@ -2093,6 +2113,13 @@ mod tests {
         let (x, extra) = (|a: &[&str]| a.iter().map(|a| a.to_string()).collect::<Vec<_>>(), ["-e".to_string(), "a.iso".into()]);
         assert_eq!(with_fullscreen(&super::model::DataDef { fullscreen: x(&["-f"]), ..Default::default() }, &extra), x(&["-f", "-e", "a.iso"]));
         assert_eq!(with_fullscreen(&super::model::DataDef { fullscreen: x(&["-f"]), args_last: true, ..Default::default() }, &extra), x(&["-e", "a.iso", "-f"]));
+    }
+
+    #[test]
+    fn reads_how_far_a_job_is() {
+        assert_eq!(super::how_far("progress 0.25 Building game code...").unwrap(), (250, "Building game code".to_string()));
+        assert_eq!(super::how_far("progress 1 Ready").unwrap().0, 1000);
+        for no in ["progress 1.5 x", "progress NaN x", "progress soon x", "in progress 0.5 x", "progress 0.5", ""] { assert!(super::how_far(no).is_none(), "{no}"); }
     }
 
     #[test]

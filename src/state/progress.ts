@@ -3,6 +3,8 @@ export type Progress = {
   stage: string; done: number; total: number;
   /** What it's working on right now, like the name of a file. */
   note?: string;
+  /** `done` is just a part of `total`, and not a number of bytes. */
+  share?: boolean;
   /** When this stage began, and how much was already done then. That's how we know the speed. */
   since?: number; from?: number;
 };
@@ -28,8 +30,9 @@ function time(s: number) {
 export function describe(p: Progress, now: number): string[] {
   if (!p.total) return [];
   const out = [`${size(p.done)} of ${size(p.total)}`, `${Math.floor((p.done / p.total) * 100)}%`];
+  if (p.share) out.shift();
   const seconds = (now - (p.since ?? now)) / 1000, speed = (p.done - (p.from ?? 0)) / seconds;
   // The first moments say little about the rest.
-  if (seconds >= 3 && speed > 0 && p.done < p.total) out.push(`${size(speed)} per second`, time((p.total - p.done) / speed));
+  if (seconds >= (p.share ? 20 : 3) && speed > 0 && p.done < p.total) out.push(...(p.share ? [] : [`${size(speed)} per second`]), time((p.total - p.done) / speed));
   return out;
 }
