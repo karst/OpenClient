@@ -2,6 +2,7 @@
 
 ## 2026-12-25
 
+- Shows its folders in the new Folders tab, like the ones with games and mods.
 - New: this module. It finds your game, update, DLC and mods in Ryubing, and sets up PokeV-Recomp with them.
 - Uses the same save as Ryubing, with one backup for both.
 - Launch sets up your game by itself, with the files from Ryubing.

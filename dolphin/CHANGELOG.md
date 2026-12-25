@@ -2,6 +2,7 @@
 
 ## 2026-12-25
 
+- Shows its folders in the new Folders tab, like the ones with games and mods.
 - New: this changelog.
 - The same controls on all your computers: one set for controllers, and one for mouse and keyboard.
 - Choose if A, B, X and Y go by letter or by place.

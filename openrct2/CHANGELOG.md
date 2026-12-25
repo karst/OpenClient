@@ -2,6 +2,7 @@
 
 ## 2026-12-25
 
+- Shows its folders in the new Folders tab, like the ones with games and mods.
 - New: this changelog.
 
 ## 2026-12-24

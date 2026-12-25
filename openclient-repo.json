@@ -177,6 +177,9 @@
       },
       "module": {
         "entry": "prismlauncher/index.js",
+        "folders": [
+          {"title": "Instances", "root": "instances"}
+        ],
         "permissions": [
           "process:spawn",
           "library:shortcuts",
@@ -361,6 +364,10 @@
       },
       "module": {
         "entry": "openrct2/index.js",
+        "folders": [
+          {"title": "Plugins", "root": "plugins"},
+          {"title": "Parks", "root": "parks"}
+        ],
         "permissions": [
           "process:spawn",
           "fs:plugins_read",
@@ -749,6 +756,13 @@
       },
       "module": {
         "entry": "dolphin/index.js",
+        "folders": [
+          {"title": "Your games", "root": "roms"},
+          {"title": "Mods and textures", "root": "user", "path": "Load"},
+          {"title": "Memory cards", "root": "user", "path": "GC"},
+          {"title": "Wii saves", "root": "user", "path": "Wii/title"},
+          {"title": "Screenshots", "root": "user", "path": "ScreenShots"}
+        ],
         "permissions": [
           "process:spawn",
           "library:shortcuts",
@@ -886,6 +900,13 @@
       },
       "module": {
         "entry": "ryubing/index.js",
+        "folders": [
+          {"title": "Your games", "root": "roms"},
+          {"title": "More games", "root": "roms2"},
+          {"title": "Mods", "root": "user", "path": "mods/contents"},
+          {"title": "Copies of your saves", "root": "user", "path": "OpenClient/saves"},
+          {"title": "Screenshots", "root": "user", "path": "screenshots"}
+        ],
         "permissions": [
           "process:spawn",
           "library:shortcuts",
@@ -1130,6 +1151,14 @@
       },
       "module": {
         "entry": "pokev-recomp/index.js",
+        "folders": [
+          {"title": "Your games", "root": "ryuroms"},
+          {"title": "More games", "root": "ryuroms2"},
+          {"title": "Mods", "root": "user", "path": "mods"},
+          {"title": "Saves", "root": "user", "path": "save"},
+          {"title": "Screenshots", "root": "user", "path": "screenshots"},
+          {"title": "Logs", "root": "user", "path": "logs"}
+        ],
         "launch": "play",
         "permissions": [
           "process:spawn",

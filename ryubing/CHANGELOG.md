@@ -2,6 +2,7 @@
 
 ## 2026-12-25
 
+- Shows its folders in the new Folders tab, like the ones with games and mods.
 - New: this changelog.
 - Now in the normal module list.
 - Steam's controller and the keyboard work right away, also before the first start, and both at the same time. The keyboard uses your own keys.
