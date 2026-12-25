@@ -210,15 +210,25 @@ function isDeck() {
   return a === 800 && b === 1280;
 }
 
+/** On Linux, PokeV-Recomp writes everything in a file of its own, and nothing to us. Only of this last time: it keeps older ones elsewhere. */
+async function ownLog(e) {
+  if (!e) return [];
+  for (const [dir, name] of [["", "lasrecomp.log"], ["logs", "play.log"]]) {
+    const f = (await list("user", dir)).find((x) => x.name === name);
+    if (f && f.time >= e.time - e.secs - 10) return (await read("user", join(dir, name), { tail: 6000 })).split("\n");
+  }
+  return [];
+}
+
 /** The preparing is over. Did it work? */
 async function finish() {
   const g = GAMES.find((x) => x.id === s.local.making), e = s.info.ended;
   delete s.local.making;
   if (s.ready && !e?.code && !e?.signal) { s.local.game = g?.id; s.note = `${g?.name} is ready. Press Play.`; }
   else {
-    const said = (e?.last ?? []).filter((l) => l.trim()).slice(-12).join("\n");
+    const said = [...(e?.last ?? []), ...await ownLog(e)].filter((l) => l.trim()).slice(-14).join("\n");
     // OpenClient forgets how an app ended when it's closed itself. And only build 74 and newer pass on what the app wrote.
-    s.failed = !e ? "cut" : !e.last ? "old" : /prod\.keys not found|not a valid prod\.keys/i.test(said) ? "keys" : "other";
+    s.failed = !e ? "cut" : !e.last && !said ? "old" : /prod\.keys not found|not a valid prod\.keys/i.test(said) ? "keys" : "other";
     s.why = e ? [said, `It stopped after ${e.secs} seconds${e.signal ? `, with signal ${e.signal}` : e.code ? `, with number ${e.code}` : ""}.`].filter(Boolean).join("\n") : "";
   }
   await saveLocal();

@@ -9,3 +9,4 @@
 - Shows why PokeV-Recomp stopped, if setting up doesn't work.
 - Says it when setting up was cut off because OpenClient closed, instead of calling that an error.
 - Shows a progress bar while your game is being made.
+- Linux: reads why PokeV-Recomp stopped from its own log file.
