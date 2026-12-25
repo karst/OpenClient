@@ -223,13 +223,14 @@ async function ownLog(e) {
 
 /** Is PokeV-Recomp still making your game, from before OpenClient restarted? We can't see that program, but its log still grows. */
 async function background() {
+  if (s.info.left === false) return null; // OpenClient looked, and it isn't running anymore
   const all = [...(await list("user", "")).filter((f) => f.name === "lasrecomp.log"), ...(await list("user", "logs/sessions")).map((f) => ({ ...f, dir: "logs/sessions" }))]
     .filter((f) => !f.dir || typeof f.dir === "string").filter((f) => f.time > Date.now() / 1000 - 300 && !(!f.dir && s.info.ended && f.time <= s.info.ended.time + 5)).sort((a, b) => b.time - a.time);
   for (const f of all.slice(0, 4)) {
     const text = await read("user", join(f.dir || "", f.name), { tail: 6000 }), now = text.match(/^progress [\d.]+ .*$/gm)?.at(-1)?.match(/^progress ([\d.]+) (.*?)[.\s]*$/);
     if (now && +now[1] < 1 && !/already being compiled|failed|cancelled|not found|not a valid|refus|wrong-input|no game path/i.test(text)) return { share: +now[1], what: now[2] };
   }
-  return null;
+  return s.info.left ? { share: null, what: "" } : null;
 }
 let looking = false;
 /** Looks every ten seconds, until your game is there. */
@@ -311,7 +312,7 @@ function draw() {
   else if (s.info.os) {
     if (!s.info.installed) home.push(s.info.installing ? T("Installing...") : B("install", "Install PokeV-Recomp"));
     if (s.failed === "busy") home.push({ type: "heading", text: "Still making your game..." }, T("PokeV-Recomp is still busy in the background, from before OpenClient restarted. That's fine. Leave your computer on and awake, and this page says when it's ready."),
-      ...(s.far ? [{ type: "progress", label: `${s.far.what} · ${Math.floor(s.far.share * 100)}%`, value: s.far.share }] : [T("It hasn't said how far it is for a while. Does this stay for more than half an hour? Then restart your computer and press Launch. It goes on where it was.")]));
+      ...(s.far?.share != null ? [{ type: "progress", label: `${s.far.what} · ${Math.floor(s.far.share * 100)}%`, value: s.far.share }] : [T("It hasn't said how far it is for a while. Does this stay for more than half an hour? Then restart your computer and press Launch. It goes on where it was.")]), ...(s.info.left ? [B("again", "Stop it and start again"), T("Is it stuck? The parts that are done stay, so it goes on where it was.")] : []));
     else if (s.failed) home.push({ type: "heading", text: s.failed === "cut" ? "Not finished yet" : s.failed === "keys" ? "Almost there" : "That didn't work" }, T(WHY[s.failed]), ...(s.failed === "keys" && s.found[0] ? [B("where", "Open the folder with my game")] : []), ...(s.why ? [{ type: "log", text: s.why }] : []));
     if (s.ready && s.info.installed) home.push(B("play", "Play"), T("This opens PokeV-Recomp, just like Launch. Press PLAY there. After an update, or with a new mod, it first gets things ready."));
     for (const g of s.both) home.push({ type: "heading", text: `Two different saves of ${g.name}` }, T(`PokeV-Recomp: ${date(g.here)}. Ryubing: ${date(g.there)}. Which one do you want to use in both?`), B(`use:${g.id}:here`, "The one from PokeV-Recomp"), B(`use:${g.id}:there`, "The one from Ryubing"));
@@ -339,6 +340,13 @@ openclient.on("action", ({ id, item, value }) => {
     case "reload": return work("Looking in Ryubing...", load);
     case "setup": return work("Getting everything ready...", async () => { await setUp(name); s.info = await call("system.info"); });
     case "mods": return work("Copying the mods...", async () => { closed(); await bringMods(s.found.find((x) => x.id === name)); await load(); s.note = "The mods are in PokeV-Recomp now."; });
+    case "again": return work("Stopping it...", async () => {
+      await call("process.stopLeft");
+      s.failed = ""; s.far = null; await load();
+      if (s.failed || s.ready) return;
+      const can = s.found.filter((g) => g.update);
+      if (can.length === 1) { await setUp(can[0].id); s.info = await call("system.info"); }
+    });
     case "where": return work("", async () => { const [, root, path] = s.found[0].game.match(/^\{(\w+)\}\/(.*)$/); await call("ui.openFolder", { root, path }); });
     case "play": return work("Getting everything ready...", play);
     case "use": return work("Copying your save...", () => choose(name, more));
