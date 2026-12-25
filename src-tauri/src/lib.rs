@@ -638,14 +638,10 @@ impl Core {
             let secs = t.elapsed().as_secs();
             let (code, signal) = child.status();
             let mut end = watch.result(code, signal, secs);
-<<<<<<< HEAD
+            end["steamPad"] = json!(steam_pad);
             let forced = me.games_open.lock().unwrap().remove(&id).is_some_and(|g| g.1);
             if forced { end["how"] = json!("stopped"); }
             me.log(&id, if forced { format!("You forced it to close after {secs} s") } else { ended::in_words(&end) });
-=======
-            end["steamPad"] = json!(steam_pad);
-            me.log(&id, ended::in_words(&end));
->>>>>>> origin/own-apps
             me.ends.lock().unwrap().insert(id.clone(), end);
             me.running.lock().unwrap().remove(&id);
             if let Some(t) = &tile { me.running.lock().unwrap().remove(t); }
