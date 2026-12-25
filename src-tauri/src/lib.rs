@@ -593,6 +593,8 @@ impl Core {
         }
         self.changed();
         self.log(id, format!("Started {}", b.name));
+        let steam_pad = runner::only_steam_pad(&b);
+        if steam_pad { self.log(id, "It only listens to the controller that Steam makes, so Steam's menu keeps your presses to itself"); }
 
         for out in child.output() {
             let (me, id) = (self.clone(), id.to_string());
@@ -636,9 +638,14 @@ impl Core {
             let secs = t.elapsed().as_secs();
             let (code, signal) = child.status();
             let mut end = watch.result(code, signal, secs);
+<<<<<<< HEAD
             let forced = me.games_open.lock().unwrap().remove(&id).is_some_and(|g| g.1);
             if forced { end["how"] = json!("stopped"); }
             me.log(&id, if forced { format!("You forced it to close after {secs} s") } else { ended::in_words(&end) });
+=======
+            end["steamPad"] = json!(steam_pad);
+            me.log(&id, ended::in_words(&end));
+>>>>>>> origin/own-apps
             me.ends.lock().unwrap().insert(id.clone(), end);
             me.running.lock().unwrap().remove(&id);
             if let Some(t) = &tile { me.running.lock().unwrap().remove(t); }

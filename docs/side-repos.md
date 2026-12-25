@@ -51,6 +51,8 @@ Does it have an option to fill the screen? Put it in `"fullscreen"`, like `"full
 
 Does the app crash on Linux when Steam starts it? Then try `"no_steam_layer": true`. The app then starts without Steam's own graphics layer.
 
+Do your presses still go to the app on a Steam Deck while Steam's menu is open? Then it reads the buttons around Steam. With `"only_steam_pad": true` it only sees the controller that Steam makes. This works for apps that use SDL for controllers.
+
 Does it need the files of another game? Then `data.find` fills in where they are, before the app starts. It looks in all Steam folders, in GOG's games and in `folders`, and never changes what's already filled in:
 
 ```json

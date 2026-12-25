@@ -107,6 +107,19 @@ pub fn start(b: &AppBox, mut c: Command) -> R<Child> { c.spawn().map_err(|e| for
 /// Steam's own switch. See https://github.com/ValveSoftware/steam-for-linux/issues/13921
 const STEAM_LAYER: &str = "DISABLE_VK_LAYER_VALVE_steam_overlay_1";
 
+/// Do we play through Steam, and did Steam make its controller? Without that one, the real buttons have to keep working.
+pub fn only_steam_pad(b: &AppBox) -> bool {
+    OS == "linux" && b.data.only_steam_pad && (crate::overlay::by_steam() || crate::gaming_mode()) && std::fs::read_to_string("/proc/bus/input/devices").is_ok_and(|t| has_steam_pad(&t))
+}
+fn has_steam_pad(devices: &str) -> bool { devices.lines().any(|l| l.contains("Vendor=28de Product=11ff")) }
+/// For SDL, which most games use for controllers: take Steam's controller, and leave the real buttons of the Deck alone.
+/// Steam mostly asks this itself. `ignored` is its own list, and that stays.
+fn pad_env(ignored: Option<String>) -> [(&'static str, String); 3] {
+    let deck = "0x28de/0x1205";
+    let list = match ignored.filter(|l| !l.trim().is_empty()) { Some(l) if l.to_lowercase().contains(deck) => l, Some(l) => format!("{},{deck}", l.trim_end_matches(',')), None => deck.into() };
+    [("SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD", "1".into()), ("SDL_JOYSTICK_HIDAPI_STEAMDECK", "0".into()), ("SDL_GAMECONTROLLER_IGNORE_DEVICES", list)]
+}
+
 /// How to start an app: which program, with which options, and where it keeps its files.
 pub fn command(b: &AppBox, dir: &Path, extra_args: &[String]) -> R<Command> {
     let inst = b.installed.as_ref().ok_or("This app isn't installed yet.")?;
@@ -155,9 +168,10 @@ pub fn command(b: &AppBox, dir: &Path, extra_args: &[String]) -> R<Command> {
     if b.is_contained() {
         cmd.envs(b.data.env.iter().map(|(k, v)| (k, fill(v))));
         // No instructions from a side repo? Then try the ways that most apps listen to.
-        if b.data == (DataDef { fullscreen: b.data.fullscreen.clone(), no_steam_layer: b.data.no_steam_layer, ..Default::default() }) { for (k, v) in own_folders(OS, runner, &data) { let _ = fs::create_dir_all(&v); cmd.env(k, v); } }
+        if b.data == (DataDef { fullscreen: b.data.fullscreen.clone(), no_steam_layer: b.data.no_steam_layer, only_steam_pad: b.data.only_steam_pad, ..Default::default() }) { for (k, v) in own_folders(OS, runner, &data) { let _ = fs::create_dir_all(&v); cmd.env(k, v); } }
     }
     if OS == "linux" && b.data.no_steam_layer { cmd.env(STEAM_LAYER, "1"); }
+    if only_steam_pad(b) { cmd.envs(pad_env(std::env::var("SDL_GAMECONTROLLER_IGNORE_DEVICES").ok())); }
     let args = shell_words::split(&b.settings.args).map_err(|_| "The launch arguments have an unclosed quote.".to_string())?;
     cmd.args(args.iter().map(|a| fill(a))).envs(&b.settings.env);
     // Your own choice in Settings > Environment variables goes first. 0 = do load it.
@@ -224,6 +238,16 @@ pub fn run_in_terminal(script: &Path) -> R<()> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_game_only_sees_the_controller_of_steam() {
+        assert!(has_steam_pad("I: Bus=0003 Vendor=28de Product=11ff Version=0001\nN: Name=\"Microsoft X-Box 360 pad 0\"\n"));
+        assert!(!has_steam_pad("I: Bus=0003 Vendor=28de Product=1205 Version=0111\nN: Name=\"Valve Software Steam Deck Controller\"\n"));
+        let list = |x: Option<&str>| pad_env(x.map(str::to_string))[2].1.clone();
+        assert_eq!(list(None), "0x28de/0x1205");
+        assert_eq!(list(Some("0x045e/0x028e,")), "0x045e/0x028e,0x28de/0x1205");
+        assert_eq!(list(Some("0x28DE/0x1205,0x1/0x2")), "0x28DE/0x1205,0x1/0x2");
+    }
 
     #[test]
     fn finds_your_own_browser_before_the_systems_placeholder() {
