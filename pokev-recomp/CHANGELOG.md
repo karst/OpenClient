@@ -13,3 +13,4 @@
 - Clearer about the one file that you add yourself, with a button that opens the right folder.
 - Shows it when your game is still being made in the background, for example after an update of OpenClient.
 - Only says that your game is ready when it really is.
+- Picks up a game that's still being made every time you open OpenClient, not only the first time.

@@ -224,10 +224,10 @@ async function ownLog(e) {
 /** Is PokeV-Recomp still making your game, from before OpenClient restarted? We can't see that program, but its log still grows. */
 async function background() {
   const all = [...(await list("user", "")).filter((f) => f.name === "lasrecomp.log"), ...(await list("user", "logs/sessions")).map((f) => ({ ...f, dir: "logs/sessions" }))]
-    .filter((f) => !f.dir || typeof f.dir === "string").filter((f) => f.time > Date.now() / 1000 - 300).sort((a, b) => b.time - a.time);
+    .filter((f) => !f.dir || typeof f.dir === "string").filter((f) => f.time > Date.now() / 1000 - 300 && !(!f.dir && s.info.ended && f.time <= s.info.ended.time + 5)).sort((a, b) => b.time - a.time);
   for (const f of all.slice(0, 4)) {
     const text = await read("user", join(f.dir || "", f.name), { tail: 6000 }), now = text.match(/^progress [\d.]+ .*$/gm)?.at(-1)?.match(/^progress ([\d.]+) (.*?)[.\s]*$/);
-    if (now && +now[1] < 1 && !/already being compiled|failed:|cancelled/i.test(text)) return { share: +now[1], what: now[2] };
+    if (now && +now[1] < 1 && !/already being compiled|failed|cancelled|not found|not a valid|refus|wrong-input|no game path/i.test(text)) return { share: +now[1], what: now[2] };
   }
   return null;
 }
@@ -273,6 +273,8 @@ async function load() {
   for (const at of ["extracted", "games/scarlet", "games/violet"]) s.ready ||= (await list("user", `${at}/exefs`)).some((f) => f.name === "main") && (!!s.local.game || (await list("user", at)).some((f) => /^lasgame\.(so|dll)$/.test(f.name)));
   s.mods = (await list("user", "mods")).filter((f) => f.dir && !/^[._]/.test(f.name)).map((f) => f.name);
   if (s.local.making && !s.info.running) await finish();
+  // Also when OpenClient was closed more than once in the meantime.
+  else if (!s.ready && !s.info.running && !s.failed && await background()) { s.failed = "busy"; follow(); }
   await findAll();
   await settle();
 }
