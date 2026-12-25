@@ -19,6 +19,30 @@ impl Watch {
     }
 }
 
+/// Some programs write to a file of their own when there's no terminal, and nothing to us. This reads along.
+pub struct OwnLog { path: std::path::PathBuf, since: std::time::SystemTime, at: u64, rest: Vec<u8> }
+
+impl OwnLog {
+    pub fn new(path: std::path::PathBuf) -> Self { OwnLog { path, since: std::time::SystemTime::now() - std::time::Duration::from_millis(50), at: 0, rest: vec![] } }
+    /// The new lines since the last time.
+    pub fn lines(&mut self) -> Vec<String> {
+        use std::io::{Read, Seek, SeekFrom};
+        let Ok(mut f) = std::fs::File::open(&self.path) else { return vec![] };
+        let Ok(m) = f.metadata() else { return vec![] };
+        // Still the one of last time.
+        if !m.modified().is_ok_and(|t| t >= self.since) { return vec![] }
+        // It started a new one.
+        if m.len() < self.at { self.at = 0; self.rest.clear(); }
+        let mut new = vec![];
+        if f.seek(SeekFrom::Start(self.at)).is_err() || f.take(1 << 20).read_to_end(&mut new).is_err() { return vec![] }
+        self.at += new.len() as u64;
+        self.rest.extend(new);
+        let Some(end) = self.rest.iter().rposition(|b| *b == b'\n') else { return vec![] };
+        let done: Vec<u8> = self.rest.drain(..=end).collect();
+        String::from_utf8_lossy(&done).lines().map(str::to_string).collect()
+    }
+}
+
 /// "ok", "memory" (the system stopped it because there was none left), "crash", "stopped" (from outside, like Steam's menu) or "error".
 fn how(code: Option<i32>, signal: Option<i32>, memory: bool) -> &'static str {
     // A start script passes on the signal of its program as 128 and the number of it.
@@ -63,6 +87,22 @@ mod tests {
         assert_eq!(number("MemTotal: 5 kB\nMemAvailable:   2048 kB\n", "MemAvailable:"), Some(2048));
         assert_eq!(in_words(&json!({ "how": "crash", "signal": 11, "code": null, "secs": 128, "lowest": 900 })), "Closed after 128 s: it crashed (signal 11). Lowest free memory: 900 MB");
         assert_eq!(in_words(&json!({ "how": "ok", "signal": null, "code": 0, "secs": 5, "lowest": null })), "Closed after 5 s");
+    }
+
+    #[test]
+    fn reads_along_in_the_log_of_a_program() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("own.log");
+        std::fs::write(&p, "from last time\n").unwrap();
+        std::fs::File::options().write(true).open(&p).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60)).unwrap();
+        let mut l = OwnLog::new(p.clone());
+        assert!(l.lines().is_empty(), "an old one doesn't count");
+        std::fs::write(&p, "one\ntw").unwrap();
+        assert_eq!(l.lines(), ["one"]);
+        std::fs::write(&p, "one\ntwo\nthree\n").unwrap();
+        assert_eq!(l.lines(), ["two", "three"]);
+        std::fs::write(&p, "new\n").unwrap();
+        assert_eq!(l.lines(), ["new"], "started again");
     }
 
     #[cfg(target_os = "linux")]

@@ -1,6 +1,6 @@
 //! The Folders tab: where the files of an app are, and a button to open that in Explorer or the file manager of Linux.
 
-use crate::{model::*, rpc, Core, R};
+use crate::{rpc, Core, R};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 

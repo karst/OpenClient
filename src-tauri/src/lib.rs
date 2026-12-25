@@ -111,7 +111,8 @@ struct Core {
     /// Goes up when another app changed a folder that this one shares. Then its module looks again.
     touched: Mutex<std::collections::HashMap<String, u64>>,
     /// Apps that a module starts to do a job, and not to play. They tell how far they are, see `how_far`.
-    jobs: Mutex<HashSet<String>>,
+    /// The file is where the app writes that, if it isn't to us.
+    jobs: Mutex<HashMap<String, Option<PathBuf>>>,
     /// Your Google Drive, if you signed in.
     drive: Arc<drive::Drive>,
     sounds: sounds::Sounds,
@@ -623,17 +624,22 @@ impl Core {
 
         // The last lines, for a module that wants to tell why it stopped.
         let last = Arc::new(Mutex::new(std::collections::VecDeque::<String>::new()));
-        let job = self.jobs.lock().unwrap().remove(id);
+        let work = self.jobs.lock().unwrap().remove(id);
+        let job = work.is_some();
+        let own_log = work.flatten().map(ended::OwnLog::new);
+        let (me, id2, last2) = (self.clone(), id.to_string(), last.clone());
+        let said = Arc::new(move |line: &str| {
+            let (me, id, last) = (&me, &id2, &last2);
+            let line = line.chars().take(500).collect::<String>();
+            { let mut l = last.lock().unwrap(); l.push_back(line.clone()); if l.len() > 20 { l.pop_front(); } }
+            if let Some((share, what)) = how_far(&line).filter(|_| job) {
+                let _ = me.app.emit("progress", json!({ "id": id, "stage": what, "done": share, "total": 1000, "share": true }));
+            }
+            me.log(id, line);
+        });
         for out in child.output() {
-            let (me, id, last) = (self.clone(), id.to_string(), last.clone());
-            std::thread::spawn(move || for line in BufReader::new(out).split(b'\n').map_while(Result::ok) {
-                let line = String::from_utf8_lossy(&line).chars().take(500).collect::<String>();
-                { let mut l = last.lock().unwrap(); l.push_back(line.clone()); if l.len() > 20 { l.pop_front(); } }
-                if let Some((share, what)) = how_far(&line).filter(|_| job) {
-                    let _ = me.app.emit("progress", json!({ "id": id, "stage": what, "done": share, "total": 1000, "share": true }));
-                }
-                me.log(&id, line);
-            });
+            let said = said.clone();
+            std::thread::spawn(move || for line in BufReader::new(out).split(b'\n').map_while(Result::ok) { said(&String::from_utf8_lossy(&line)); });
         }
         if overlay::by_steam() && !gaming_mode() {
             let (me, id) = (self.clone(), id.to_string());
@@ -649,12 +655,13 @@ impl Core {
                 if whole >= 1.0 && me.db.edit(&id, |b| *b.playtime.entry(me.device.clone()).or_default() += whole as u64).is_ok() { *unsaved -= whole; }
             };
             // A job has no window, so there's nothing to wait for.
-            let mut up = job;
+            let (mut up, mut own_log) = (job, own_log);
             if job { me.begun(&id, tile.as_deref()); }
             let ok = loop {
                 if let Some(ok) = child.ended() { break ok }
                 std::thread::sleep(Duration::from_millis(500));
                 watch.look();
+                for line in own_log.iter_mut().flat_map(|l| l.lines()) { said(&line); }
                 {
                     let mut f = family.lock().unwrap();
                     f.look();
@@ -675,6 +682,7 @@ impl Core {
             let mut end = watch.result(code, signal, secs);
             end["steamPad"] = json!(steam_pad);
             std::thread::sleep(Duration::from_millis(100)); // its last words may still be on their way
+            for line in own_log.iter_mut().flat_map(|l| l.lines()) { said(&line); }
             end["last"] = json!(*last.lock().unwrap());
             if job { let _ = me.app.emit("progress", json!({ "id": id, "stage": "", "done": 0, "total": 0 })); }
             let forced = me.games_open.lock().unwrap().remove(&id).is_some_and(|g| g.1);
@@ -1488,7 +1496,10 @@ async fn module_rpc(c: St<'_>, id: String, method: String, params: Value) -> R<V
             if b.installed.is_none() { return Err(format!("Install {} first.", b.name)) }
             if !b.trusted { return Err("untrusted".into()) } // our page then asks you, see ModuleHost.tsx
             c.begin(&id, None)?;
-            if params["progress"] == true { c.jobs.lock().unwrap().insert(id.clone()); }
+            if params["progress"] == true {
+                let log = params.get("log").filter(|l| l.is_object()).map(|l| rpc::target(m, &c.place(&b), l["root"].as_str().unwrap_or(""), l["path"].as_str().unwrap_or(""))).transpose()?; // may not exist yet
+                c.jobs.lock().unwrap().insert(id.clone(), log);
+            }
             let started = c.launch(&id, &args, None);
             c.jobs.lock().unwrap().remove(&id);
             started.map(|_| json!(true))
