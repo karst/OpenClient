@@ -286,6 +286,8 @@ const samePath = (a, b) => a.replace(/[\\/]+/g, "/").replace(/\/$/, "").toLowerC
 const once = (l) => l.filter((x, i) => l.findIndex((y) => samePath(x, y)) === i);
 /** The folders where Ryubing looks for games, and those for updates and DLC. We use the same ones for both. */
 const LISTS = ["game_dirs", "autoload_dirs"];
+/** You may have pointed Ryubing to only the folder with updates, inside the one with everything. That's fine too. */
+const within = (a, b) => { const p = (x) => `${x.replace(/[\\/]+/g, "/").replace(/\/$/, "").toLowerCase()}/`; return p(a).startsWith(p(b)); };
 /** Tells Ryubing about your folders. OpenClient fills in {roms}. Only once Ryubing has made its settings. */
 async function tellRyubing() {
   if (s.info.running) return;
@@ -295,7 +297,7 @@ async function tellRyubing() {
     const text = await read("user", "Config.json"), where = root === "roms" ? s.folder : told[root];
     for (const key of LISTS) {
       const now = getSetting(text, key);
-      if (!Array.isArray(now) || (where && now.some((d) => samePath(d, where)))) continue;
+      if (!Array.isArray(now) || (where && now.some((d) => samePath(d, where) || (key === "autoload_dirs" && within(d, where))))) continue;
       await setSetting(key, (l) => [...l, `{${root}}`], true);
       await setSetting(key, (l) => { told[root] = l.at(-1); return once(l); });
     }
