@@ -1,5 +1,5 @@
 // The Storage tab, and choosing where an app goes.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, origin, type Box, type State } from "../api";
 import { attempt, toast, useStore } from "../state/store";
@@ -15,6 +15,22 @@ export async function pickFolder(title: string): Promise<string | null> {
 export async function addLocation() {
   const p = await pickFolder("Where should OpenClient make an OpenClientApps folder?");
   if (p && (await attempt(api.libraryAdd(p).then(() => true)))) toast("Location added");
+}
+
+const openWord = (os: string) => (os === "windows" ? "Open in Explorer" : os === "macos" ? "Open in Finder" : "Open folder");
+
+/** Where the files of an app are, for when you need them in another program. */
+export function FoldersTab({ box }: { box: Box }) {
+  const os = useStore().data!.os, [all, setAll] = useState<Awaited<ReturnType<typeof api.folders>> | null>(null);
+  useEffect(() => { attempt(api.folders(box.id)).then((f) => setAll(f ?? [])); }, [box.id, box.installed?.version, box.folder, box.running]);
+  if (!all) return <p className="text-dim">Looking...</p>;
+  if (!all.length) return <p className="text-dim">There are no files of this app on this computer yet.</p>;
+  return all.map((f) => (
+    <Row key={f.path} title={f.title} hint={<>{f.hint && <span className="block">{f.hint}</span>}<span className="block break-all select-text">{f.path}</span></>}>
+      <Btn onClick={() => navigator.clipboard.writeText(f.path).then(() => toast("Path copied"), () => toast("Couldn't copy the path", true))}>Copy path</Btn>
+      <Btn onClick={() => attempt(api.openFolder(box.id, f.path))}>{openWord(os)}</Btn>
+    </Row>
+  ));
 }
 
 /** Settings, covers and so on. Not the apps, those have their own locations. */
@@ -34,6 +50,7 @@ function Home({ data }: { data: State }) {
       <h3 className="mt-8 mb-1 text-lg font-bold">OpenClient's own files</h3>
       <p className="mb-2 text-dim">Your settings, covers and list of apps. If you back up to Google Drive, also a copy of that backup.</p>
       <Row title={path} hint={busy ? "Copying..." : usual ? "The usual folder of your system" : "A folder you chose"}>
+        <Btn onClick={() => attempt(api.openFolder(null, path))}>{openWord(data.os)}</Btn>
         {!usual && <Btn disabled={busy} onClick={() => setAsk({ to: null, existing: false })}>Use the usual folder</Btn>}
         <Btn disabled={busy} onClick={choose}>Move</Btn>
       </Row>
@@ -60,6 +77,7 @@ export function StorageTab({ data }: { data: State }) {
         const apps = data.boxes.filter((b) => b.installed && (b.library ?? "main") === l.id).length;
         return (
           <Row key={l.id} title={l.path} hint={`${apps} app${apps === 1 ? "" : "s"}${l.id === data.libraryDefault ? ", used for new apps" : ""}`}>
+            <Btn onClick={() => attempt(api.openFolder(null, l.path))}>{openWord(data.os)}</Btn>
             {l.id !== data.libraryDefault && <Btn onClick={() => attempt(api.libraryDefault(l.id))}>Use for new apps</Btn>}
             {l.id !== "main" && <Btn onClick={() => attempt(api.libraryRemove(l.id))}>Remove</Btn>}
           </Row>

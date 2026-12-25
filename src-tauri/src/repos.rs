@@ -329,6 +329,9 @@ pub fn parse_manifest(text: &str) -> R<Manifest> {
                     return Err(format!("openclient-repo.json: secret \"{n}\" needs a title, a header, and hosts that are in the permissions."));
                 }
             }
+            if let Some(f) = d.folders.iter().find(|f| f.title.trim().is_empty() || !d.paths.contains_key(&f.root) || !(f.path.is_empty() || inside(&f.path))) {
+                return Err(format!("openclient-repo.json: the folder \"{}\" needs a title, one of the paths, and a path inside it.", f.title));
+            }
             if let Some((n, _)) = d.sounds.iter().find(|(n, p)| !crate::sounds::known(n) || !inside(p)) {
                 return Err(format!("openclient-repo.json: sound \"{n}\" is unknown, or its file isn't inside the repo."));
             }

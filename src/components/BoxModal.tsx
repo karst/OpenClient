@@ -7,7 +7,7 @@ import { attempt, set, toast, useStore } from "../state/store";
 import { latestSave, playtime, when } from "../format";
 import { play } from "../sound";
 import { AppearanceTab } from "./Appearance";
-import { InstallWhere } from "./Folders";
+import { FoldersTab, InstallWhere } from "./Folders";
 import { copyOf, locate } from "./OwnApp";
 import { SettingsTab } from "./SettingsTab";
 import { AddToSteam } from "./AddToSteam";
@@ -49,7 +49,7 @@ export function BoxModal({ box, start, onClose }: { box: Box; start: string; onC
   const own = extra.map((t) => [`m:${t.id}`, t.title]);
   // A tile is all about what's inside, so there the module comes first.
   const inside = !tile && moduleUi[owner]?.title; // the module has something open, like one instance
-  const tabs = inside && own.length ? own : tile && own.length ? [...own, ["appearance", "Appearance"], ["settings", "Tile"]] : [["overview", "Overview"], ["appearance", "Appearance"], ["settings", "Settings"], ...own];
+  const tabs = inside && own.length ? own : tile && own.length ? [...own, ["appearance", "Appearance"], ["settings", "Tile"], ["folders", "Folders"]] : [["overview", "Overview"], ["appearance", "Appearance"], ["settings", "Settings"], ["folders", "Folders"], ...own];
   const here = tabs.some((t) => t[0] === tab) ? tab : tabs[0][0]; // a module tab can disappear
   useEffect(() => { if (tile) tell(owner, "open", { tile }); }, [owner, tile, !!moduleUi[owner]]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (show && show.box === owner && show.tile === (tile ?? "")) { setTab(`m:${show.tab}`); set({ show: null }); } }, [show, owner, tile]);
@@ -139,6 +139,7 @@ export function BoxModal({ box, start, onClose }: { box: Box; start: string; onC
           {here === "appearance" && <AppearanceTab box={box} />}
           {steam && <AddToSteam box={box} onClose={() => setSteam(false)} onAdded={buttons} />}
           {here === "settings" && <SettingsTab box={box} />}
+          {here === "folders" && <FoldersTab box={box} />}
           {extra.filter((t) => `m:${t.id}` === here).map((t) => <Blocks key={t.id} box={owner} tile={tile} blocks={t.blocks} />)}
         </div>
       </Layer>

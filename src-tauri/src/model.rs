@@ -452,7 +452,14 @@ pub struct ModuleDef {
     /// The Launch button sends this action to the module, which then starts the app itself. Empty = just start it.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub launch: String,
+    /// Folders for the Folders tab, with a name that people understand. `root` is one of `paths`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<FolderDef>,
 }
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FolderDef { pub title: String, pub root: String, /** Inside that folder. Empty = the folder itself. */ pub path: String }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

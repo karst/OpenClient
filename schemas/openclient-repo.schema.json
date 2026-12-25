@@ -438,6 +438,16 @@
           "type": "string",
           "description": "One JavaScript file inside this repo. Leave out if the module only has sounds."
         },
+        "folders": {
+          "type": "array",
+          "description": "Folders to show in the Folders tab of the app, like the one with mods. root is one of paths, and path is a folder inside it.",
+          "items": {
+            "type": "object",
+            "required": ["title", "root"],
+            "additionalProperties": false,
+            "properties": { "title": { "type": "string" }, "root": { "type": "string" }, "path": { "type": "string" } }
+          }
+        },
         "launch": {
           "type": "string",
           "description": "The Launch button sends this action to the module, which starts the app itself with process.launch. For an app that first needs something from the module."

@@ -224,6 +224,16 @@ Can two modules of your side repo use the same files, like the save of a game th
 - `system.info` has `partners: { "my-emulator": { here, installed, running } }`. Isn't it there? Then OpenClient is too old for this
 - After `fs.copy` to a shared folder, the other module gets a `refresh`, and its backup runs. It works the other way around too
 
+## The Folders tab
+
+Every app has a tab that shows where its files are, with a button to open them. Add your own with `folders`, so people know what's in there:
+
+```json
+"folders": [{ "title": "Mods", "root": "user", "path": "mods" }]
+```
+
+`root` is one of your `paths`. Folders that don't exist yet aren't shown.
+
 ## The Launch button
 
 Does your module have to get something ready before the app can start? Then add `"launch": "play"` to `module`. The Launch button of the app then sends the action `play` to your module, and your module starts the app with `process.launch`. Older versions of OpenClient start the app directly.

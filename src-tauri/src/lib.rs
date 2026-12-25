@@ -22,6 +22,7 @@ mod screen;
 mod secrets;
 mod settings;
 mod find;
+mod folders;
 mod games;
 mod shelves;
 mod sites;
@@ -1322,6 +1323,18 @@ fn choose_file(c: St, id: String, asset: String) -> R<()> {
     Ok(())
 }
 
+/// Where the files of an app are. Looking on a slow drive can take a moment, so not on the main thread.
+#[tauri::command]
+async fn folders(c: St<'_>, id: String) -> R<Vec<folders::Place>> {
+    let c = c.inner().clone();
+    tokio::task::spawn_blocking(move || c.folders_of(&id)).await.map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn open_folder(c: St<'_>, id: Option<String>, path: PathBuf) -> R<()> {
+    let c = c.inner().clone();
+    tokio::task::spawn_blocking(move || c.open_place(id.as_deref(), &path)).await.map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 async fn launch_options(c: St<'_>, id: String) -> R<Value> {
     Ok(json!({ "executables": c.executables(&c.db.get(&id)?), "runners": runner::runners() }))
@@ -2050,7 +2063,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_state, battery, screen_keyboard, edit_box, own_layout, open_layout, steam_has, add_to_steam, set_check_on_start, set_key, preview_repo, search_sites, open_search, open_page, add_repo, remove_repo, pick_module, unpick_module, check_updates,
-            install_box, update_all, rollback_box, uninstall_box, launch_box, resume_box, force_close, own_add, own_locate, program_info, program_folder, program_keep, program_save, program_get, choose_file, launch_options,
+            install_box, update_all, rollback_box, uninstall_box, launch_box, resume_box, force_close, folders, open_folder, own_add, own_locate, program_info, program_folder, program_keep, program_save, program_get, choose_file, launch_options,
             art_auto, art_search, art_images, art_set, module_enable, module_rpc, run_script,
             set_develop, before_look, before_scan, before_later, before_rules, before_move, before_settings, before_redo, before_reset, missing_home, missing_home_solve, move_home, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, cloud_want, cloud_game, cloud_games_folder, backup_set, backup_now, backup_forget_lost, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,
             play_sound, set_sound, remove_shortcut, set_test_builds, set_in_steam, set_steam_layer, trust_box, module_delete, set_module_key, agree_own_games, app_check, app_update

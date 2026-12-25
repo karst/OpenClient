@@ -5,6 +5,7 @@ Changed something that people notice? Add a line under today's date (year-month-
 
 ## 2026-12-25
 
+- New: a Folders tab for every app. It shows where the program, saves, games and mods are, and opens them in Explorer or your file manager.
 - The Launch button can go through a module, for an app that first needs something from it.
 - Two modules can share files, like the save of a game that both can play.
 - New: a Changelog tab in the settings, with what changed in OpenClient and in your modules.
