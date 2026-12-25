@@ -34,7 +34,7 @@ const s = {
   folder: null, games: [], extras: [], fresh: [], pinned: [], names: new Map(),
   saves: new Map(), // in Ryubing: "game:user" or "game:device" -> save
   local: { done: {}, want: {}, skip: {} }, waiting: [], both: [], shots: [],
-  controls: null, swap: null, config: "", page: "system", gameConfig: "", setup: {}, trouble: {},
+  controls: null, swap: null, config: "", page: "system", gameConfig: "", setup: {}, trouble: {}, reports: [],
   sources: [], source: null, // other emulators, and the one you're looking at
   cur: null,
 };
@@ -239,7 +239,7 @@ async function loadHome() {
   await settleControls().catch((e) => { s.error = `Controls: ${e.message}`; });
   s.config = await read("user", "Config.json");
   await followNormal().catch(() => {});
-  await compareSetups().catch((e) => { s.error = `Advice: ${e.message}`; });
+  await compareSetups().then(loadReports).catch((e) => { s.error = `Advice: ${e.message}`; });
   s.shots = (await list("user", "screenshots")).filter((f) => /\.(png|jpe?g)$/i.test(f.name)).sort((a, b) => b.time - a.time);
   s.pinned = await call("library.pins", { ids: s.games.map((x) => x.ref) });
 }
@@ -249,7 +249,7 @@ async function loadGame(ref) {
   const g = s.games.find((x) => x.ref === ref);
   if (!g) { s.cur = null; s.view = "home"; return; }
   s.gameConfig = g.id ? await read("user", gameFile(g.id)) : "";
-  s.cur = { ...g, notes: await read("user", notesPath(g)), mods: g.id ? (await list("user", `mods/contents/${g.id}`)).filter((f) => f.dir) : [] };
+  s.cur = { ...g, cache: g.id ? (await list("user", `games/${g.id}/cache`)).filter((f) => f.dir).map((f) => f.name) : [], modList: g.id ? await findMods(g.id) : [], notes: await read("user", notesPath(g)), mods: g.id ? (await list("user", `mods/contents/${g.id}`)).filter((f) => f.dir) : [] };
 }
 
 const canStart = () => { if (!s.info.installed) throw new Error("Install Ryubing first."); };
@@ -860,21 +860,21 @@ const stamp = (t) => { let h = 5381; for (let i = 0; i < t.length; i++) h = (h *
 const withValues = (text, set) => Object.entries(set).reduce((t, [k, v]) => putIn(t, k, () => v), text);
 const freshCopy = (set) => { let t = withValues(s.config, set); if (getSetting(t, "use_input_global_config") !== undefined) t = putIn(t, "use_input_global_config", () => true); return t; };
 async function writeGame(id, text) { await call("fs.writeText", { root: "user", path: gameFile(id), text }); }
-async function tune(id, set) {
+async function tune(id, set, slow = careful(id)) {
   if (s.info.running) throw new Error("Close Ryubing first.");
   const all = (s.local.tuned ??= {}), old = all[id], text = await read("user", gameFile(id));
   if (text && !(old?.own && old.stamp === stamp(text))) { // these are settings that you made yourself in Ryubing
     const before = { ...(old?.before ?? {}) };
     for (const k of Object.keys(set)) before[k] ??= getSetting(text, k);
-    await writeGame(id, withValues(text, set)); all[id] = { own: false, before };
-  } else { const next = freshCopy(set); await writeGame(id, next); all[id] = { own: true, set, stamp: stamp(next) }; }
+    await writeGame(id, withValues(text, set)); all[id] = { own: false, before, careful: slow };
+  } else { const next = freshCopy(set); await writeGame(id, next); all[id] = { own: true, set, stamp: stamp(next), careful: slow }; }
   await saveLocal();
 }
 async function untune(id) {
   if (s.info.running) throw new Error("Close Ryubing first.");
   const old = s.local.tuned?.[id];
   if (!old) return;
-  if (old.own) return tune(id, {}); // the same as your normal settings again, and it keeps following those
+  if (old.own) return tune(id, {}, false); // the same as your normal settings again, and it keeps following those
   await writeGame(id, withValues(await read("user", gameFile(id)), old.before)); delete s.local.tuned[id]; await saveLocal();
 }
 async function followNormal() {
@@ -883,7 +883,7 @@ async function followNormal() {
   for (const [id, x] of Object.entries(s.local.tuned ?? {})) {
     if (!x.own) continue;
     const text = await read("user", gameFile(id)), next = freshCopy(x.set);
-    if (!text) delete s.local.tuned[id]; else if (stamp(text) !== x.stamp) s.local.tuned[id] = { own: false, before: Object.fromEntries(Object.keys(x.set).map((k) => [k, getSetting(s.config, k)])) };
+    if (!text) delete s.local.tuned[id]; else if (stamp(text) !== x.stamp) s.local.tuned[id] = { own: false, careful: x.careful, before: Object.fromEntries(Object.keys(x.set).map((k) => [k, getSetting(s.config, k)])) };
     else if (next !== text) { await writeGame(id, next); x.stamp = stamp(next); } else continue;
     changed = true;
   }
@@ -933,15 +933,104 @@ function adviceTab(g) {
   if (hint && here?.mods.length) blocks.push(T(hint.text));
   blocks.push({ type: "heading", text: "2. What Ryubing's own list says" }, T(c ? `${REACH[c[0]]}${c.length > 1 ? ` Known: ${[...c.slice(1)].filter((x) => (x !== "M" || s.info.os === "macos") && (x !== "I" || !isDeck())).map((x) => PROBLEMS[x]).join(", ")}.` : ""}` : "This game isn't in it."));
   if (c.includes("A") && isDeck()) blocks.push(T("So some of these graphics problems can't be solved with a setting. A new version of Ryubing or SteamOS can."));
-  const rows = differs(s.gameConfig || s.config, wanted(g.id)), mine = s.local.tuned?.[g.id];
+  const rows = rowsFor(g), mine = s.local.tuned?.[g.id];
   blocks.push({ type: "heading", text: `3. Settings that suit ${isDeck() ? "a Steam Deck" : "this computer"}` });
   if (!s.config) blocks.push(T("Install Ryubing first."));
   else if (!rows.length) blocks.push(T("They're good already. There's nothing to change."));
   else blocks.push(...rows.map((x) => T(`${x.title}: ${nameOfValue(x.key, x.now)} → ${nameOfValue(x.key, x.value)}. ${x.why}.`)), ...(s.info.running ? [T("Close Ryubing to use these.")] : [B("tune", "Use these for this game", { main: true })]));
   if (mine && !s.info.running && (!mine.own || Object.keys(mine.set).length)) blocks.push(T("This game has its own settings now. Your other games don't change."), B("untune", "Back to how it was"));
-  blocks.push(T("The first time in a new place can stutter, also with the best settings. Ryubing then makes the graphics of your computer ready, and keeps them for next time."));
+  blocks.push(T("The first time in a new place can stutter, also with the best settings. Ryubing then makes the graphics of your computer ready, and keeps them for next time."), ...reportBlocks(g));
   return { id: "advice", title: "Advice", blocks };
 }
+
+// ------------------------------------------------------------------ why did it stop? Ryubing's log, in plain words
+//
+// Ryubing writes down everything it does. After a crash the reason is near the end. These causes and fixes come from Ryubing's
+// own help: https://docs.ryujinx.app/info/faq-&-troubleshooting. A short report is synced, so your other computers show it too.
+
+/** [what the log says, the cause, what helps]. fix: "cpu", "shader", "memory", "mods" or "" */
+const CAUSES = [
+  [/ErrorOutOfDeviceMemory|ErrorOutOfHostMemory|OutOfMemoryException|Cannot allocate memory/, "The memory was full.", "Use the settings of part 3, close other programs, and restart the computer before you play.", []],
+  [/ErrorDeviceLost/, "The graphics driver gave up.", "Clear the graphics cache, and install the newest SteamOS or driver.", ["shader"]],
+  [/UndefinedInstructionException|opcode 0x00000000/, "The processor cache of this game is damaged.", "Clear it. Ryubing makes a new one.", ["cpu"]],
+  [/No valid channel configuration found/, "It can't find a way to play sound.", "In Ryubing settings > Sound, choose another audio backend.", []],
+  [/MissingKeyException|HashMismatch|InvalidNcaSignature|ResultFs\w*(Corrupt|Invalid\w*(Hash|Header))/i, "A file of the game, update or DLC is damaged, or Ryubing can't read it with your keys or firmware.", "Look which file is named below. Make a new copy of it, or update your own keys and firmware.", []],
+  [/ServiceNotImplementedException/, "The game asks for a part of the Switch that Ryubing doesn't have.", "Look if there's a newer Ryubing. If it happens with a mod, test without it.", ["mods"]],
+  [/Invalid memory access|InvalidMemoryRegionException|GuestBrokeExecution|The guest program broke execution/, "The game itself went wrong: it looked for something that wasn't there.", "This happens with a mod or save that doesn't fit the game version, or a damaged cache. Try the buttons one at a time, from top to bottom.", ["cpu", "memory", "mods"]],
+  [/Unhandled exception caught/, "Ryubing itself went wrong.", "Clear the processor cache first. Does it stay? Then the lines below are what Ryubing's makers need.", ["cpu", "shader"]],
+];
+const lineOf = (text, re) => text.match(re)?.[1]?.trim() ?? "";
+/** A log is long. This keeps what matters. */
+function readLog(text) {
+  const lines = text.split(/\r?\n/), id = (lineOf(text, /mods for Application (0100[0-9a-f]{12})/i) || lineOf(text, /title: (0100[0-9a-f]{12})/i)).toLowerCase();
+  if (!id) return null;
+  const bad = lines.map((l, i) => [l, i]).filter(([l]) => /\|E\||Unhandled exception|Exception:/.test(l));
+  let hit = null;
+  for (const [l] of bad) hit = CAUSES.findIndex(([re]) => re.test(l)) === -1 ? hit : CAUSES.findIndex(([re]) => re.test(l)); // the last one counts
+  const last = bad.at(-1)?.[1] ?? -1;
+  return { id, cause: hit ?? -1, version: lineOf(text, /Ryujinx Version: (.*)/), system: lineOf(text, /Operating System: (.*)/), ram: lineOf(text, /RAM: (.*)/), gpu: lineOf(text, /PrintGpuInformation: (.*)/), firmware: lineOf(text, /Firmware Version: (.*)/),
+    update: fileName(lineOf(text, /Loading update NCA from '(.*)'/)), dlc: (text.match(/Found AddOnContent/g) ?? []).length, mods: [...new Set([...text.matchAll(/Found enabled mod '(.*?)'/g)].map((m) => m[1]))],
+    played: lines.findLast((l) => /^\d\d:\d\d:\d\d/.test(l))?.slice(0, 8) ?? "", errors: [...new Set(bad.map(([l]) => l.slice(0, 300)))].slice(-12), end: lines.slice(Math.max(0, last >= 0 ? last - 5 : lines.length - 20), last >= 0 ? last + 35 : undefined).map((l) => l.slice(0, 300)).slice(-45) };
+}
+const REPORTS = "OpenClient/reports";
+async function loadReports() {
+  const logs = (await list("logs", "")).filter((f) => !f.dir && f.name.endsWith(".log")).sort((a, b) => b.time - a.time), path = `${REPORTS}/${s.local.me}.json`;
+  if (logs[0] && !s.info.running && s.local.log !== `${logs[0].name}.${logs[0].size}`) {
+    // The newest one can be from opening Ryubing without a game.
+    for (const f of logs.slice(0, 3)) {
+      const x = readLog(await call("fs.readText", { root: "logs", path: f.name, tail: 1000000 }).catch(() => ""));
+      if (x) { await call("fs.writeText", { root: "user", path, text: JSON.stringify({ os: s.info.os, deck: isDeck(), time: f.time, ...x }) }); break; }
+    }
+    s.local.log = `${logs[0].name}.${logs[0].size}`; await saveLocal();
+  }
+  s.reports = [];
+  for (const f of await list("user", REPORTS)) { const x = f.name.endsWith(".json") ? parse(await read("user", `${REPORTS}/${f.name}`)) : null; if (x?.id) s.reports.push({ ...x, mine: f.name === `${s.local.me}.json` }); }
+  s.reports.sort((a, b) => b.mine - a.mine);
+}
+
+/** Every mod is a folder with "romfs" or "exefs" in it. Some are a few folders deeper. */
+async function findMods(id) {
+  const out = [], off = new Set((parse(await read("user", `games/${id}/mods.json`))?.mods ?? []).filter((m) => m.enabled === false).map((m) => m.path.replace(/\\/g, "/")));
+  const look = async (rel, deep) => {
+    const dirs = (await list("user", `mods/contents/${id}${rel}`)).filter((f) => f.dir).map((f) => f.name);
+    if (rel && dirs.some((n) => /^(romfs|exefs|cheats)$/i.test(n))) out.push({ path: rel.slice(1), name: rel.split("/").pop(), on: ![...off].some((p) => p.endsWith(`/mods/contents/${id}${rel}`)) });
+    else if (deep < 3) for (const n of dirs) await look(`${rel}/${n}`, deep + 1);
+  };
+  await look("", 0);
+  return out;
+}
+/** Ryubing keeps a list per game of the mods that are off, with their full path. OpenClient fills in {user}. */
+async function switchMod(id, mod, on) {
+  if (s.info.running) throw new Error("Close Ryubing first.");
+  const path = `games/${id}/mods.json`, full = `/mods/contents/${id}/${mod.path}`, old = (parse(await read("user", path))?.mods ?? []).filter((m) => !m.path.replace(/\\/g, "/").endsWith(full));
+  await call("fs.writeText", { root: "user", path, fill: true, text: JSON.stringify({ mods: [...old, { name: mod.name, path: `{user}${full}`, enabled: on }] }, null, 2) });
+  if (s.info.os !== "windows") return;
+  const now = parse(await read("user", path)); // Ryubing compares it letter by letter
+  now.mods.at(-1).path = now.mods.at(-1).path.replace(/\//g, "\\");
+  await call("fs.writeText", { root: "user", path, text: JSON.stringify(now, null, 2) });
+}
+
+function reportBlocks(g) {
+  const out = [{ type: "heading", text: "4. The last time you played" }], l = s.reports.filter((x) => x.id === g.id), logs = [];
+  if (!l.length) return [...out, T("Nothing yet. After you play it, this says what went wrong, if something did.")];
+  for (const r of l) {
+    const c = CAUSES[r.cause], who = r.mine ? "Here" : `On your ${deviceName(r)}`;
+    out.push(T(`${who}, ${date(r.time)}. It ran for ${r.played}. ${c ? `${c[1]} ${c[2]}` : r.errors.length ? "Ryubing wrote down errors, but none that this module knows." : "Ryubing wrote down no error. Did you close it yourself? Then all is well. Did it stop suddenly? Then the system or the graphics driver stopped it, mostly because the memory was full. Use the settings of part 3."}`),
+      T([r.update ? `Update: ${r.update}` : "Without an update", `${r.dlc} DLC`, r.mods.length ? `mods: ${r.mods.join(", ")}` : "no mods", `firmware ${r.firmware || "unknown"}`, `Ryubing ${r.version}`, r.ram && `memory: ${r.ram}`].filter(Boolean).join(" · ")));
+    if (r.errors.length || r.mine) logs.push(T(`The end of the log ${r.mine ? "here" : `on your ${deviceName(r)}`}:`), { type: "log", text: r.end.join("\n") });
+  }
+  const c = l[0].mine ? CAUSES[l[0].cause]?.[3] ?? ["cpu", "shader", "memory"] : [];
+  if (s.info.running || !c.length) return [...out, ...logs];
+  out.push({ type: "heading", text: "Things to try, one at a time" });
+  if (g.cache?.includes("cpu")) out.push(B("clear:cpu", "Clear the processor cache of this game"));
+  if (g.cache?.includes("shader") && c.includes("shader")) out.push(B("clear:shader", "Clear the graphics cache of this game"), T("After that it stutters more for a while, because it's made again."));
+  if (c.includes("memory") && !careful(g.id)) out.push(B("careful", "Use memory more carefully (a bit slower)"));
+  if (c.includes("mods") && g.modList?.some((m) => m.on)) out.push(T("Does it also crash without the mod? On the Mods tab you can switch it off. Only do that to test, and don't save: a save that was made with a mod can break without it."));
+  return [...out, ...logs];
+}
+const careful = (id) => !!s.local.tuned?.[id]?.careful;
+/** You chose the careful memory, so we don't advise the fast one again. */
+const rowsFor = (g) => differs(s.gameConfig || s.config, wanted(g.id)).filter((x) => x.key !== "memory_manager_mode" || !careful(g.id));
 
 // ------------------------------------------------------------------ screen
 
@@ -1035,7 +1124,7 @@ function gameTabs(g, back) {
     adviceTab(g),
     tab("saves", "Saves", [...status(), ...(save ? [T(save.files ? `Last saved ${date(save.time)}. ${count(save.files, "file")}, ${size(save.size)}.` : "No save yet. Save in the game first."), B("saveopen", "Open folder")] : [T(g.id ? "No save yet. Ryubing makes a place for it when you start the game." : "OpenClient doesn't know yet which save belongs to this file. Start the game once, then press Refresh. Or put the number of the game in the file name, like [0100ABCD00001000].")]),
       ...(s.info.backup ? [T("OpenClient keeps a copy of this save in your backup. It's renewed after you close Ryubing.")] : [])]),
-    tab("mods", "Mods", [...status(), ...(g.id ? [B("modopen", "Open the mods folder"), T("Every mod has its own folder in there. You switch them on and off in Ryubing.")] : [T("Start the game once first.")]),
+    tab("mods", "Mods", [...status(), ...(g.id ? [B("modopen", "Open the mods folder"), T("Every mod has its own folder in there. Close Ryubing to switch one on or off."), ...(s.info.running ? [] : (g.modList ?? []).map((m) => ({ type: "toggle", id: `modon:${m.path}`, label: m.name, value: m.on })))] : [T("Start the game once first.")]),
       { type: "list", id: "mod", items: (g.mods ?? []).map((m) => ({ id: m.name, title: m.name, more: [{ id: "delete", label: "Delete" }] })) }]),
     tab("notes", "Notes", [...status(), { type: "editor", id: "notes", label: `Your notes about ${g.name}`, value: g.notes ?? "" }]),
   ];
@@ -1113,7 +1202,10 @@ openclient.on("action", ({ id, item, value, action }) => {
     });
 
     case "trouble": return work("", async () => { s.view = "game"; await loadGame(item); });
-    case "tune": return work("", async () => { await tune(c.id, { ...(s.local.tuned?.[c.id]?.set ?? {}), ...Object.fromEntries(differs(s.gameConfig || s.config, wanted(c.id)).map((x) => [x.key, x.value])) }); await loadGame(c.ref); s.note = `${c.name} uses these settings now.`; });
+    case "modon": return work("", async () => { const m = c.modList.find((x) => `modon:${x.path}` === id); if (!m) return; await switchMod(c.id, m, value); await loadGame(c.ref); s.note = `${m.name} is ${value ? "on" : "off"}.`; });
+    case "clear": return work("Clearing...", async () => { if (["cpu", "shader"].includes(name) && await remove(`games/${c.id}/cache/${name}`)) { await loadGame(c.ref); s.note = "Cleared. The first start takes longer now."; } });
+    case "careful": return work("", async () => { await tune(c.id, { ...(s.local.tuned?.[c.id]?.set ?? {}), memory_manager_mode: "HostMapped" }, true); await loadGame(c.ref); s.note = `${c.name} uses its memory more carefully now.`; });
+    case "tune": return work("", async () => { await tune(c.id, { ...(s.local.tuned?.[c.id]?.set ?? {}), ...Object.fromEntries(rowsFor(c).map((x) => [x.key, x.value])) }); await loadGame(c.ref); s.note = `${c.name} uses these settings now.`; });
     case "untune": return work("", async () => { await untune(c.id); await loadGame(c.ref); s.note = "Back to how it was."; });
     case "deck": return work("", async () => { s.local.deck = value; await saveLocal(); });
     case "suit": return work("", async () => { for (const x of differs(s.config, wanted(""))) await setSetting(x.key, () => x.value); await loadHome(); s.note = "Changed for all games that don't have their own settings."; });

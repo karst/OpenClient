@@ -845,7 +845,8 @@
           "mods/**",
           "screenshots/**",
           "OpenClient/controls/**",
-          "OpenClient/setups/**"
+          "OpenClient/setups/**",
+          "OpenClient/reports/**"
         ],
         "exclude": [
           "OpenClient/local.json"
@@ -886,6 +887,7 @@
           "fs:user_read",
           "fs:user_write",
           "fs:user_delete",
+          "fs:logs_read",
           "fs:roms_read",
           "fs:roms2_read",
           "fs:other_read",
@@ -919,6 +921,14 @@
             ],
             "linux": [
               "{folder:roms2}"
+            ]
+          },
+          "logs": {
+            "windows": [
+              "{app}/Logs"
+            ],
+            "linux": [
+              "~/.config/Ryujinx/Logs"
             ]
           },
           "other": {
