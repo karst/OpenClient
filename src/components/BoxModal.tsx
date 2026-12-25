@@ -118,7 +118,7 @@ export function BoxModal({ box, start, onClose }: { box: Box; start: string; onC
             )}
             <Btn className={plays && !inside ? "" : "ml-auto"} onClick={onClose}>Close</Btn>
           </div>
-          {(box.busy || box.copying.length > 0) && p?.stage
+          {p?.stage
             ? <div className="relative"><Bar p={p} more={box.copying.length > 1 ? `, and ${box.copying.length - 1} more after this` : ""} /></div>
             : <div className="relative h-1 rounded bg-line/60" />}
         </div>

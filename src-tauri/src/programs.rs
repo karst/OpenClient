@@ -320,7 +320,7 @@ impl Core {
     }
 
     /// Shows progress on the tile, but not more than a few times per second. Total 0 = done.
-    fn stepper(self: &Arc<Self>, id: &str, label: String) -> impl Fn(u64, u64) + Sync {
+    pub fn stepper(self: &Arc<Self>, id: &str, label: String) -> impl Fn(u64, u64) + Sync {
         let (me, id, last) = (self.clone(), id.to_string(), Mutex::new(None::<Instant>));
         move |done, total| {
             let mut last = last.lock().unwrap();

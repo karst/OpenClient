@@ -1289,12 +1289,18 @@ async fn module_rpc(c: St<'_>, id: String, method: String, params: Value) -> R<V
             c.pick_folder(&id, name, title, start).await.map(|x| json!(x))
         }
         rpc::Reply::Games => { let c = c.inner().clone(); tokio::task::spawn_blocking(move || c.games(&b)).await.map_err(|e| e.to_string())? }
-        rpc::Reply::Copy { from, to, keep } => {
+        rpc::Reply::Copy { from, to, keep, title } => {
             if c.running.lock().unwrap().contains(&id) { return Err(format!("Close {} first.", b.name)) }
             // Not while a sync reads the same files.
             let _one_at_a_time = c.syncing.lock().await;
             let old = keep.map(|k| c.data.join("save-backups").join(&id).join(format!("replaced-{}", now())).join(k));
-            let n = tokio::task::spawn_blocking(move || swap::swap(&from, &to, old.as_deref())).await.map_err(|e| e.to_string())??;
+            let (step, app, bid) = (c.stepper(&id, if title.trim().is_empty() { "Copying".into() } else { format!("Copying {}", title.trim()) }), c.app.clone(), id.clone());
+            let n = tokio::task::spawn_blocking(move || {
+                // A small save is there right away. A bar would only flash.
+                let n = swap::swap(&from, &to, old.as_deref(), &|done, all| if all > 4 << 20 { step(done, all) });
+                let _ = app.emit("progress", json!({ "id": bid, "stage": "", "done": 0, "total": 0 }));
+                n
+            }).await.map_err(|e| e.to_string())??;
             c.sync_later(Some(id));
             Ok(json!(n))
         }

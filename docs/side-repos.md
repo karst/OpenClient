@@ -148,7 +148,7 @@ A module without one, like a tool or a sound set, isn't in the library. Its tabs
 | `ui.show { tab }` | none | Switches to one of your tabs |
 | `ui.install` | none | Offers to install the app that your module belongs to. The user confirms it |
 | `fs.rename { root, from, to }` | `fs:<root>_write` | Never overwrites |
-| `fs.copy { root, path, to: { root, path }, keep }` | `fs:<root>_read` and `fs:<to>_write` | Copies a file or folder over another one, with its dates. What it replaces goes to `save-backups`, unless `keep` is `false`. Only while the app is closed. Check `system.info` for `copy: true` first |
+| `fs.copy { root, path, to: { root, path }, keep, title }` | `fs:<root>_read` and `fs:<to>_write` | Copies a file or folder over another one, with its dates. A big copy shows a progress bar at the top, with the text "Copying" and your `title`. What it replaces goes to `save-backups`, unless `keep` is `false`. Only while the app is closed. Check `system.info` for `copy: true` first |
 | `fs.remove { root, path }` | `fs:<root>_write` | Only for files this module downloaded |
 | `fs.import { root, path, types }` | `fs:<root>_write` | Lets the user pick a file, and copies it into the folder `path` |
 | `library.pin { id, title, subtitle, args, artwork }` | `library:shortcuts` and `process:spawn` | Adds a tile to the main page. It starts this box's app with these `args`. The same `id` again changes the tile. `artwork` is what to look for on SteamGridDB, if that isn't the app itself |

@@ -124,7 +124,7 @@ pub enum Reply {
     Info, Secrets, BackupItems, BackupChoose { item: String, on: bool }, OpenFolder(PathBuf), ImageUrl(String),
     PickFolder { name: String, title: String, /** Where the window opens, if that folder exists. */ start: String },
     /// From, to, and a short name for the place of what it replaces. None = don't keep that.
-    Copy { from: PathBuf, to: PathBuf, keep: Option<String> }, Games, Game { how: String, path: String, pack: Option<Pack> },
+    Copy { from: PathBuf, to: PathBuf, keep: Option<String>, title: String }, Games, Game { how: String, path: String, pack: Option<Pack> },
     /// None = take the tile away again
     Pin { id: String, shortcut: Option<Shortcut> }, Pins,
 }
@@ -409,7 +409,7 @@ pub fn handle(m: &Module, at: &Place, method: &str, params: &Value) -> R<Reply> 
             let to = &params["to"];
             let (root, path) = (arg(to, "root")?, arg(to, "path")?);
             let (from, to) = (readable(m, at, params)?, target(m, at, root, path)?);
-            return Ok(Reply::Copy { from, to, keep: (params["keep"] != false).then(|| format!("{root}/{path}")) });
+            return Ok(Reply::Copy { from, to, keep: (params["keep"] != false).then(|| format!("{root}/{path}")), title: params["title"].as_str().unwrap_or("").chars().take(80).collect() });
         }
         "fs.remove" => {
             let (root, path) = (arg(params, "root")?, arg(params, "path")?);
