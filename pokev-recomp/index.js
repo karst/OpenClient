@@ -189,7 +189,7 @@ async function setUp(id) {
   await bringMods(g);
   s.local.making = id; s.failed = ""; await saveLocal();
   // {ryuroms} becomes the full path of that folder. OpenClient fills it in.
-  await call("process.launch", { args: ["--prepare", `--game=${g.game}`, `--update=${g.update}`, ...g.dlc.map((d) => `--dlc=${d}`)] }).catch(async (e) => { delete s.local.making; await saveLocal(); throw e; });
+  await call("process.launch", { args: ["--prepare", `--game=${g.game}`, `--update=${g.update}`, ...g.dlc.map((d) => `--dlc=${d}`)], progress: true }).catch(async (e) => { delete s.local.making; await saveLocal(); throw e; });
 }
 const show = () => call("ui.show", { tab: "play" });
 /** The Launch button. Is your game not there yet? Then this makes it first. */
@@ -264,7 +264,7 @@ function draw() {
   if (s.note) home.push(T(s.note));
   if (s.busy) home.push(T(s.busy));
   if (s.info.os && !s.info.partners) home.push(T("This module needs a newer OpenClient. Update it in the settings."));
-  else if (s.info.running && s.local.making) home.push({ type: "heading", text: "Making your game..." }, T("PokeV-Recomp turns your own copy into a PC program. The first time this takes 10 to 30 minutes, and you see nothing happen. Keep OpenClient open, and plug in your Steam Deck or laptop."));
+  else if (s.info.running && s.local.making) home.push({ type: "heading", text: "Making your game..." }, T("PokeV-Recomp turns your own copy into a PC program. The first time this takes 10 to 30 minutes. " + (s.info.progress ? "The bar at the top shows how far it is. It can stand still for a while." : "You see nothing happen.") + " Keep OpenClient open, and plug in your Steam Deck or laptop."));
   else if (s.info.running) home.push(T("PokeV-Recomp is open. Your save is shared again when you close it."));
   else if (s.info.os) {
     if (!s.info.installed) home.push(s.info.installing ? T("Installing...") : B("install", "Install PokeV-Recomp"));
