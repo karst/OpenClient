@@ -447,7 +447,7 @@
         },
         "paths": {
           "type": "object",
-          "description": "Folders for fs:<name>_read and fs:<name>_write. Start a path with {data}/ (the app's own data folder), ~/, %APPDATA%/, {documents}/ or {app}/ (the program's folder). If the app keeps its files in its own folder, the {data} path is used. Otherwise it's the first one that exists.",
+          "description": "Folders for fs:<name>_read and fs:<name>_write. Start a path with {data}/ (the app's own data folder), ~/, %APPDATA%/, {documents}/ or {app}/ (the program's folder). {of:other-entry}/ is the own folder of another entry in this side repo, and {of:other-entry:name} a folder that the user chose there. If the app keeps its files in its own folder, the {data} path is used. Otherwise it's the first one that exists.",
           "additionalProperties": {
             "type": "object",
             "properties": {

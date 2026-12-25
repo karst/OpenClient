@@ -107,6 +107,8 @@ struct Core {
     quit_after: Mutex<Option<String>>,
     /// How each app ended the last time, for modules. See ended.rs.
     ends: Mutex<std::collections::HashMap<String, Value>>,
+    /// Goes up when another app changed a folder that this one shares. Then its module looks again.
+    touched: Mutex<std::collections::HashMap<String, u64>>,
     /// Your Google Drive, if you signed in.
     drive: Arc<drive::Drive>,
     sounds: sounds::Sounds,
@@ -158,7 +160,24 @@ impl Core {
     /// Where an app's files are: its program folder, and its own data folder if it uses that.
     fn place(&self, b: &AppBox) -> rpc::Place {
         let d = self.dir(&b.id);
-        rpc::Place { app: b.own_folder().unwrap_or_else(|| d.current()), data: b.is_contained().then(|| d.data()), folders: b.folders.clone() }
+        // Only apps of the same side repo, and only if the module says that it uses them.
+        let others = b.module.iter().flat_map(|m| rpc::partners(&m.def, false)).filter_map(|n| {
+            let o = self.db.get(&format!("{}--{}", b.repo_id, repos::slug(&n))).ok().filter(|o| o.repo_id == b.repo_id && o.id != b.id)?;
+            Some((n, rpc::Other { data: o.is_contained().then(|| self.dir(&o.id).data()), folders: o.folders.clone() }))
+        }).collect();
+        rpc::Place { app: b.own_folder().unwrap_or_else(|| d.current()), data: b.is_contained().then(|| d.data()), folders: b.folders.clone(), others }
+    }
+
+    /// This app changed something. Modules that share a folder with it look again, and that folder goes in the backup.
+    fn tell_partners(self: &Arc<Self>, b: &AppBox, wrote: bool) {
+        let id = |n: &str| format!("{}--{}", b.repo_id, repos::slug(n));
+        let mine: Vec<String> = b.module.iter().flat_map(|m| rpc::partners(&m.def, true)).map(|n| id(&n)).filter(|o| self.db.get(o).is_ok()).collect();
+        let using = self.db.boxes().unwrap_or_default().into_iter().filter(|o| o.id != b.id && o.repo_id == b.repo_id && o.module.as_ref().is_some_and(|m| m.enabled && rpc::partners(&m.def, false).iter().any(|n| id(n) == b.id))).map(|o| o.id);
+        let all: std::collections::BTreeSet<String> = using.chain(mine.iter().filter(|_| wrote).cloned()).collect();
+        if all.is_empty() { return }
+        { let mut t = self.touched.lock().unwrap(); for o in all { *t.entry(o).or_default() += 1; } }
+        self.changed();
+        if wrote { for o in mine { self.sync_later(Some(o)); } }
     }
     fn art_dir(&self, id: &str) -> PathBuf { self.data.join("artwork").join(id) }
     fn key(&self, k: &str) -> Option<String> { self.keys.lock().unwrap().get(k).cloned() }
@@ -663,6 +682,7 @@ impl Core {
             // Steam likes to jump in after a game. You came from OpenClient, so go back there.
             if overlay::by_steam() && !gaming_mode() { if let Some(w) = me.app.get_webview_window("main") { overlay::in_front(&w, 6); } }
             me.sync_later(Some(id));
+            me.tell_partners(&b, false);
         });
         Ok(())
     }
@@ -867,6 +887,7 @@ fn get_state(c: St) -> R<Value> {
         v["busy"] = json!(busy.contains(&b.id));
         v["running"] = json!(running.contains(&b.id));
         v["starting"] = json!(starting.contains(&b.id));
+        v["touched"] = json!(c.touched.lock().unwrap().get(&b.id).copied().unwrap_or(0));
         v["latest_save"] = c.db.setting(&format!("latest_save:{}", b.id)).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         v["copying"] = json!(copying.iter().filter(|(i, _)| *i == b.id).map(|(_, p)| p).collect::<Vec<_>>());
         if let Some(m) = &b.module {
@@ -1397,7 +1418,11 @@ async fn module_rpc(c: St<'_>, id: String, method: String, params: Value) -> R<V
         rpc::Reply::Value(v) => Ok(v),
         rpc::Reply::Fetch(url, body) => c.module_fetch(&b, m, &url, body.as_ref()).await,
         rpc::Reply::ImageUrl(url) => c.module_image(m, &url).await,
-        rpc::Reply::Info => Ok(json!({ "os": OS, "running": c.running.lock().unwrap().contains(&id), "installed": b.installed.is_some(), "installing": b.installed.is_none() && c.busy.lock().unwrap().contains(&id), "backup": c.backup_folder().is_some() && !b.no_backup, "packs": true, "copy": true, "ended": c.ends.lock().unwrap().get(&id), "controller": gamepad::there() })),
+        rpc::Reply::Info => Ok(json!({ "os": OS, "running": c.running.lock().unwrap().contains(&id), "installed": b.installed.is_some(), "installing": b.installed.is_none() && c.busy.lock().unwrap().contains(&id), "backup": c.backup_folder().is_some() && !b.no_backup, "packs": true, "copy": true, "partners": b.module.iter().flat_map(|m| rpc::partners(&m.def, false)).map(|n| {
+            let o = c.db.get(&format!("{}--{}", b.repo_id, repos::slug(&n))).ok();
+            let running = o.as_ref().is_some_and(|o| c.running.lock().unwrap().contains(&o.id));
+            (n, json!({ "here": o.is_some(), "installed": o.is_some_and(|o| o.installed.is_some()), "running": running }))
+        }).collect::<serde_json::Map<_, _>>(), "ended": c.ends.lock().unwrap().get(&id), "controller": gamepad::there() })),
         rpc::Reply::Secrets => {
             let have = c.module_keys.lock().unwrap();
             Ok(json!(m.def.secrets.keys().map(|n| (n.clone(), have.contains_key(&Core::secret_id(&b, n)))).collect::<HashMap<_, _>>()))
@@ -1419,6 +1444,7 @@ async fn module_rpc(c: St<'_>, id: String, method: String, params: Value) -> R<V
                 n
             }).await.map_err(|e| e.to_string())??;
             c.sync_later(Some(id));
+            c.tell_partners(&b, true);
             Ok(json!(n))
         }
         rpc::Reply::Game { how, path, pack } => { let c = c.inner().clone(); tokio::task::spawn_blocking(move || c.game_copy(&b, &how, &path, pack)).await.map_err(|e| e.to_string())?.map(|_| json!(true)) }
@@ -1927,7 +1953,7 @@ pub fn run() {
             let core = Arc::new(Core {
                 drive: Arc::new(drive::Drive::new(http.clone(), &data)), http,
                 app: h.clone(), db, device,
-                sounds: sounds::Sounds::start(), custom_sounds: Default::default(), app_update: Default::default(), syncing: Default::default(), sync_step: Mutex::new(json!(false)), quit_after: Default::default(), ends: Default::default(),
+                sounds: sounds::Sounds::start(), custom_sounds: Default::default(), app_update: Default::default(), syncing: Default::default(), sync_step: Mutex::new(json!(false)), quit_after: Default::default(), ends: Default::default(), touched: Default::default(),
                 data, usual, keys: Default::default(), module_keys: Default::default(), old: Default::default(), copying: Default::default(), copy_turn: Default::default(), changes: Default::default(), busy: Default::default(), running: Default::default(), starting: Default::default(), games_open: Default::default(),
                 offers: Default::default(), checking: Default::default(), wake: Default::default(),
             });

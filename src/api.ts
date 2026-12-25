@@ -34,6 +34,8 @@ export type Box = {
   own_layout: boolean; contained: boolean; data_folder: string; data_used: boolean; has_files: boolean;
   secrets?: { name: string; title: string; saved: boolean }[];
   shortcut: { parent: string; key: string; title: string; subtitle: string } | null;
+  /** Goes up when another app changed a folder that this one shares. */
+  touched?: number;
   no_backup: boolean; save_dirs: Record<string, Record<string, string>>; save_folders: string[];
   favorite: boolean; added_at: number; last_played: number | null;
   settings: Settings; appearance: Appearance; artwork: Partial<Record<ArtKind, string>>; module: ModuleInfo | null;

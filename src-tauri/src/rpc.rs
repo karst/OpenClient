@@ -45,12 +45,37 @@ pub struct Place {
     pub data: Option<PathBuf>,
     /// Folders that you chose yourself.
     pub folders: std::collections::BTreeMap<String, String>,
+    /// Other apps from the same side repo, by their id there. For "{of:id}", see below.
+    pub others: std::collections::BTreeMap<String, Other>,
+}
+#[derive(Clone, Debug, Default)]
+pub struct Other { pub data: Option<PathBuf>, pub folders: std::collections::BTreeMap<String, String> }
+
+/// "{of:emulator}/saves" -> ("emulator", None, "saves"), and "{of:emulator:roms}" -> ("emulator", Some("roms"), "").
+/// With this, two modules of one side repo can share files, like the saves of a game that both can play.
+fn of_other(p: &str) -> Option<(&str, Option<&str>, &str)> {
+    let (name, rest) = p.strip_prefix("{of:")?.split_once('}')?;
+    let (id, folder) = match name.split_once(':') { Some((i, f)) => (i, Some(f)), None => (name, None) };
+    Some((id, folder, rest.strip_prefix('/').unwrap_or(rest)))
+}
+
+/// The apps whose folders this module uses. `write`: only those where it may change something.
+pub fn partners(def: &ModuleDef, write: bool) -> std::collections::BTreeSet<String> {
+    def.paths.iter().filter(|(n, _)| !write || def.permissions.iter().any(|p| fs_write(p) == Some(n)))
+        .flat_map(|(_, m)| m.get(OS).into_iter().flatten()).filter_map(|p| of_other(p)).map(|(id, ..)| id.to_string()).collect()
 }
 
 /// "{data}", "~/x", "%APPDATA%/x", "{documents}/x" and "{app}/x" (this box's own installed folder) -> full path
 pub fn expand(p: &str, at: &Place) -> Option<PathBuf> {
     if let Some(r) = p.strip_prefix("{app}/") { return Some(at.app.join(r)) }
     if let Some(n) = p.strip_prefix("{folder:").and_then(|p| p.strip_suffix('}')) { return at.folders.get(n).map(PathBuf::from) }
+    if let Some((id, folder, rest)) = of_other(p) {
+        let o = at.others.get(id)?;
+        let root = match folder { Some(f) => PathBuf::from(o.folders.get(f)?), None => o.data.clone()? };
+        // Never out of that folder.
+        if rest.split(['/', '\\']).any(|x| x == "..") { return None }
+        return Some(if rest.is_empty() { root } else { root.join(rest) });
+    }
     if p == "{data}" { return at.data.clone() }
     if let Some(r) = p.strip_prefix("{data}/") { return Some(at.data.as_ref()?.join(r)) }
     if let Some(r) = p.strip_prefix("{documents}/") { return Some(dirs::document_dir().or_else(|| Some(home()?.join("Documents")))?.join(r)) }
@@ -477,6 +502,22 @@ mod tests {
         m.def.permissions = perms.iter().map(|s| s.to_string()).collect();
         m.def.paths.entry("data".into()).or_default().insert(OS.into(), vec!["/does/not/exist".into(), dir.into()]);
         m
+    }
+
+    #[test]
+    fn a_module_can_use_the_folder_of_another_one() {
+        let at = Place { others: [("emu".to_string(), Other { data: Some("/apps/emu/data".into()), folders: [("roms".to_string(), "/games".to_string())].into() })].into(), ..Default::default() };
+        let is = |p: &str| expand(p, &at).map(|x| x.to_string_lossy().replace('\\', "/"));
+        assert_eq!(is("{of:emu}").as_deref(), Some("/apps/emu/data"));
+        assert_eq!(is("{of:emu}/saves/one").as_deref(), Some("/apps/emu/data/saves/one"));
+        assert_eq!(is("{of:emu:roms}").as_deref(), Some("/games"));
+        assert_eq!(is("{of:emu:other}"), None, "not chosen");
+        assert_eq!(is("{of:who}/x"), None, "not there");
+        assert_eq!(is("{of:emu}/../../secret"), None, "never out of that folder");
+        let def = ModuleDef { permissions: vec!["fs:shared_read".into(), "fs:shared_write".into(), "fs:look_read".into()],
+            paths: [("shared", "{of:emu}/saves"), ("look", "{of:other}")].into_iter().map(|(n, p)| (n.to_string(), [(OS.to_string(), vec![p.to_string()])].into())).collect(), ..Default::default() };
+        assert_eq!(partners(&def, false).len(), 2);
+        assert_eq!(partners(&def, true).into_iter().collect::<Vec<_>>(), ["emu"], "only where it may write");
     }
 
     #[test]

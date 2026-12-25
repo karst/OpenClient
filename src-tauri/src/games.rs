@@ -355,7 +355,7 @@ mod tests {
         let pc = |n: &str| {
             let d = t.path().join(n);
             for f in ["roms", "user/Load"] { fs::create_dir_all(d.join(f)).unwrap(); }
-            Place { app: d.join("app"), data: Some(d.join("user")), folders: [("roms".to_string(), d.join("roms").to_string_lossy().into_owned())].into() }
+            Place { app: d.join("app"), data: Some(d.join("user")), folders: [("roms".to_string(), d.join("roms").to_string_lossy().into_owned())].into(), ..Default::default() }
         };
         let (a, b) = (pc("a"), pc("b"));
         let put = |at: &Place, f: &str, text: &str| { let p = at.data.as_ref().unwrap().join(f); fs::create_dir_all(p.parent().unwrap()).unwrap(); fs::write(p, text).unwrap() };

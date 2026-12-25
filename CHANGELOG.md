@@ -5,6 +5,7 @@ Changed something that people notice? Add a line under today's date (year-month-
 
 ## 2026-12-25
 
+- Two modules can share files, like the save of a game that both can play.
 - New: a Changelog tab in the settings, with what changed in OpenClient and in your modules.
 - After you press Launch, the button says "Starting..." until the game is there, so you can't start it twice by accident.
 - Force close stops a game, and everything it started.

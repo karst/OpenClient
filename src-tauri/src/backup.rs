@@ -127,7 +127,7 @@ impl Core {
         if let Some((_, per_os)) = b.backup.folders.iter().find(|(n, _)| format!("repo-{}", crate::repos::slug(n)) == folder) {
             let list = per_os.get(OS).cloned().unwrap_or_default();
             let now = self.place(b);
-            let usual = rpc::Place { app: now.app.clone(), data: None, folders: now.folders.clone() };
+            let usual = rpc::Place { app: now.app.clone(), data: None, folders: now.folders.clone(), others: now.others.clone() };
             places.extend([now, usual].iter().flat_map(|at| rpc::expand_all(&list, at)).filter_map(save_root).map(|d| d.join(rel)));
         }
         places.extend(olds.iter().filter_map(|o| Store::at(o).path(sha).ok()));

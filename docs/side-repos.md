@@ -212,6 +212,18 @@ Some games are a small file that needs others, like a `.json` with patches for a
 
 OpenClient shows a warning before the first copy. This never happens by itself, and deleting a game on one computer doesn't touch the others.
 
+## Sharing files with another module
+
+Can two modules of your side repo use the same files, like the save of a game that both can play? Then start a path with `{of:<id>}`, the own folder of that other entry, or use `{of:<id>:<name>}` for a folder that the user chose there:
+
+```json
+"paths": { "shared": { "windows": ["{of:my-emulator}/saves"], "linux": ["{of:my-emulator}/saves"] }, "games": { "windows": ["{of:my-emulator:roms}"], "linux": ["{of:my-emulator:roms}"] } }
+```
+
+- It only works for entries of the same side repo, and the user sees the full path before saying yes
+- `system.info` has `partners: { "my-emulator": { here, installed, running } }`. Isn't it there? Then OpenClient is too old for this
+- After `fs.copy` to a shared folder, the other module gets a `refresh`, and its backup runs. It works the other way around too
+
 ## One thing at a time
 
 Add `title: "My world"` to `openclient.render` while the user is looking at one thing inside the app. Your tabs then fill the window under that title. Leave it out again to go back.

@@ -82,7 +82,7 @@ function Frame({ box: now }: { box: Box }) {
   }, [id, name]);
   // Let the module react when its settings, the installed app or the place of your backup change.
   const backup = useStore().data?.backup.folder;
-  const signal = JSON.stringify([now.module!.settings, now.installed?.version, now.running, now.secrets, now.copying, now.busy, now.no_backup, backup]);
+  const signal = JSON.stringify([now.module!.settings, now.installed?.version, now.running, now.secrets, now.copying, now.busy, now.no_backup, now.touched, backup]);
   const first = useRef(true);
   useEffect(() => { if (first.current) first.current = false; else tell(id, "refresh"); }, [id, signal]);
   return <iframe ref={ref} sandbox="allow-scripts" title={name} aria-hidden tabIndex={-1} className="absolute size-0 border-0" />;
