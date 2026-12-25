@@ -34,7 +34,7 @@ const s = {
   folder: null, games: [], extras: [], fresh: [], pinned: [], names: new Map(),
   saves: new Map(), // in Ryubing: "game:user" or "game:device" -> save
   local: { done: {}, want: {}, skip: {} }, waiting: [], both: [], shots: [],
-  controls: null, swap: null, config: "", page: "system", gameConfig: "", setup: {}, trouble: {}, reports: [],
+  controls: null, face: {}, faceNow: "", swap: null, config: "", page: "system", gameConfig: "", setup: {}, trouble: {}, reports: [],
   sources: [], source: null, // other emulators, and the one you're looking at
   cur: null,
 };
@@ -239,6 +239,7 @@ async function loadHome() {
   await settleControls().catch((e) => { s.error = `Controls: ${e.message}`; });
   s.config = await read("user", "Config.json");
   await followNormal().catch(() => {});
+  await settleFaces().catch((e) => { s.error = `Controls: ${e.message}`; });
   await compareSetups().then(loadReports).catch((e) => { s.error = `Advice: ${e.message}`; });
   s.shots = (await list("user", "screenshots")).filter((f) => /\.(png|jpe?g)$/i.test(f.name)).sort((a, b) => b.time - a.time);
   s.pinned = await call("library.pins", { ids: s.games.map((x) => x.ref) });
@@ -404,6 +405,7 @@ async function settleControls() {
   const l = (s.local.controls ??= {}), before = JSON.stringify(l);
   s.controls = { ask: {}, off: !!l.off, has: {}, waits: {}, odd: [] };
   const all = await readControls();
+  await loadFace();
   s.controls.odd = all.odd;
   for (const kind of Object.keys(KINDS)) {
     const here = all[kind], text = await read("user", setFile(kind)), there = toJson(text)?.slots ?? null;
@@ -422,6 +424,7 @@ async function settleControls() {
     else await takeControls(kind, here, there, l);
   }
   if (JSON.stringify(l) !== before) await saveLocal();
+  s.faceNow = faceOf((await readControls()).pad) || NO_PAD();
 }
 async function chooseControls(kind, mine) {
   if (s.info.running) throw new Error(`Close ${APP} first.`);
@@ -439,8 +442,40 @@ async function undoControls(kind) {
   s.note = "The controls from before are back.";
 }
 
+// A, B, X and Y sit in other places on a Nintendo controller than on an Xbox one. So you choose what counts: the letter, or the
+// place. That changes those four buttons in the set above, and so on all your computers. FACES is different per module.
+const FACE_FILE = "OpenClient/controls/letters.json", WAYS = ["letters", "place"];
+const loadFace = async () => { s.face = (s.local.controls?.off ? s.local.face : toJson(await read("user", FACE_FILE))) ?? {}; };
+async function saveFace(face) {
+  s.face = face;
+  if (s.local.controls?.off) { s.local.face = face; await saveLocal(); } else await call("fs.writeText", { root: "user", path: FACE_FILE, text: JSON.stringify(face, null, 1) });
+}
+/** "letters", "place", "own" if you chose something else yourself, or "" without a controller. */
+function faceOf(pad) {
+  const all = Object.entries(pad).flatMap(([n, x]) => Object.entries(FACES(n, x.keys)).map(([k, v]) => [x.keys[k], v]));
+  return all.length ? WAYS.find((w, i) => all.every(([now, v]) => now === v[i])) ?? "own" : "";
+}
+async function setFace(way) {
+  if (s.info.running) throw new Error(`Close ${APP} first.`);
+  if (!WAYS.includes(way)) return;
+  const change = {};
+  for (const [n, x] of Object.entries((await readControls()).pad)) { const set = Object.fromEntries(Object.entries(FACES(n, x.keys)).map(([k, v]) => [k, v[WAYS.indexOf(way)]])); if (Object.keys(set).length) change[n] = { set, gone: [] }; }
+  if (Object.keys(change).length) await writeControls("pad", change);
+  await saveFace({ ...s.face, all: way });
+  await loadHome();
+  s.note = way === "letters" ? "Now the letters count. A in the game is A on your controller." : "Now the place counts, like on a Nintendo controller.";
+}
+const FACE_NAMES = { letters: "By letter: A in the game is A on your controller", place: "By place: where Nintendo has that button" };
+function faceBlocks() {
+  const now = s.faceNow;
+  if (!now) return [];
+  if (s.info.running) return [T(`The buttons A, B, X and Y: ${FACE_NAMES[now]?.split(":")[0].toLowerCase() ?? "your own choice"}. Close ${APP} to change it.`)];
+  return [{ type: "select", id: "face", label: "The buttons A, B, X and Y", value: now, options: Object.entries({ ...FACE_NAMES, ...(now === "own" ? { own: "The buttons that you chose yourself" } : {}) }).map(([id, title]) => ({ id, title })) },
+    T(`${FACE_TEXT} Do the buttons feel swapped? Then choose the other one.`)];
+}
+
 function controlsTab() {
-  const c = s.controls, l = s.local.controls ?? {}, blocks = [...status(),
+  const c = s.controls, l = s.local.controls ?? {}, blocks = [...status(), ...faceBlocks(),
     { type: "toggle", id: "ctloff", label: "Use the same controls on all my computers", value: !c?.off },
     T(`Change a button in ${APP} on one computer, and your others get it too, after they sync. Every computer keeps using its own controller.`)];
   if (s.info.running) blocks.push(T(`${APP} is open. Your controls are compared after you close it.`));
@@ -454,7 +489,7 @@ function controlsTab() {
   if (c?.odd.length) blocks.push(T(`These stay on this computer, because other devices don't know them: ${c.odd.slice(0, 12).join(", ")}${c.odd.length > 12 ? " and more" : ""}.`));
   return { id: "controls", title: "Controls", blocks };
 }
-const controlsAction = (what, name, value) => (what === "ctloff" ? work("", async () => { (s.local.controls ??= {}).off = !value; await saveLocal(); await settleControls(); })
+const controlsAction = (what, name, value) => (what === "face" ? work("", () => setFace(value)) : what === "ctloff" ? work("", async () => { (s.local.controls ??= {}).off = !value; await saveLocal(); await settleControls(); })
   : what === "ctlundo" ? work("", () => undoControls(name)) : work("", () => chooseControls(name, what === "ctlmine")));
 
 // Ryubing has one list with every player: the device, and what each button does.
@@ -464,6 +499,10 @@ const WAITS = { pad: "Your other computers have controls for a controller. Choos
 const DEVICE = /^(id|name|version|backend|controller_type|player_index|enable_dynamic_gamepad_swap|deadzone_(left|right)|range_(left|right)|trigger_threshold)$|^(motion|led)\b/;
 const ONLY_SOME = /^(Paddle\d|Misc\d|Touchpad|Single\w+)$/;
 const kindOf = (x) => (/^Gamepad/.test(x.backend) ? "pad" : x.backend === "WindowKeyboard" ? "keys" : "");
+
+/** [by letter, by place], for the buttons of an Xbox-like controller. Ryubing looks at the letters that are on it. */
+const FACES = (_, keys) => ("right_joycon.button_a" in keys ? { "right_joycon.button_a": ["A", "B"], "right_joycon.button_b": ["B", "A"], "right_joycon.button_x": ["X", "Y"], "right_joycon.button_y": ["Y", "X"] } : {});
+const NO_PAD = () => "", FACE_TEXT = "Switch games show the letters of Nintendo, where A is on the right and B at the bottom. On most other controllers it's the other way around.";
 
 // Ryubing listens to one device per player. "Dynamic Input Swap" makes it listen to the keyboard and your controllers, and
 // use the one you touched last. It has two switches for that and a list of devices, so all three have to fit.
@@ -858,16 +897,28 @@ const differs = (text, want) => (text ? want.map(([key, title, value, why]) => (
 // that file in Ryubing yourself, we renew it when your normal settings change. Controllers always follow the normal ones.
 const stamp = (t) => { let h = 5381; for (let i = 0; i < t.length; i++) h = (h * 33 + t.charCodeAt(i)) | 0; return `${t.length}.${h}`; };
 const withValues = (text, set) => Object.entries(set).reduce((t, [k, v]) => putIn(t, k, () => v), text);
-const freshCopy = (set) => { let t = withValues(s.config, set); if (getSetting(t, "use_input_global_config") !== undefined) t = putIn(t, "use_input_global_config", () => true); return t; };
+/** Other buttons for A, B, X and Y in one game only. Ryubing then uses the controls from the game's own file. */
+const FACE_KEYS = ["use_input_global_config", "input_config", SWAP];
+function withFace(text, way) {
+  const from = getSetting(text, "use_input_global_config") ? s.config : text, all = structuredClone(getSetting(from, "input_config") ?? []), lists = getSetting(from, SWAP);
+  for (const x of all) if (kindOf(x) === "pad" && x.right_joycon) for (const [k, v] of Object.entries(FACES("", { "right_joycon.button_a": "" }))) x.right_joycon[k.split(".")[1]] = v[WAYS.indexOf(way)];
+  let t = putIn(text, "input_config", () => all);
+  if (Array.isArray(lists) && listSpot(t, SWAP)) t = putIn(t, SWAP, () => lists);
+  return getSetting(t, "use_input_global_config") === undefined ? t : putIn(t, "use_input_global_config", () => false);
+}
+const freshCopy = (set, way) => { let t = withValues(s.config, set); if (getSetting(t, "use_input_global_config") !== undefined) t = putIn(t, "use_input_global_config", () => true); return way ? withFace(t, way) : t; };
 async function writeGame(id, text) { await call("fs.writeText", { root: "user", path: gameFile(id), text }); }
-async function tune(id, set, slow = careful(id)) {
+async function tune(id, set, slow = careful(id), face = s.local.tuned?.[id]?.face) {
   if (s.info.running) throw new Error("Close Ryubing first.");
   const all = (s.local.tuned ??= {}), old = all[id], text = await read("user", gameFile(id));
   if (text && !(old?.own && old.stamp === stamp(text))) { // these are settings that you made yourself in Ryubing
     const before = { ...(old?.before ?? {}) };
-    for (const k of Object.keys(set)) before[k] ??= getSetting(text, k);
-    await writeGame(id, withValues(text, set)); all[id] = { own: false, before, careful: slow };
-  } else { const next = freshCopy(set); await writeGame(id, next); all[id] = { own: true, set, stamp: stamp(next), careful: slow }; }
+    for (const k of [...Object.keys(set), ...(face ? FACE_KEYS : [])]) before[k] ??= getSetting(text, k);
+    let next = withValues(text, set);
+    if (face) next = withFace(next, face);
+    else if (old?.face) for (const k of FACE_KEYS) { if (before[k] !== undefined) next = putIn(next, k, () => before[k]); delete before[k]; }
+    await writeGame(id, next); all[id] = { own: false, before, careful: slow, face };
+  } else { const next = freshCopy(set, face); await writeGame(id, next); all[id] = { own: true, set, stamp: stamp(next), careful: slow, face }; }
   await saveLocal();
 }
 async function untune(id) {
@@ -882,13 +933,30 @@ async function followNormal() {
   let changed = false;
   for (const [id, x] of Object.entries(s.local.tuned ?? {})) {
     if (!x.own) continue;
-    const text = await read("user", gameFile(id)), next = freshCopy(x.set);
-    if (!text) delete s.local.tuned[id]; else if (stamp(text) !== x.stamp) s.local.tuned[id] = { own: false, careful: x.careful, before: Object.fromEntries(Object.keys(x.set).map((k) => [k, getSetting(s.config, k)])) };
+    const text = await read("user", gameFile(id)), next = freshCopy(x.set, x.face);
+    if (!text) delete s.local.tuned[id]; else if (stamp(text) !== x.stamp) s.local.tuned[id] = { own: false, careful: x.careful, face: x.face, before: Object.fromEntries([...Object.keys(x.set), ...(x.face ? FACE_KEYS : [])].map((k) => [k, getSetting(s.config, k)])) };
     else if (next !== text) { await writeGame(id, next); x.stamp = stamp(next); } else continue;
     changed = true;
   }
   if (changed) await saveLocal();
 }
+
+/** Games with their own choice for A, B, X and Y. It comes along from your other computers. */
+async function settleFaces() {
+  if (s.info.running || !s.config) return;
+  for (const g of s.games.filter((x) => x.here && x.id)) {
+    const want = WAYS.find((w) => w === s.face.games?.[g.id]) ?? null, now = s.local.tuned?.[g.id];
+    if (want !== (now?.face ?? null)) await tune(g.id, now?.own ? now.set : {}, !!now?.careful, want);
+  }
+}
+async function setGameFace(id, way) {
+  if (s.info.running) throw new Error("Close Ryubing first.");
+  const games = { ...s.face.games }; if (WAYS.includes(way)) games[id] = way; else delete games[id];
+  await saveFace({ ...s.face, games }); await settleFaces();
+}
+const gameFaceBlocks = (g) => (!g.id || !s.faceNow ? [] : s.info.running ? [T("Close Ryubing to change the buttons A, B, X and Y of this game.")] : [
+  { type: "select", id: "gameface", label: "The buttons A, B, X and Y in this game", value: s.face.games?.[g.id] ?? "", options: [["", "The same as in all games"], ...Object.entries(FACE_NAMES)].map(([id, title]) => ({ id, title })) },
+  T("Does a mod show the letters of an Xbox controller in this game? Then choose by place, so the letters fit again.")]);
 
 // Every computer writes down which update, DLC and mods a game has there. So the others can see what they miss. A mod that is
 // still being synced has fewer files, and a game with half a mod goes wrong in strange ways.
@@ -1145,7 +1213,7 @@ function gameTabs(g, back) {
     adviceTab(g),
     tab("saves", "Saves", [...status(), ...(save ? [T(save.files ? `Last saved ${date(save.time)}. ${count(save.files, "file")}, ${size(save.size)}.` : "No save yet. Save in the game first."), B("saveopen", "Open folder")] : [T(g.id ? "No save yet. Ryubing makes a place for it when you start the game." : "OpenClient doesn't know yet which save belongs to this file. Start the game once, then press Refresh. Or put the number of the game in the file name, like [0100ABCD00001000].")]),
       ...(s.info.backup ? [T("OpenClient keeps a copy of this save in your backup. It's renewed after you close Ryubing.")] : [])]),
-    tab("mods", "Mods", [...status(), ...(g.id ? [B("modopen", "Open the mods folder"), T("Every mod has its own folder in there. Close Ryubing to switch one on or off."), ...(s.info.running ? [] : (g.modList ?? []).map((m) => ({ type: "toggle", id: `modon:${m.path}`, label: m.name, value: m.on })))] : [T("Start the game once first.")]),
+    tab("mods", "Mods", [...status(), ...gameFaceBlocks(g), ...(g.id ? [B("modopen", "Open the mods folder"), T("Every mod has its own folder in there. Close Ryubing to switch one on or off."), ...(s.info.running ? [] : (g.modList ?? []).map((m) => ({ type: "toggle", id: `modon:${m.path}`, label: m.name, value: m.on })))] : [T("Start the game once first.")]),
       { type: "list", id: "mod", items: (g.mods ?? []).map((m) => ({ id: m.name, title: m.name, more: [{ id: "delete", label: "Delete" }] })) }]),
     tab("notes", "Notes", [...status(), { type: "editor", id: "notes", label: `Your notes about ${g.name}`, value: g.notes ?? "" }]),
   ];
@@ -1232,8 +1300,9 @@ openclient.on("action", ({ id, item, value, action }) => {
     case "suit": return work("", async () => { for (const x of differs(s.config, wanted(""))) await setSetting(x.key, () => x.value); await loadHome(); s.note = "Changed for all games that don't have their own settings."; });
     case "setpage": s.page = value; return draw();
     case "set": return work("", () => changeOption(name, value));
+    case "gameface": return work("", async () => { await setGameFace(c.id, value); await loadGame(c.ref); s.note = "Changed for this game only."; });
     case "swap": return work("", async () => { await setSwap(value); s.local.swap = value; await saveLocal(); s.swap = await swapNow(); });
-    case "ctloff": case "ctlmine": case "ctltheirs": case "ctlundo": return controlsAction(what, name, value);
+    case "face": case "ctloff": case "ctlmine": case "ctltheirs": case "ctlundo": return controlsAction(what, name, value);
 
     case "play": return work("Starting...", () => start(c));
     case "pin": return work("", () => togglePin(c));

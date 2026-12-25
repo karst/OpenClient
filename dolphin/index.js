@@ -19,7 +19,7 @@ const s = {
   busy: "", error: "", note: "", info: {}, view: "home", query: "",
   folder: null, games: [], hidden: 0, pinned: [], names: null,
   want: new Set(), // mods that are being downloaded
-  local: {}, controls: null,
+  local: {}, controls: null, face: {}, faceNow: "",
   cur: null, // the game you're looking at
 };
 
@@ -310,7 +310,7 @@ async function setPad(g, choice) {
   // A layout that you made on another computer is a better guess than one of ours.
   const now = await padNow(g), copy = now.name && !now.works ? await forHere(g, now.name) : null, shared = await sharedPad(g);
   const use = choice && (choice !== "shared" || shared) && (choice !== "copy" || copy) ? choice : now.works ? "dolphin" : copy ? "copy" : shared ? "shared" : usual(g);
-  const pad = PADS[use] ?? { copy: copy && { lines: copy }, shared: shared && { lines: shared } }[use];
+  const pad = (PADS[use] && { lines: faced(PADS[use].lines) }) ?? { copy: copy && { lines: copy }, shared: shared && { lines: shared } }[use];
   const name = pad ? `OpenClient_${use === "copy" ? `copy_${now.name}` : use}` : use.startsWith("own:") ? use.slice(4) : "";
   if (pad) {
     const file = `${p.dir}/${name}.ini`, text = ["[Profile]", "Device = XInput/0/Gamepad", ...Object.entries(pad.lines).map(([k, v]) => `${k} = ${v}`), ""].join("\n");
@@ -389,6 +389,7 @@ async function settleControls() {
   const l = (s.local.controls ??= {}), before = JSON.stringify(l);
   s.controls = { ask: {}, off: !!l.off, has: {}, waits: {}, odd: [] };
   const all = await readControls();
+  await loadFace();
   s.controls.odd = all.odd;
   for (const kind of Object.keys(KINDS)) {
     const here = all[kind], text = await read("user", setFile(kind)), there = toJson(text)?.slots ?? null;
@@ -407,6 +408,7 @@ async function settleControls() {
     else await takeControls(kind, here, there, l);
   }
   if (JSON.stringify(l) !== before) await saveLocal();
+  s.faceNow = faceOf((await readControls()).pad) || NO_PAD();
 }
 async function chooseControls(kind, mine) {
   if (s.info.running) throw new Error(`Close ${APP} first.`);
@@ -424,8 +426,40 @@ async function undoControls(kind) {
   s.note = "The controls from before are back.";
 }
 
+// A, B, X and Y sit in other places on a Nintendo controller than on an Xbox one. So you choose what counts: the letter, or the
+// place. That changes those four buttons in the set above, and so on all your computers. FACES is different per module.
+const FACE_FILE = "OpenClient/controls/letters.json", WAYS = ["letters", "place"];
+const loadFace = async () => { s.face = (s.local.controls?.off ? s.local.face : toJson(await read("user", FACE_FILE))) ?? {}; };
+async function saveFace(face) {
+  s.face = face;
+  if (s.local.controls?.off) { s.local.face = face; await saveLocal(); } else await call("fs.writeText", { root: "user", path: FACE_FILE, text: JSON.stringify(face, null, 1) });
+}
+/** "letters", "place", "own" if you chose something else yourself, or "" without a controller. */
+function faceOf(pad) {
+  const all = Object.entries(pad).flatMap(([n, x]) => Object.entries(FACES(n, x.keys)).map(([k, v]) => [x.keys[k], v]));
+  return all.length ? WAYS.find((w, i) => all.every(([now, v]) => now === v[i])) ?? "own" : "";
+}
+async function setFace(way) {
+  if (s.info.running) throw new Error(`Close ${APP} first.`);
+  if (!WAYS.includes(way)) return;
+  const change = {};
+  for (const [n, x] of Object.entries((await readControls()).pad)) { const set = Object.fromEntries(Object.entries(FACES(n, x.keys)).map(([k, v]) => [k, v[WAYS.indexOf(way)]])); if (Object.keys(set).length) change[n] = { set, gone: [] }; }
+  if (Object.keys(change).length) await writeControls("pad", change);
+  await saveFace({ ...s.face, all: way });
+  await loadHome();
+  s.note = way === "letters" ? "Now the letters count. A in the game is A on your controller." : "Now the place counts, like on a Nintendo controller.";
+}
+const FACE_NAMES = { letters: "By letter: A in the game is A on your controller", place: "By place: where Nintendo has that button" };
+function faceBlocks() {
+  const now = s.faceNow;
+  if (!now) return [];
+  if (s.info.running) return [T(`The buttons A, B, X and Y: ${FACE_NAMES[now]?.split(":")[0].toLowerCase() ?? "your own choice"}. Close ${APP} to change it.`)];
+  return [{ type: "select", id: "face", label: "The buttons A, B, X and Y", value: now, options: Object.entries({ ...FACE_NAMES, ...(now === "own" ? { own: "The buttons that you chose yourself" } : {}) }).map(([id, title]) => ({ id, title })) },
+    T(`${FACE_TEXT} Do the buttons feel swapped? Then choose the other one.`)];
+}
+
 function controlsTab() {
-  const c = s.controls, l = s.local.controls ?? {}, blocks = [...status(),
+  const c = s.controls, l = s.local.controls ?? {}, blocks = [...status(), ...faceBlocks(),
     { type: "toggle", id: "ctloff", label: "Use the same controls on all my computers", value: !c?.off },
     T(`Change a button in ${APP} on one computer, and your others get it too, after they sync. Every computer keeps using its own controller.`)];
   if (s.info.running) blocks.push(T(`${APP} is open. Your controls are compared after you close it.`));
@@ -439,7 +473,7 @@ function controlsTab() {
   if (c?.odd.length) blocks.push(T(`These stay on this computer, because other devices don't know them: ${c.odd.slice(0, 12).join(", ")}${c.odd.length > 12 ? " and more" : ""}.`));
   return { id: "controls", title: "Controls", blocks };
 }
-const controlsAction = (what, name, value) => (what === "ctloff" ? work("", async () => { (s.local.controls ??= {}).off = !value; await saveLocal(); await settleControls(); })
+const controlsAction = (what, name, value) => (what === "face" ? work("", () => setFace(value)) : what === "ctloff" ? work("", async () => { (s.local.controls ??= {}).off = !value; await saveLocal(); await settleControls(); })
   : what === "ctlundo" ? work("", () => undoControls(name)) : work("", () => chooseControls(name, what === "ctlmine")));
 
 // Dolphin has a section per player, in GCPadNew.ini and WiimoteNew.ini. "Device" says which controller, the rest is the layout.
@@ -485,6 +519,14 @@ function layoutOf(all, d) {
   for (const [k, v] of Object.entries(all)) { if (DEVICE.test(k)) continue; const x = inNames(v, d.names, d.knows); if (x === null) slot.own.push(k); else slot.keys[k] = x; }
   return slot;
 }
+/** [by letter, by place], in the names of Windows. On a GameCube controller A is the big button, with B on the left and X on the right. */
+const FACES = (name, keys) => Object.fromEntries(Object.entries(/^GCPad/.test(name) ? { "Buttons/A": "AA", "Buttons/B": "BX", "Buttons/X": "XB", "Buttons/Y": "YY" } : keys.Extension === "Classic" ? { "Classic/Buttons/A": "AB", "Classic/Buttons/B": "BA", "Classic/Buttons/X": "XY", "Classic/Buttons/Y": "YX" } : {})
+  .map(([k, v]) => [k, [...v].map((x) => `\`Button ${x}\``)]));
+/** On Windows our own layouts work without a controller in Dolphin's settings. Those go by place, if you chose nothing. */
+const NO_PAD = () => (s.info.os === "windows" ? s.face.all ?? "place" : "");
+const FACE_TEXT = "Games show the letters of a GameCube or Classic controller, and those sit in other places than on most controllers. It doesn't matter for a Wii Remote.";
+/** One of our own layouts, with the letters or places that you chose. */
+const faced = (lines) => { const f = FACES("Classic/Buttons/A" in lines ? "Wiimote1" : "Buttons/Y" in lines ? "GCPad1" : "", lines); return WAYS.includes(s.face?.all) ? { ...lines, ...Object.fromEntries(Object.entries(f).map(([k, v]) => [k, v[WAYS.indexOf(s.face.all)]])) } : lines; };
 /** Ryubing's module knows the standard layout. Here we always ask. */
 const untouched = () => false;
 async function readControls() {
@@ -779,7 +821,7 @@ openclient.on("action", ({ id, item, value, action }) => {
       if (action === "edit") return work("Reading...", async () => { if (s.cur?.path !== item) s.cur = null; await loadGame(item); s.view = "game"; });
       return g.here ? work("Starting...", () => start(item)) : work("", async () => { await getGame(g); await loadHome(); });
 
-    case "ctloff": case "ctlmine": case "ctltheirs": case "ctlundo": return controlsAction(what, name, value);
+    case "face": case "ctloff": case "ctlmine": case "ctltheirs": case "ctlundo": return controlsAction(what, name, value);
 
     case "play": return work("Starting...", () => start(c.path));
     case "pin": return work("", () => togglePin(c));
