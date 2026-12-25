@@ -31,7 +31,7 @@ const EMULATORS = [
 /** Everything the screen depends on. Change it, then call draw(). */
 const s = {
   busy: "", error: "", note: "", info: {}, view: "home", query: "",
-  folder: null, games: [], extras: 0, pinned: [], names: new Map(),
+  folder: null, games: [], extras: [], fresh: [], pinned: [], names: new Map(),
   saves: new Map(), // in Ryubing: "game:user" or "game:device" -> save
   local: { done: {}, want: {}, skip: {} }, waiting: [], both: [], shots: [],
   controls: null,
@@ -218,18 +218,20 @@ async function loadHome() {
   written = null;
   await loadNames();
   const all = [...g.games.filter((x) => TYPES.test(x.path)).map((x) => ({ ...x, root: "roms" })), ...await filesIn("roms2", "")], games = [];
-  s.extras = 0;
+  s.extras = [];
   for (const x of all) {
     const key = `${x.root}/${x.path}|${x.size}`;
     if (!known.has(key)) known.set(key, x.here ? await identify(x.root, x.path).catch(() => "") : (x.path.match(/\[(0[01][0-9a-f]{14})\]/i)?.[1] ?? "").toLowerCase());
     let id = known.get(key);
     // Updates and extra content have their own number, and can't be started.
-    if ((id && !id.endsWith("000")) || (!id && /\b(update|dlc)\b/i.test(x.path))) { s.extras++; continue; }
+    if ((id && !id.endsWith("000")) || (!id && /\b(update|dlc)\b/i.test(x.path))) { s.extras.push({ ...x, id }); continue; }
     const file = fromFile(x.path);
     if (!id) id = [...s.names].find(([, n]) => plain(n) === plain(file))?.[0] ?? "";
     games.push({ ...x, ref: `${x.root}/${x.path}`, id, name: s.names.get(id) || file });
   }
   s.games = games.sort((a, b) => a.name.localeCompare(b.name));
+  await tellRyubing().catch(() => {});
+  await findNew();
   await loadSaves();
   await settle();
   await settleControls().catch((e) => { s.error = `Controls: ${e.message}`; });
@@ -269,21 +271,55 @@ const shown = (x, v) => (v === undefined ? "unknown" : x.show ? x.show(v) : v ==
 
 /** One value at the top level of Config.json. We change only that text: some numbers in it are too large for JavaScript. */
 const spot = (key) => new RegExp(`^( {2}|\\t)"${key}":[ \\t]*("(?:[^"\\\\]|\\\\.)*"|\\[[^\\]]*\\]|-?[\\w.+-]+)`, "m");
-const getSetting = (text, key) => parse(text.match(spot(key))?.[2] ?? "") ?? undefined;
+const getSetting = (text, key) => { const at = listSpot(text, key); return parse(at ? text.slice(...at) : text.match(spot(key))?.[2] ?? "") ?? undefined; };
 async function setSetting(key, change, fill) {
   if (s.info.running) throw new Error("Close Ryubing first.");
   const text = await read("user", "Config.json");
-  if (!spot(key).test(text)) throw new Error("Start Ryubing once and close it. After that, its settings are there to change.");
-  const next = text.replace(spot(key), (_, space) => `${space}"${key}": ${JSON.stringify(change(getSetting(text, key)))}`);
+  const at = listSpot(text, key); // names of folders can have [ and ] in them
+  if (!at && !spot(key).test(text)) throw new Error("Start Ryubing once and close it. After that, its settings are there to change.");
+  const value = JSON.stringify(change(getSetting(text, key)));
+  const next = at ? text.slice(0, at[0]) + value + text.slice(at[1]) : text.replace(spot(key), (_, space) => `${space}"${key}": ${value}`);
   if (parse(next) === null) throw new Error("Ryubing's settings file has something in it that this module doesn't understand. Nothing was changed.");
   await call("fs.writeText", { root: "user", path: "Config.json", text: next, ...(fill ? { fill: true } : {}) });
 }
 const samePath = (a, b) => a.replace(/[\\/]+/g, "/").replace(/\/$/, "").toLowerCase() === b.replace(/[\\/]+/g, "/").replace(/\/$/, "").toLowerCase();
 const once = (l) => l.filter((x, i) => l.findIndex((y) => samePath(x, y)) === i);
-/** Lets Ryubing's own list show the folder too. OpenClient fills in {roms}. */
-async function tellRyubing(root) {
-  await setSetting("game_dirs", (l) => [...(l ?? []), `{${root}}`], true);
-  await setSetting("game_dirs", (l) => once(l ?? []));
+/** The folders where Ryubing looks for games, and those for updates and DLC. We use the same ones for both. */
+const LISTS = ["game_dirs", "autoload_dirs"];
+/** Tells Ryubing about your folders. OpenClient fills in {roms}. Only once Ryubing has made its settings. */
+async function tellRyubing() {
+  if (s.info.running) return;
+  const told = (s.local.told ??= {}), before = JSON.stringify(told);
+  for (const root of ["roms", "roms2"]) {
+    if (root === "roms" ? !s.folder : !(await list(root, "")).length) continue;
+    const text = await read("user", "Config.json"), where = root === "roms" ? s.folder : told[root];
+    for (const key of LISTS) {
+      const now = getSetting(text, key);
+      if (!Array.isArray(now) || (where && now.some((d) => samePath(d, where)))) continue;
+      await setSetting(key, (l) => [...l, `{${root}}`], true);
+      await setSetting(key, (l) => { told[root] = l.at(-1); return once(l); });
+    }
+  }
+  if (JSON.stringify(told) !== before) await saveLocal();
+}
+
+/** The game that an update or DLC belongs to. A game has room for 8192 numbers, and its own is the first. */
+const gameOf = (id) => (BigInt(`0x${id}`) & ~0x1fffn).toString(16).padStart(16, "0");
+const texts = (x) => (typeof x === "string" ? [x] : x && typeof x === "object" ? Object.values(x).flatMap(texts) : []);
+/** Ryubing only looks for updates and DLC when you open it without a game. This finds the ones it doesn't know yet. */
+async function findNew() {
+  const out = [], knows = new Map();
+  for (const x of s.extras) {
+    const id = x.id && gameOf(x.id);
+    if (!x.here || !/\.nsp$/i.test(x.path) || !s.games.some((g) => g.id === id && g.here)) continue;
+    if (!knows.has(id)) {
+      const all = [];
+      for (const f of ["updates.json", "dlc.json"]) all.push(...texts(parse(await read("user", `games/${id}/${f}`))));
+      knows.set(id, new Set(all.map((t) => t.split(/[\\/]/).pop())));
+    }
+    if (!knows.get(id).has(x.path.split("/").pop())) out.push({ ...x, game: id });
+  }
+  s.fresh = out;
 }
 
 // ------------------------------------------------------------------ the same controls on all your computers
@@ -557,10 +593,18 @@ function questions() {
   ];
 }
 
+function freshBlocks() {
+  if (!s.fresh.length || !s.info.installed) return [];
+  const names = [...new Set(s.fresh.map((x) => nameOf(x.game)))];
+  return [{ type: "heading", text: "New updates or DLC" },
+    T(`Ryubing doesn't know ${count(s.fresh.length, "file")} yet, for ${names.slice(0, 5).join(", ")}${names.length > 5 ? " and more" : ""}. It only looks for them when you open Ryubing itself, not when you start a game. So open it once, wait until it says that it added them, and close it. Is it still here after doing that twice? Then Ryubing can't read that file.`),
+    ...(s.info.running ? [] : [B("ryubing", "Open Ryubing to add them", { main: true })])];
+}
+
 function gamesTab() {
   const q = s.query.toLowerCase(), items = s.games.filter((g) => g.name.toLowerCase().includes(q)), saved = s.games.filter((g) => g.saved);
   return { id: "games", title: "Games", blocks: [
-    ...setup(), ...(s.folder ? [B("reload", "Refresh"), B("folder:roms", "Choose another folder"), B("folder:roms2", "Second folder"), B("ryubing", "Open Ryubing")] : []), ...status(), ...questions(),
+    ...setup(), ...(s.folder ? [B("reload", "Refresh"), B("folder:roms", "Choose another folder"), B("folder:roms2", "Second folder"), B("ryubing", "Open Ryubing")] : []), ...status(), ...freshBlocks(), ...questions(),
     ...(s.folder ? [] : [T("Choose the folder with your games. OpenClient only reads it: nothing is moved or changed. Do you have another emulator? Then look under From other emulators first, that finds your folder for you."), B("folder:roms", "Choose folder", { main: true }),
       T("OpenClient doesn't come with games and can't download them. Use copies of games that you own. Ryubing also needs the keys and firmware of your own console. You add those in Ryubing itself.")]),
     ...(s.games.length > 8 ? [{ type: "input", id: "search", label: "Search your games", value: s.query }] : []),
@@ -570,7 +614,7 @@ function gamesTab() {
       more: g.here ? [{ id: "edit", label: "Details" }, { id: "pin", label: canPin(g) }] : g.busy ? [] : [{ id: "forget", label: "Remove from backup", confirm: LAST(g) }],
       ...(s.info.backup && g.here && !g.busy && g.root === "roms" ? { on: g.saved, onLabel: "Back up" } : {}),
     })) },
-    ...(s.extras ? [T(`${count(s.extras, "update or extra")} for your games in these folders. Add those to a game in Ryubing itself.`)] : []),
+    ...(s.extras.length ? [T(`${count(s.extras.length, "update or DLC file", "update and DLC files")} in these folders. Ryubing uses the newest update by itself. You can change that in Ryubing: right-click a game, then Manage Updates or Manage DLC.`)] : []),
     ...(saved.length ? [T(`${count(saved.length, "game")} in your backup, together ${size(saved.reduce((n, g) => n + (g.saved_size ?? g.size), 0))}. Never share that folder.`)] : []),
   ] };
 }
@@ -637,8 +681,8 @@ const remove = (path) => call("fs.delete", { root: "user", paths: [path] });
 const pick = (name, start) => call("ui.pickFolder", { name, start, title: name.startsWith("other") ? "The folder of your other emulator" : "The folder with your games" });
 async function useFolder(name, start) {
   if (!await pick(name, start)) return false;
-  await loadHome();
-  await tellRyubing(name).catch(() => {}); // only once Ryubing has made its settings
+  if (s.local.told?.[name]) { delete s.local.told[name]; await saveLocal(); }
+  await loadHome(); // this also tells Ryubing
   return true;
 }
 
