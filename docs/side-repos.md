@@ -150,6 +150,7 @@ A module without one, like a tool or a sound set, isn't in the library. Its tabs
 | `fs.writeText { root, path, text }` | `fs:<root>_write` | Also `fs.writeBytes { data }` with base64 |
 | `fs.readBytes { root, path }` | `fs:<root>_read` | Base64, up to 5 MB. With `offset` and `length` you get a part of a larger file. `fs.readText` takes `tail: 5000` for only the end of a log |
 | `fs.delete { root, paths }` | `fs:<root>_delete` | OpenClient asks the user first. Gives `false` if they say no |
+| `backup.newest` | - | Gets the newest saves from your other computers, also for apps that this one shares a folder with. Use it before you start a game. Waits 12 seconds per app at most |
 | `backup.items`, `backup.choose { item, on }` | `backup:choose` | What's in the backup of this app |
 | `secrets.list` | none | Which keys are filled in: `{ curseforge: true }`. Never the key itself |
 | `ui.openFolder { root, path }` | `fs:<root>_read` | Opens it in the file manager |

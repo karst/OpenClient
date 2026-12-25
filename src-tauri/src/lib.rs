@@ -685,6 +685,8 @@ impl Core {
                 if unsaved >= 60.0 { save(&mut unsaved); }
             };
             if !job { unsaved += tick.elapsed().as_secs_f64().min(1.0); }
+            // You played until now, so not only when you started counts. That can be a different day.
+            if !job { for i in [Some(&id), tile.as_ref()].into_iter().flatten() { let _ = me.db.edit(i, |b| b.last_played = Some(now())); } }
             save(&mut unsaved);
             let secs = t.elapsed().as_secs();
             let (code, signal) = child.status();
@@ -1466,7 +1468,8 @@ async fn module_rpc(c: St<'_>, id: String, method: String, params: Value) -> R<V
         rpc::Reply::Info => Ok(json!({ "os": OS, "running": c.running.lock().unwrap().contains(&id), "installed": b.installed.is_some(), "installing": b.installed.is_none() && c.busy.lock().unwrap().contains(&id), "backup": c.backup_folder().is_some() && !b.no_backup, "packs": true, "copy": true, "progress": true, "osEnv": true, "left": c.left_running(&id).map(|f| f.open()), "partners": b.module.iter().flat_map(|m| rpc::partners(&m.def, false)).map(|n| {
             let o = c.db.get(&format!("{}--{}", b.repo_id, repos::slug(&n))).ok();
             let running = o.as_ref().is_some_and(|o| c.running.lock().unwrap().contains(&o.id));
-            (n, json!({ "here": o.is_some(), "installed": o.is_some_and(|o| o.installed.is_some()), "running": running }))
+            let save = o.as_ref().and_then(|o| c.db.setting(&format!("latest_save:{}", o.id))).and_then(|s| serde_json::from_str::<Value>(&s).ok());
+            (n, json!({ "here": o.is_some(), "installed": o.is_some_and(|o| o.installed.is_some()), "running": running, "latestSave": save }))
         }).collect::<serde_json::Map<_, _>>(), "ended": c.ends.lock().unwrap().get(&id), "controller": gamepad::there() })),
         rpc::Reply::Secrets => {
             let have = c.module_keys.lock().unwrap();
@@ -1493,6 +1496,12 @@ async fn module_rpc(c: St<'_>, id: String, method: String, params: Value) -> R<V
             Ok(json!(n))
         }
         rpc::Reply::Game { how, path, pack } => { let c = c.inner().clone(); tokio::task::spawn_blocking(move || c.game_copy(&b, &how, &path, pack)).await.map_err(|e| e.to_string())?.map(|_| json!(true)) }
+        rpc::Reply::BackupNewest => {
+            let mut all = vec![id.clone()];
+            all.extend(b.module.iter().flat_map(|m| rpc::partners(&m.def, false)).map(|n| format!("{}--{}", b.repo_id, repos::slug(&n))).filter(|o| c.db.get(o).is_ok()));
+            for o in all { c.sync_before_play(&o).await; }
+            Ok(json!(true))
+        }
         rpc::Reply::BackupItems => items_of(c.inner().clone(), id).await.map(|v| json!(v)),
         rpc::Reply::BackupChoose { item, on } => choose_item(&c, &id, item, on).map(|_| json!(true)),
         rpc::Reply::OpenFolder(p) => open_url(&p.to_string_lossy()).map(|_| json!(true)),

@@ -3,6 +3,11 @@
 What changed in OpenClient, in plain words. You also see this list in the app: Settings > Changelog.
 Changed something that people notice? Add a line under today's date (year-month-day), one line per change.
 
+## 2026-12-26
+
+- "Last played" is the moment you stopped playing. Before, it was the moment you started, so after midnight it said "Yesterday".
+- PokeV-Recomp gets your newest save from your other computers when you press Launch.
+
 ## 2026-12-25
 
 - Windows: Steam can start a game for you, also when you opened OpenClient without Steam. A controller then works as a controller, and not as a keyboard. PokeV-Recomp uses it.

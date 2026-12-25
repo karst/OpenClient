@@ -146,7 +146,7 @@ fn arg<'a>(p: &'a Value, k: &str) -> R<&'a str> {
 pub enum Reply {
     Value(Value), Spawn(Vec<String>), StopLeft, Script(usize),
     Fetch(String, /** Sent along, as JSON. */ Option<Value>), OpenUrl(String), Files, Download(Download), Import(Import), Remove { root: String, path: String },
-    Info, Secrets, BackupItems, BackupChoose { item: String, on: bool }, OpenFolder(PathBuf), ImageUrl(String),
+    Info, Secrets, BackupItems, /** Get the newest saves of this app, and of the ones it shares a folder with. */ BackupNewest, BackupChoose { item: String, on: bool }, OpenFolder(PathBuf), ImageUrl(String),
     PickFolder { name: String, title: String, /** Where the window opens, if that folder exists. */ start: String },
     /// From, to, and a short name for the place of what it replaces. None = don't keep that.
     Copy { from: PathBuf, to: PathBuf, keep: Option<String>, title: String }, Games, Game { how: String, path: String, pack: Option<Pack> },
@@ -333,6 +333,7 @@ pub fn handle(m: &Module, at: &Place, method: &str, params: &Value) -> R<Reply> 
         "settings.get" => m.settings.clone(),
         "system.info" => return Ok(Reply::Info),
         "secrets.list" => return Ok(Reply::Secrets),
+        "backup.newest" => return Ok(Reply::BackupNewest),
         "backup.items" => { need(m, "backup:choose")?; return Ok(Reply::BackupItems) }
         "backup.choose" => {
             need(m, "backup:choose")?;
