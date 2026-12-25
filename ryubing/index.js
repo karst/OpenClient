@@ -1064,7 +1064,7 @@ async function loadReports() {
       const x = readLog(await call("fs.readText", { root: "logs", path: f.name, tail: 1000000 }).catch(() => ""));
       if (!x) continue;
       const own = await read("user", gameFile(x.id)), e = s.info.ended, ended = e && Math.abs(e.time - f.time) < 180 ? e : null;
-      const now = { time: f.time, played: x.played, how: ended?.how, signal: ended?.signal ?? ended?.code ?? undefined, lowest: ended?.lowest };
+      const now = { time: f.time, played: x.played, how: ended?.how, signal: ended?.signal ?? ended?.code ?? undefined, lowest: ended?.lowest, steamPad: ended?.steamPad };
       const runs = [now, ...(parse(await read("user", path))?.runs ?? []).filter((r) => r.time !== f.time)].slice(0, 8);
       const settings = Object.fromEntries(TELLING.map((k) => [k, getSetting(own || s.config, k)]).filter(([, v]) => v !== undefined));
       await call("fs.writeText", { root: "user", path, text: JSON.stringify({ os: s.info.os, deck: isDeck(), ...now, ...x, settings, ownSettings: !!own, runs }) });

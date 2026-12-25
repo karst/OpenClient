@@ -823,7 +823,8 @@
         "fullscreen": [
           "--fullscreen"
         ],
-        "no_steam_layer": true
+        "no_steam_layer": true,
+        "only_steam_pad": true
       },
       "backup": {
         "skip_app_folder": true,
