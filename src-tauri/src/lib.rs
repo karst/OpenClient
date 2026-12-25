@@ -29,6 +29,7 @@ mod shortcuts;
 mod sounds;
 mod layouts;
 mod overlay;
+mod handoff;
 mod steam;
 mod swap;
 mod steamgriddb;
@@ -513,16 +514,20 @@ impl Core {
             // With Wine or Proton the game sees other paths than we do.
             if b.settings.runner == "native" && b.is_contained() { for line in find::fill(&b.data.find, &self.place(&b)) { self.log(id, line); } }
         }
-        let layout = self.db.get(id).is_ok_and(|b| self.use_layout(&b, tile.as_deref()));
+        let mut layout = false;
+        self.changed(); // Steam can take a few seconds, so show that something is happening
         let started = self.db.get(id).and_then(|b| {
             // A module that starts a game in its app, like an emulator, also gives it options.
             let game = !extra.is_empty() || shelves::shelf_of(&b, &self.db.boxes()?, &self.db.repos()?).is_none_or(|s| s == "games");
             let fill = (overlay::by_steam() || gaming_mode()) && whole_screen(&b.settings.window, game);
             // The app's own way is the nicest. It's only for this time, so it changes nothing in your settings.
             let args = if fill { with_fullscreen(&b.data, extra) } else { extra.to_vec() };
-            runner::launch(&b, &self.dir(id).current(), &args).map(|c| (b, c, fill))
+            let command = runner::command(&b, &self.dir(id).current(), &args)?;
+            if let Some(p) = self.through_steam(&b, tile.as_deref(), &command)? { return Ok((b, p, fill)) }
+            layout = self.use_layout(&b, tile.as_deref());
+            runner::start(&b, command).map(|c| (b, handoff::Playing::Ours(c), fill))
         });
-        let (b, mut child, fill) = started.inspect_err(|_| { self.running.lock().unwrap().remove(id); if layout { self.free_layout(); } })?;
+        let (b, mut child, fill) = started.inspect_err(|_| { self.running.lock().unwrap().remove(id); if layout { self.free_layout(); } self.changed(); })?;
         self.db.edit(id, |b| b.last_played = Some(now()))?;
         if let Some(t) = &tile {
             self.running.lock().unwrap().insert(t.clone());
@@ -530,8 +535,9 @@ impl Core {
         }
         self.changed();
         self.log(id, format!("Started {}", b.name));
+        overlay::game(true);
 
-        for out in [child.stdout.take().map(|x| Box::new(x) as Box<dyn std::io::Read + Send>), child.stderr.take().map(|x| Box::new(x) as _)].into_iter().flatten() {
+        for out in child.output() {
             let (me, id) = (self.clone(), id.to_string());
             std::thread::spawn(move || for line in BufReader::new(out).split(b'\n').map_while(Result::ok) {
                 me.log(&id, String::from_utf8_lossy(&line).chars().take(500).collect::<String>());
@@ -551,7 +557,7 @@ impl Core {
                 if whole >= 1.0 && me.db.edit(&id, |b| *b.playtime.entry(me.device.clone()).or_default() += whole as u64).is_ok() { *unsaved -= whole; }
             };
             let ok = loop {
-                match child.try_wait() { Ok(Some(s)) => break s.success(), Err(_) => break false, Ok(None) => {} }
+                if let Some(ok) = child.ended() { break ok }
                 std::thread::sleep(Duration::from_millis(500));
                 // A long gap means the computer was asleep. That isn't playing.
                 let gap = tick.elapsed().as_secs_f64();
@@ -563,6 +569,7 @@ impl Core {
             save(&mut unsaved);
             me.running.lock().unwrap().remove(&id);
             if let Some(t) = &tile { me.running.lock().unwrap().remove(t); }
+            overlay::game(!me.running.lock().unwrap().is_empty());
             if layout { me.free_layout(); }
             let secs = t.elapsed().as_secs();
             me.log(&id, format!("Closed after {secs} s{}", if ok { "" } else { " with an error" }));
@@ -1757,6 +1764,8 @@ async fn app_update(c: St<'_>) -> R<()> {
 // ---------------------------------------------------------------- start
 
 pub fn run() {
+    // Steam started us only to start a game for the OpenClient that's already open. See handoff.rs.
+    if let Some(code) = handoff::helper() { std::process::exit(code) }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .register_uri_scheme_protocol("ocmod", |ctx, req| {

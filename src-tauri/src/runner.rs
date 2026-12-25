@@ -100,7 +100,12 @@ pub fn inside(root: &Path, rel: &str) -> R<PathBuf> {
     if real.starts_with(&real_root) { Ok(root.join(rel)) } else { Err("That path is outside the allowed folder.".into()) }
 }
 
-pub fn launch(b: &AppBox, dir: &Path, extra_args: &[String]) -> R<Child> {
+pub fn launch(b: &AppBox, dir: &Path, extra_args: &[String]) -> R<Child> { start(b, command(b, dir, extra_args)?) }
+
+pub fn start(b: &AppBox, mut c: Command) -> R<Child> { c.spawn().map_err(|e| format!("Couldn't start {}: {e}", b.name)) }
+
+/// How to start an app: which program, with which options, and where it keeps its files.
+pub fn command(b: &AppBox, dir: &Path, extra_args: &[String]) -> R<Command> {
     let inst = b.installed.as_ref().ok_or("This app isn't installed yet.")?;
     // For your own programs only the place on this computer counts. The other setting may come from the backup.
     let chosen = if b.is_own() { None } else { b.settings.executable.as_ref() };
@@ -160,7 +165,7 @@ pub fn launch(b: &AppBox, dir: &Path, extra_args: &[String]) -> R<Child> {
     };
     if !cwd.is_dir() { return Err(format!("The working folder {} doesn't exist.", cwd.display())) }
     cmd.current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    cmd.spawn().map_err(|e| format!("Couldn't start {rel}: {e}"))
+    Ok(cmd)
 }
 
 /// Environment variables that tell an app where its folders are. Not every app looks at them:

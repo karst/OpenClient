@@ -10,6 +10,10 @@ pub fn by_steam() -> bool {
     ["SteamGameId", "SteamOverlayGameId"].iter().any(|k| std::env::var(k).is_ok_and(|v| !v.is_empty() && v != "0")) || loaded()
 }
 
+/// Is a game open? Then Steam's menu belongs in the picture of the game, and not also in ours behind it.
+static GAME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn game(open: bool) { GAME.store(open, std::sync::atomic::Ordering::Relaxed); }
+
 #[cfg(not(windows))]
 pub fn loaded() -> bool { false }
 #[cfg(not(windows))]
@@ -81,12 +85,17 @@ mod windows_only {
         if !loaded() { return }
         let Ok(main) = w.hwnd().map(|h| h.0 as isize) else { return };
         std::thread::spawn(move || unsafe {
-            match Layer::new(HWND(main as *mut c_void), D3D_DRIVER_TYPE_HARDWARE) {
-                Ok(mut l) => if let Err(e) = l.run() { eprintln!("Steam's overlay stopped: {e}") },
-                Err(e) => eprintln!("No place for Steam's overlay: {e}"),
+            let main = HWND(main as *mut c_void);
+            while IsWindow(Some(main)).as_bool() {
+                if in_game(main) { std::thread::sleep(Duration::from_millis(300)); continue }
+                let done = Layer::new(main, D3D_DRIVER_TYPE_HARDWARE).and_then(|mut l| l.run());
+                if let Err(e) = done { return eprintln!("No place for Steam's overlay: {e}") }
             }
         });
     }
+
+    /// You're in a game, and OpenClient is somewhere behind it.
+    fn in_game(main: HWND) -> bool { super::GAME.load(std::sync::atomic::Ordering::Relaxed) && unsafe { GetForegroundWindow() } != main }
 
     const ACROSS: u32 = 16;
     const DOWN: u32 = 9;
@@ -136,6 +145,7 @@ mod windows_only {
                 self.follow()?;
                 self.picture(|_, _| {})?;
                 let front = GetForegroundWindow();
+                if front != self.own && in_game(self.main) { return Ok(()) } // takes the window away, see Drop
                 // Steam may bring this window to the front when you choose "Resume". It's the other one you need.
                 if !self.open && front == self.own { let _ = SetForegroundWindow(self.main); }
                 let ours = front == self.main || front == self.own;

@@ -6,7 +6,7 @@
 //! Windows has no such way to ask Steam. There, steam.rs writes the entry in Steam's own list. Steam only reads that
 //! list when it starts, so it has to restart once.
 
-use crate::{find, model::*, runner, steam, Core, R};
+use crate::{find, handoff, model::*, runner, steam, Core, R};
 use std::{fs, path::Path, process::{Command, Stdio}, sync::Arc, time::Duration};
 
 /// Remembers that we changed the layout, in case OpenClient closes before the game does.
@@ -24,11 +24,16 @@ fn parse(data: &[u8]) -> Vec<Entry> {
     steam::read(data).unwrap_or_default().iter().map(|g| Entry { id: steam::id_of(g).unwrap_or(0), name: text(g, "appname"), exe: text(g, "exe"), options: text(g, "launchoptions") }).collect()
 }
 
+/// Does this entry start OpenClient for exactly this app?
+fn plays(e: &Entry, id: &str) -> bool { format!("{} {}", e.exe, e.options).split(['"', ' ']).filter(|w| !w.is_empty()).collect::<Vec<_>>().windows(2).any(|w| w == ["--play", id]) }
+
+/// The link that starts an entry. For a game that you added yourself, Steam uses a longer number there.
+fn start_link(id: u32) -> String { format!("steam://rungameid/{}", (id as u64) << 32 | 0x0200_0000) }
+
 /// The entry for this app: the one we asked for, one you made for its program, or one with the same name.
 fn pick(all: &[Entry], id: &str, program: Option<&Path>, name: &str) -> Option<u32> {
     let program = program.map(|p| p.to_string_lossy().into_owned());
-    let ours = |e: &&Entry| format!("{} {}", e.exe, e.options).split(['"', ' ']).filter(|w| !w.is_empty()).collect::<Vec<_>>().windows(2).any(|w| w == ["--play", id]);
-    all.iter().filter(|e| e.id != 0).find(ours)
+    all.iter().filter(|e| e.id != 0).find(|e| plays(e, id))
         .or_else(|| all.iter().filter(|e| e.id != 0).find(|e| program.as_ref().is_some_and(|p| e.exe.trim_matches('"').eq_ignore_ascii_case(p))))
         .or_else(|| all.iter().filter(|e| e.id != 0).find(|e| e.name.trim().eq_ignore_ascii_case(name.trim())))
         .map(|e| e.id)
@@ -209,11 +214,24 @@ impl Core {
         ask(&format!("steam://controllerconfig/{entry}"))
     }
 
+    /// Starts a game as its own entry in Steam's library, if it has one. See handoff.rs.
+    pub fn through_steam(&self, app: &AppBox, tile: Option<&str>, c: &Command) -> R<Option<handoff::Playing>> {
+        // With "quit_after", Steam already started us for this one game.
+        if !handoff::possible() || !running() || self.quit_after.lock().unwrap().is_some() || self.steam_is_behind() { return Ok(None) }
+        let all = entries();
+        let Some((id, entry)) = tile.into_iter().chain([app.id.as_str()]).find_map(|id| all.iter().find(|e| e.id != 0 && plays(e, id)).map(|e| (id, e.id))) else { return Ok(None) };
+        let p = handoff::through_steam(&self.usual, id, c, || ask(&start_link(entry)))?;
+        self.log(&app.id, if p.is_some() { "Steam started it as its own game" } else { "Steam didn't start it, so OpenClient does" });
+        Ok(p)
+    }
+
     /// Just before an app starts. `tile` has its own layout if you gave it one, otherwise the app's counts.
     pub fn use_layout(&self, app: &AppBox, tile: Option<&str>) -> bool {
         let tile = tile.and_then(|t| self.db.get(t).ok()).filter(|t| t.own_layout);
         let Some(b) = tile.as_ref().or(Some(app)).filter(|b| b.own_layout) else { return false };
         if !running() { return false }
+        // On Windows this also counts inside Steam's menu: your buttons then go to the game, and you can't use the menu.
+        if OS == "windows" && crate::overlay::by_steam() { return false }
         let Some(id) = self.steam_entry(b) else { self.log(&app.id, format!("Steam no longer has an entry for {}, so it keeps the layout of OpenClient", b.name)); return false };
         let ok = ask(&format!("steam://forceinputappid/{id}")).is_ok();
         if ok { let _ = self.db.set_setting(FORCED, "1"); self.log(&app.id, format!("Asked Steam for the controller layout of {}", b.name)); }
@@ -270,6 +288,7 @@ mod tests {
         assert_eq!(pick(&all, "z", Some(Path::new("/x/dolphin")), "?"), Some(4_000_000_001));
         assert_eq!(pick(&all, "z", None, "dolphin "), Some(4_000_000_001));
         assert_eq!(pick(&all, "z", None, "Nope"), None);
+        assert_eq!(start_link(0x8000_0001), "steam://rungameid/9223372041183297536");
         assert!(parse(b"").is_empty() && parse(b"\x00shortcuts\x00\x00").is_empty() && parse(&file(&[(1, "a", "b", "c")])[..30]).is_empty());
     }
 }
