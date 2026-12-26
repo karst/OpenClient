@@ -2,6 +2,9 @@
 
 ## 2026-12-26
 
+- *Your files* is one long list now, without pages. Only the pictures close to your screen are loaded, so thousands of files are no problem. The scenery lists under *Make your own* work the same way.
+- Ride music plays in a small player that stays while you do something else. The button is called *Listen* now, and saves have *Open in game*, so you can tell them apart. Needs the newest version of OpenClient.
+- Your objects open faster the second time, and their pictures are sharper on a 4K screen.
 - New: *Your files*, a browser with subtabs for objects, saves, scenarios, tracks, plugins, screenshots and more. You see the pictures of objects, and you can listen to ride music. Needs the newest version of OpenClient.
 - Newer .park saves have a screenshot in them: you see it in *Your files*, with the map, the date, the rides and the guests.
 - New: *Show in palette* above the scenery list. See the scenery in the game's own colors, in a palette you made, or in one from the folder you look in.

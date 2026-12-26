@@ -493,7 +493,7 @@ function framed(c, width, height) {
 const pictures = (o, root, path) => (o.json ? (mk.inside ? jsonPictures(o, root, path) : null) : datPictures(o));
 /** The small picture for a list. null = it has none, or we can't read it. The name still shows then. */
 async function thumb(o, root, path) {
-  try { await colorsReady(); const from = o.kind === "water" ? null : pictures(o, root, path), c = o.kind === "water" ? await swatches(root, path) : from && await sideOf(from, 0); return c ? framed(c, 80, 56) : null; } catch { return null; }
+  try { await colorsReady(); const from = o.kind === "water" ? null : pictures(o, root, path), c = o.kind === "water" ? await swatches(root, path) : from && await sideOf(from, 0); return c ? framed(c, 160, 112) : null; } catch { return null; }
 }
 
 /** What shows under the chevron: every side, and what the file says about itself. */
@@ -739,9 +739,9 @@ function makeTab(status) {
     if (mk.inFolder.length) {
       const words = mk.find.toLowerCase(), shown = mk.inFolder.filter((o) => o.title.toLowerCase().includes(words)), chosen = new Set(mk.entries.map((e) => e.id));
       blocks.push({ type: "input", id: "m:find", label: "Search", value: mk.find }, btn("all", `Add all ${shown.length}`),
-        { type: "list", id: "m:pick", items: shown.slice(0, 500).map((o) => ({ id: o.id, title: o.title, subtitle: SCENERY[o.kind], image: o.image, on: chosen.has(o.id), onLabel: "In the group", open: !!s.open[`m:pick|${o.id}`], details: s.open[`m:pick|${o.id}`] })) });
+        longList("m:pick", `${mk.folder}|${mk.find}`, shown, (o) => ({ id: o.id, title: o.title, subtitle: SCENERY[o.kind], image: o.image, on: chosen.has(o.id), onLabel: "In the group", open: !!s.open[`m:pick|${o.id}`], details: s.open[`m:pick|${o.id}`] })));
     }
-    if (mk.entries.length) blocks.push(head(`In the group: ${mk.entries.length}`), btn("none", "Take everything out"), { type: "list", id: "m:entry", items: mk.entries.slice(0, 500).map((o) => ({ id: o.id, title: o.title, subtitle: SCENERY[o.kind], image: o.image, more: [{ id: "up", label: "Up" }, { id: "down", label: "Down" }, { id: "out", label: "Remove" }] })) });
+    if (mk.entries.length) blocks.push(head(`In the group: ${mk.entries.length}`), btn("none", "Take everything out"), longList("m:entry", "", mk.entries, (o) => ({ id: o.id, title: o.title, subtitle: SCENERY[o.kind], image: o.image, more: [{ id: "up", label: "Up" }, { id: "down", label: "Down" }, { id: "out", label: "Remove" }] })));
     blocks.push(head("Picture on the tab"), ...image("Without one you get a small tree. OpenClient makes it the right size."));
   }
   if (mk.what === "palette") {
@@ -806,8 +806,9 @@ async function make(what, rest, { item, value, action }) {
 
 // ------------------------------------------------------------------ your files
 //
-// A browser for everything that you have in OpenRCT2's folders. Reading a file takes time, so we only read the ones
-// on the page that you look at, and remember what was in them until they change.
+// A browser for everything that you have in OpenRCT2's folders, as one long list. OpenClient tells us which lines are
+// close to your screen: what you see, and one full screen above and below. We only have pictures for those. When you
+// scroll on, the ones that are too far away go out of memory again, so it doesn't matter how many files you have.
 
 /** Every subtab: its folder, the file types in it, and how to read one. The ones with `rare` only show when you have some. */
 const SHELVES = {
@@ -816,9 +817,9 @@ const SHELVES = {
   scenarios: { title: "Scenarios", root: "scenarios", types: ["park", "sc6", "sc4", "sea"], read: readPark, play: true },
   tracks: { title: "Tracks", root: "tracks", types: ["td6", "td4", "td7"], read: readTrack },
   plugins: { title: "Plugins", root: "plugins", types: ["js"], read: readPlugin },
-  screenshots: { title: "Screenshots", root: "screenshots", types: ["png"], read: async (f) => ({ image: { root: f.root, path: f.path }, large: { root: f.root, path: f.path } }) },
+  screenshots: { title: "Screenshots", root: "screenshots", types: ["png"], read: readShot },
   landscapes: { title: "Landscapes", root: "landscapes", types: ["park", "sc6", "sc4"], read: readPark, rare: true },
-  heightmaps: { title: "Heightmaps", root: "heightmaps", types: ["png", "bmp"], read: async (f) => (type(f.path) === "png" ? { image: { root: f.root, path: f.path }, large: { root: f.root, path: f.path } } : {}), rare: true },
+  heightmaps: { title: "Heightmaps", root: "heightmaps", types: ["png", "bmp"], read: async (f) => (type(f.path) === "png" ? readShot(f) : {}), rare: true },
   themes: { title: "Themes", root: "themes", types: ["json"], read: async (f) => { const o = JSON.parse(await call("fs.readText", { root: f.root, path: f.path })); return { title: typeof o.name === "string" ? o.name : "" }; }, rare: true },
   sequences: { title: "Title sequences", root: "sequences", types: ["parkseq"], read: readSequence, rare: true },
   packs: { title: "Asset packs", root: "assetpacks", types: ["parkap"], read: readPack, rare: true },
@@ -831,9 +832,19 @@ const OBJECTS = { ride: "Ride or shop", ...SCENERY, scenery_group: "Scenery grou
 const RIDES = "Spiral Roller Coaster|Stand-up Roller Coaster|Suspended Swinging Coaster|Inverted Roller Coaster|Junior Roller Coaster|Miniature Railway|Monorail|Mini Suspended Coaster|Boat Hire|Wooden Wild Mouse|Steeplechase|Car Ride|Launched Freefall|Bobsleigh Coaster|Observation Tower|Looping Roller Coaster|Dinghy Slide|Mine Train Coaster|Chairlift|Corkscrew Roller Coaster|Maze|Spiral Slide|Go-Karts|Log Flume|River Rapids|Dodgems|Swinging Ship|Swinging Inverter Ship|Food Stall||Drink Stall||Shop|Merry-Go-Round||Information Kiosk|Toilets|Ferris Wheel|Motion Simulator|3D Cinema|Top Spin|Space Rings|Reverse Freefall Coaster|Lift|Vertical Drop Roller Coaster|Cash Machine|Twist|Haunted House|First Aid Room|Circus|Ghost Train|Twister Roller Coaster|Wooden Roller Coaster|Side-Friction Roller Coaster|Steel Wild Mouse|Multi-Dimension Roller Coaster||Flying Roller Coaster||Virginia Reel|Splash Boats|Mini Helicopters|Lay-down Roller Coaster|Suspended Monorail||Reverser Roller Coaster|Heartline Twister Coaster|Mini Golf|Giga Coaster|Roto-Drop|Flying Saucers|Crooked House|Monorail Cycles|Compact Inverted Coaster|Water Coaster|Air Powered Vertical Coaster|Inverted Hairpin Coaster|Magic Carpet|Submarine Ride|River Rafts||Enterprise|||||Inverted Impulse Coaster|Mini Roller Coaster|Mine Ride||LIM Launched Roller Coaster|Hybrid Coaster|Single Rail Roller Coaster|Alpine Coaster|Classic Wooden Roller Coaster|Classic Stand-up Roller Coaster".split("|");
 const MONTHS = ["March", "April", "May", "June", "July", "August", "September", "October"]; // a park is closed in winter
 
-const PER_PAGE = 40;
-s.browser = { can: false, shelf: "objects", list: null, folder: "", kind: "", find: "", page: 0, have: [], step: null, playing: null };
-const fb = s.browser, known = new Map();
+s.browser = { can: false, shelf: "objects", list: null, shown: [], folder: "", kind: "", find: "", have: [], step: null, music: null };
+const fb = s.browser;
+/** What we know about a file (small, stays), and its pictures (large, only for lines close to your screen). */
+const known = new Map(), pics = new Map();
+/** Which lines of every long list are close to your screen. */
+const nearby = {};
+const nearOf = (id) => nearby[id] ?? { from: 0, to: 24 };
+/** One list block. Older versions of OpenClient get the first 500 lines. */
+const longList = (id, what, all, line) => {
+  if (!fb.can) return { type: "list", id, items: all.slice(0, 500).map(line) };
+  const { from, to } = nearOf(id), a = Math.min(from, Math.max(0, all.length - 1));
+  return { type: "list", id, total: all.length, from: a, what, items: all.slice(a, Math.min(to, a + 500)).map(line) };
+};
 /** Changes when the file does, so we then read it again. */
 const mark = (f) => `${f.root}|${f.path}|${f.time}|${f.size}`;
 const sizeOf = (n) => (n < 1 << 20 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / (1 << 20)).toFixed(1)} MB`);
@@ -900,7 +911,7 @@ async function previewOf(f, b) {
   const byFile = f.root === "parks", best = found[1] ?? found[0], big = (c) => framed(c, 711, 400);
   return {
     title: byFile ? "" : name, info: [byFile && name, `Year ${year + 1}, ${MONTHS[month] ?? ""}`, `${rides} ${rides === 1 ? "ride" : "rides"}`, `${guests} ${guests === 1 ? "guest" : "guests"}`, `park rating ${rating}`].filter(Boolean).join(" · "),
-    image: best ? framed(best, 80, 56) : null,
+    image: best ? framed(best, 160, 112) : null,
     images: [...(found[1] ? [["shot", "The park when it was saved", big(found[1])]] : []), ...(found[0] ? [["map", "Map", big(found[0])]] : [])].map(([id, title, image]) => ({ id, title, image, full: image })),
   };
 }
@@ -926,6 +937,15 @@ async function readTrack(f) {
   return { info: `${ride} · excitement ${tenth(d[0x5b])} · intensity ${tenth(d[0x5c])} · nausea ${tenth(d[0x5d])}`,
     about: [`Size: ${d[0x80]} by ${d[0x81]} tiles`, n.getUint16(0x53, true) && `Length: ${n.getUint16(0x53, true)} m`, d[0x51] && `Fastest: ${Math.round((d[0x51] * 9) / 4 * 1.609)} km/h`, (d[0x59] & 63) && `Drops: ${d[0x59] & 63}`, upside && `${golf ? "Holes" : "Upside down"}: ${upside}${golf ? "" : upside === 1 ? " time" : " times"}`,
       `Vehicle: ${String.fromCharCode(...d.subarray(0x74, 0x7c)).trim()}`].filter(Boolean).join("\n") };
+}
+
+/** A whole screenshot is far too much for a line in a list. So we make a small one, and only load the real one when you open it. */
+async function readShot(f) {
+  const large = { root: f.root, path: f.path }, from = f.size < 5 << 20 ? await readBytes(f.root, f.path).then((b) => createImageBitmap(new Blob([b]))).catch(() => null) : null;
+  if (!from) return { image: large, large };
+  const info = `${from.width} by ${from.height}`, image = framed(from, 160, 112);
+  from.close();
+  return { image, large, info: `${info} · ${when(f.time)}` };
 }
 
 async function readPlugin(f) {
@@ -960,31 +980,63 @@ async function meet(f) {
 
 /** Ten or so at a time, with a bar when it takes long. */
 async function inPieces(all, label, job) {
+  let last = 0;
   for (let i = 0; i < all.length; i += 12) {
-    if (all.length > 24) { fb.step = { label: `${label}: ${i} of ${all.length}`, value: i / all.length }; draw(); }
+    if (all.length > 24 && Date.now() - last > 150) { last = Date.now(); fb.step = { label: `${label}: ${i} of ${all.length}`, value: i / all.length }; draw(); }
     await Promise.all(all.slice(i, i + 12).map(job));
   }
   fb.step = null;
 }
 
 const shelf = () => SHELVES[fb.shelf];
-const inPalette = () => mk.paint;
 /** What you see now: the folder, the kind and the words that you search for. */
-function matches() {
-  const words = fb.find.toLowerCase(), all = fb.list ?? [];
-  return all.filter((f) => (!fb.folder || folderOf(f) === (fb.folder === "." ? "" : fb.folder)) && (fb.shelf !== "objects" || !fb.kind || known.get(mark(f))?.kind === fb.kind)
+function choose() {
+  const words = fb.find.toLowerCase();
+  fb.shown = (fb.list ?? []).filter((f) => (!fb.folder || folderOf(f) === (fb.folder === "." ? "" : fb.folder)) && (fb.shelf !== "objects" || !fb.kind || known.get(mark(f))?.kind === fb.kind)
     && (!words || `${f.path} ${known.get(mark(f))?.title ?? ""}`.toLowerCase().includes(words)));
 }
-const onPage = () => matches().slice(fb.page * PER_PAGE, (fb.page + 1) * PER_PAGE);
 
-/** Reads what is still missing for the page that you see. */
-async function fillPage() {
-  if (!(await colorsReady().then(() => true, () => false))) { asking = null; s.note = "Couldn't get the game's colors from GitHub, so there are no pictures for now."; }
-  await inPieces(onPage().filter((f) => { const k = known.get(mark(f)); return !k || (fb.shelf === "objects" && k.drawn !== inPalette()); }), "Reading", async (f) => {
-    if (fb.shelf !== "objects") { known.set(mark(f), await shelf().read(f).catch((e) => ({ about: `⚠ ${e.message}` }))); return; }
-    const k = await meet(f);
-    if (ramp && OBJECTS[k.kind]) { const o = await readObject(f.root, f.path).catch(() => null); k.image = o && await thumb(o, f.root, f.path); k.drawn = inPalette(); }
-  });
+/** One line: what it is, and its picture. */
+async function readLine(f) {
+  if (fb.shelf !== "objects") {
+    const { image, images, large, ...rest } = await shelf().read(f).catch((e) => ({ about: `⚠ ${e.message}` }));
+    known.set(mark(f), rest); pics.set(mark(f), { image, images, large });
+    return;
+  }
+  const k = await meet(f), o = ramp && OBJECTS[k.kind] && !k.songs.length ? await readObject(f.root, f.path).catch(() => null) : null;
+  pics.set(mark(f), { image: o && await thumb(o, f.root, f.path), paint: mk.paint });
+}
+
+let loading = false, moved = false;
+/** Loads the lines close to your screen, and forgets the pictures of the others. You scroll on meanwhile? Then it goes on from there. */
+async function loadNear() {
+  moved = true;
+  if (loading) return;
+  loading = true;
+  try {
+    if (!ramp) asking = null;
+    if (!(await colorsReady().then(() => true, () => false))) s.note = "Couldn't get the game's colors from GitHub, so there are no pictures for now.";
+    while (moved) {
+      moved = false;
+      const { from, to } = nearOf("f:file"), lines = fb.shown.slice(from, to), keep = new Set(lines.map(mark)), middle = lines.length / 2;
+      for (const k of pics.keys()) if (!keep.has(k)) pics.delete(k);
+      // What you look at goes first, then the lines just outside your screen.
+      const todo = lines.map((f, i) => [f, Math.abs(i - middle)]).filter(([f]) => { const p = pics.get(mark(f)); return !p || (fb.shelf === "objects" && p.paint !== mk.paint); }).sort((a, b) => a[1] - b[1]).map(([f]) => f);
+      draw();
+      for (let i = 0; i < todo.length && !moved; i += 8) { await Promise.all(todo.slice(i, i + 8).map(readLine)); draw(); }
+    }
+  } finally { loading = false; }
+}
+
+/** What is in every object file, so the next time you don't wait for that again. Only names, no pictures. */
+const INDEX = "files.json";
+async function remember() {
+  const rows = fb.list.map((f) => [mark(f), known.get(mark(f))]).filter(([, k]) => k && k.kind !== "?");
+  await call("fs.writeText", { root: "workshop", path: INDEX, text: JSON.stringify(rows) }).catch(() => {});
+}
+async function recall() {
+  const rows = await call("fs.readText", { root: "workshop", path: INDEX }).then(JSON.parse).catch(() => []);
+  if (Array.isArray(rows)) for (const [k, x] of rows) if (typeof x?.kind === "string" && Array.isArray(x.songs) && !known.has(k)) known.set(k, x);
 }
 
 async function openShelf() {
@@ -992,8 +1044,15 @@ async function openShelf() {
   fb.list = (await walk(root, types)).filter((f) => fb.shelf !== "objects" || type(f.path) !== "json" || f.path.endsWith("object.json") || !f.path.includes("/"));
   // The newest first, but objects by name.
   fb.list.sort((a, b) => (fb.shelf === "objects" ? a.path.localeCompare(b.path) : b.time - a.time));
-  if (fb.shelf === "objects") { await inPieces(fb.list.filter((f) => !known.has(mark(f))), "Reading your objects", meet); fb.list.sort((a, b) => (known.get(mark(a))?.title || nameOf(a)).localeCompare(known.get(mark(b))?.title || nameOf(b))); }
-  await fillPage();
+  if (fb.shelf === "objects") {
+    if (!fb.recalled) { fb.recalled = true; await recall(); }
+    const fresh = fb.list.filter((f) => !known.has(mark(f)));
+    await inPieces(fresh, "Reading your objects", meet);
+    if (fresh.length) await remember();
+    fb.list.sort((a, b) => (known.get(mark(a))?.title || nameOf(a)).localeCompare(known.get(mark(b))?.title || nameOf(b)));
+  }
+  choose();
+  loadNear(); // not awaited: you can already look around
 }
 
 /** Which of the rare subtabs have something in them. */
@@ -1003,7 +1062,7 @@ async function findShelves() {
 }
 
 async function aboutFile(item) {
-  const f = fb.list.find((x) => x.path === item), k = known.get(mark(f)) ?? {}, end = `File: ${f.path}\n${sizeOf(f.size)}, changed on ${when(f.time)}`;
+  const f = fb.list.find((x) => x.path === item), k = { ...known.get(mark(f)), ...pics.get(mark(f)) }, end = `File: ${f.path}\n${sizeOf(f.size)}, changed on ${when(f.time)}`;
   if (fb.shelf === "objects") {
     if (k.kind === "?") return { text: `This file is damaged, or a kind that OpenClient doesn't know.\n${end}`, images: [] };
     const a = await aboutObject({ path: f.path, kind: k.kind, title: k.title });
@@ -1012,22 +1071,12 @@ async function aboutFile(item) {
   return { text: [k.info, k.about, end].filter(Boolean).join("\n"), images: k.images ?? (k.large ? [{ id: "1", title: k.title || nameOf(f), image: k.large, full: k.large }] : []) };
 }
 
-/** Plays all songs of an object, one after the other. A new click makes the old one stop by itself. */
-async function listen(f, from = 0) {
-  const { songs } = known.get(mark(f)), mine = (fb.playing = { path: f.path, n: from });
-  s.error = "";
-  try {
-    for (; mine.n < songs.length; mine.n++) {
-      draw();
-      if (!(await call("sound.play", { root: f.root, path: f.path, name: songs[mine.n].file })) || fb.playing !== mine) break;
-    }
-  } catch (e) { if (fb.playing === mine) s.error = e.message; }
-  if (fb.playing === mine) { fb.playing = null; draw(); }
-}
+/** Gives the songs of an object to OpenClient's music player. That one goes on by itself, also when you leave this page. */
+const listen = (f) => { const k = known.get(mark(f)); return call("sound.play", { root: f.root, path: f.path, item: f.path, title: k.title, songs: k.songs.map((x) => ({ name: x.file, title: x.title, by: x.by })) }); };
 
 function filesTab(status) {
-  if (!fb.can) return [{ type: "text", text: "To look through your files here you first need the newest version of OpenClient." }];
-  const show = Object.entries(SHELVES).filter(([id, x]) => !x.rare || fb.have.includes(id) || id === fb.shelf), all = matches(), last = Math.max(0, Math.ceil(all.length / PER_PAGE) - 1);
+  if (!fb.can) return [{ type: "text", text: "To look through your files here you need the newest version of OpenClient." }];
+  const show = Object.entries(SHELVES).filter(([id, x]) => !x.rare || fb.have.includes(id) || id === fb.shelf), all = fb.shown;
   const blocks = [{ type: "tabs", id: "f:shelf", value: fb.shelf, options: show.map(([id, x]) => ({ id, title: x.title })) }, ...status, ...(fb.step ? [{ type: "progress", ...fb.step }] : [])];
   if (!fb.list) return [...blocks, { type: "button", id: "f:load", label: `Show ${shelf().title.toLowerCase()}`, main: true }];
   if (!fb.list.length) return [...blocks, { type: "text", text: `You have no ${shelf().title.toLowerCase()} in OpenRCT2's folder yet.` }, { type: "button", id: "f:load", label: "Look again" }];
@@ -1039,33 +1088,30 @@ function filesTab(status) {
   }
   blocks.push({ type: "input", id: "f:find", label: "Search", value: fb.find });
   if (!all.length) blocks.push({ type: "text", text: "Nothing found." });
-  blocks.push({ type: "list", id: "f:file", items: onPage().map((f) => {
-    const k = known.get(mark(f)) ?? {}, now = fb.playing?.path === f.path && fb.shelf === "objects" ? k.songs?.[fb.playing.n] : null, key = `f:file|${f.path}`;
-    return { id: f.path, title: k.title || nameOf(f), subtitle: now ? `♪ Playing: ${now.title}${k.songs.length > 1 ? ` (${fb.playing.n + 1} of ${k.songs.length})` : ""}` : k.info || [folderOf(f), when(f.time)].filter(Boolean).join(" · "),
-      image: k.image ?? null, action: now ? "Stop" : k.songs?.length || shelf().play ? "Play" : "",
-      more: [...(now && fb.playing.n + 1 < k.songs.length ? [{ id: "next", label: "Next song" }] : []), { id: "folder", label: "Folder" }, { id: "delete", label: "Delete" }], open: !!s.open[key], details: s.open[key] };
-  }) });
-  if (last > 0) blocks.push({ type: "text", text: `Page ${fb.page + 1} of ${last + 1}` }, ...(fb.page > 0 ? [{ type: "button", id: "f:prev", label: "Previous page" }] : []), ...(fb.page < last ? [{ type: "button", id: "f:next", label: "Next page" }] : []));
+  const files = shelf().title.toLowerCase();
+  if (all.length) blocks.push({ type: "text", text: all.length === fb.list.length ? `${all.length} ${files}` : `${all.length} of ${fb.list.length} ${files}` });
+  // Above the list, because the end of a long list is far away.
   blocks.push({ type: "button", id: "f:load", label: "Look again" });
+  blocks.push(longList("f:file", [fb.shelf, fb.folder, fb.kind, fb.find].join("|"), all, (f) => {
+    const k = known.get(mark(f)) ?? {}, now = fb.shelf === "objects" && fb.music?.item === f.path ? k.songs?.[fb.music.n] : null, key = `f:file|${f.path}`;
+    return { id: f.path, title: k.title || nameOf(f), subtitle: now ? `♪ ${fb.music.paused ? "Paused" : "Now playing"}: ${now.title}${k.songs.length > 1 ? ` (${fb.music.n + 1} of ${k.songs.length})` : ""}` : k.info || [folderOf(f), when(f.time)].filter(Boolean).join(" · "),
+      image: pics.get(mark(f))?.image ?? null, action: now ? "Stop music" : k.songs?.length ? "♪ Listen" : shelf().play ? "Open in game" : "",
+      more: [{ id: "folder", label: "Folder" }, { id: "delete", label: "Delete" }], open: !!s.open[key], details: s.open[key] };
+  }));
   return blocks;
 }
 
 /** Something was used on the tab "Your files". */
 async function browse(what, { item, value, action }) {
-  const turn = (page) => { fb.page = page; return work("", fillPage); };
-  if (what === "shelf") { Object.assign(fb, { shelf: value, list: null, folder: "", kind: "", find: "", page: 0 }); return work("Looking...", openShelf); }
+  if (what === "shelf") { Object.assign(fb, { shelf: value, list: null, shown: [], folder: "", kind: "", find: "" }); delete nearby["f:file"]; return work("Looking...", openShelf); }
   if (what === "load") return work("Looking...", async () => { await findShelves(); await openShelf(); });
-  if (what === "folder" || what === "kind" || what === "find") { fb[what] = value; return turn(0); }
-  if (what === "next") return turn(fb.page + 1);
-  if (what === "prev") return turn(fb.page - 1);
+  if (what === "folder" || what === "kind" || what === "find") { fb[what] = value; delete nearby["f:file"]; choose(); return loadNear(); }
   if (what !== "file") return;
   const f = fb.list.find((x) => x.path === item);
   if (action === "folder") return work("", () => call("ui.openFolder", { root: f.root, path: f.path }));
-  if (action === "delete") return work("", async () => { if (await call("fs.delete", { root: f.root, paths: [f.path] })) { fb.list = fb.list.filter((x) => x !== f); if (fb.page && !onPage().length) fb.page--; await loadFiles(); await loadOwn(); await fillPage(); } });
-  if (action === "next") return void listen(f, fb.playing.n + 1);
+  if (action === "delete") return work("", async () => { if (await call("fs.delete", { root: f.root, paths: [f.path] })) { fb.list = fb.list.filter((x) => x !== f); choose(); await loadFiles(); await loadOwn(); loadNear(); } });
   if (shelf().play) return work("Starting OpenRCT2...", () => call("process.launch", { args: [`{${f.root}}/${f.path}`] }));
-  if (fb.playing?.path === f.path) { fb.playing = null; draw(); return call("sound.stop"); }
-  listen(f);
+  return work("", () => (fb.music?.item === f.path ? call("sound.stop") : listen(f)));
 }
 
 // ------------------------------------------------------------------ screen
@@ -1135,9 +1181,13 @@ function play(key) {
 }
 const open = (url) => call("ui.openUrl", { url });
 
-openclient.on("action", async ({ id, item, value, action, open: on }) => {
+// Another song, a pause, or null when the music is over.
+openclient.on("music", (m) => { fb.music = m; draw(); });
+
+openclient.on("action", async ({ id, item, value, action, open: on, near: lines }) => {
+  if (lines) { nearby[id] = lines; return id === "f:file" ? loadNear() : draw(); }
   if (typeof on === "boolean") return toggle(id, item, on);
-  if (s.busy && !(id === "f:file" && fb.playing)) return;
+  if (s.busy) return;
   const [tab, what] = id.split(":");
   const part = { p: ["plugins", loadPlugins, 0], n: ["ne", loadNe, 1], r: ["rctgo", loadRctgo, 1], x: ["space", loadSpace, 1] }[tab];
   if (id === "r:add") return work("Choose a park file...", async () => { const f = await call("fs.import", { root: "parks", path: "RCTgo", types: PARK_TYPES }); if (f) s.note = `Added ${f.map((x) => x.split("/").pop()).join(", ")}. You find it in OpenRCT2 under Load Game > RCTgo.`; });
@@ -1178,7 +1228,7 @@ openclient.on("action", async ({ id, item, value, action, open: on }) => {
 openclient.on("refresh", () => { if (!s.busy) loadFiles().then(draw); });
 work("", async () => { 
   const info = await call("system.info");
-  s.spread = !!info.roots; mk.can = !!info.make; mk.inside = !!info.inside; fb.can = !!info.browse;
+  s.spread = !!info.roots; mk.can = !!info.make; mk.inside = !!info.inside; fb.can = !!info.player;
   await loadFiles();
   if (!mk.can) return;
   // Songs of something that you never finished.
