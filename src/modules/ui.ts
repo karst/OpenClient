@@ -14,10 +14,12 @@ export type Block =
   /** A few numbers in one row. All of them come back at once. */
   | { type: "numbers"; id: string; label: string; min: number; max: number; items: { label: string; value: number }[] }
   | { type: "secret"; id: string }
+  /** Colors in a row, like a palette. Choose one to change it. */
+  | { type: "colors"; id: string; label: string; items: string[] }
   | { type: "input"; id: string; label: string; value: string }
   | { type: "select"; id: string; label: string; value: string; options: { id: string; title: string }[] };
-/** A picture in one of the module's folders, or on a site it may use. */
-export type Picture = { root: string; path: string } | { url: string } | null;
+/** A picture in one of the module's folders, on a site it may use, or a PNG that it made itself (base64). */
+export type Picture = { root: string; path: string } | { url: string } | { data: string } | null;
 /** `confirm`: ask this first, for things that can't be undone. */
 type More = { id: string; label: string; confirm: string };
 /** `full`: a larger version, for when you open the picture. */
@@ -35,6 +37,7 @@ const more = (v: unknown): More[] => list(v, 4).map((m) => ({ id: text(m.id), la
 function picture(v: unknown): Picture {
   const p = v as Record<string, unknown> | null;
   if (!p || typeof p !== "object") return null;
+  if (typeof p.data === "string") return p.data.length < 12_000_000 && /^[A-Za-z0-9+/]+=*$/.test(p.data) ? { data: p.data } : null;
   if (typeof p.url === "string") return { url: text(p.url, 1000) };
   return typeof p.root === "string" && typeof p.path === "string" ? { root: text(p.root), path: text(p.path, 1000) } : null;
 }
@@ -64,6 +67,7 @@ function block(b: Record<string, unknown>): Block | null {
     case "tiles": return id ? { type: "tiles", id, columns: Math.min(12, Math.max(0, Math.round(Number(b.columns)) || 0)), items: list(b.items, 100).map((x) => ({ id: text(x.id), title: text(x.title), subtitle: text(x.subtitle), badge: text(x.badge, 4), bad: x.bad === true, on: x.on === true, image: picture(x.image) })) } : null;
     case "numbers": return id ? { type: "numbers", id, label, min: Number(b.min) || 0, max: Number(b.max) || 0, items: list(b.items, 8).map((x) => ({ label: text(x.label, 20), value: Number(x.value) || 0 })) } : null;
     case "log": return { type: "log", text: text(b.text, 1_000_000) };
+    case "colors": return id ? { type: "colors", id, label, items: (Array.isArray(b.items) ? b.items : []).slice(0, 64).map((c) => (typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) ? c.toLowerCase() : "#000000")) } : null;
     case "secret": return id ? { type: "secret", id } : null;
     default: return null;
   }
@@ -71,7 +75,7 @@ function block(b: Record<string, unknown>): Block | null {
 
 const tabs = (v: unknown): Tab[] => list(v, 14).map((t) => ({
   id: text(t.id), title: text(t.title, 30),
-  blocks: list(t.blocks, 100).map(block).filter((b): b is Block => b !== null),
+  blocks: list(t.blocks, 200).map(block).filter((b): b is Block => b !== null),
 })).filter((t) => t.id && t.title);
 
 export function cleanUi(raw: unknown): ModuleUi {

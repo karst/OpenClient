@@ -30,6 +30,8 @@ export function set(patch: Partial<Store> | ((s: Store) => Partial<Store>)) {
   store = { ...store, ...(typeof patch === "function" ? patch(store) : patch) };
   watchers.forEach((w) => w());
 }
+/** What it holds right now, for code outside a component. */
+export const current = () => store;
 export const useStore = () => useSyncExternalStore((w) => (watchers.add(w), () => watchers.delete(w)), () => store);
 
 let n = 0;

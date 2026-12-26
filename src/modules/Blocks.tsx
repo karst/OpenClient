@@ -9,10 +9,10 @@ import type { Block, Picture as Src, Shot } from "./ui";
 const seen = new Map<string, string>();
 
 function Picture({ box, src, className, alt = "", whole }: { box: string; src: Src; className: string; alt?: string; /** Show all of it, without a background. For sprites. */ whole?: boolean }) {
-  const key = box + JSON.stringify(src), ref = useRef<HTMLDivElement>(null), [data, setData] = useState(seen.get(key));
+  const own = src && "data" in src ? `data:image/png;base64,${src.data}` : "", key = own ? "" : box + JSON.stringify(src), ref = useRef<HTMLDivElement>(null), [found, setData] = useState(seen.get(key)), data = own || found;
   useEffect(() => {
     setData(seen.get(key));
-    if (!src || seen.has(key)) return;
+    if (!src || !key || seen.has(key)) return;
     // Only load what you can actually see.
     const watch = new IntersectionObserver(([e]) => {
       if (!e.isIntersecting) return;
@@ -45,6 +45,47 @@ function Numbers({ label, min, max, items, onSave }: { label: string; min: numbe
     <Row title={label}>
       {items.map((x, i) => <label key={i} className="flex w-16 flex-col items-center gap-1 text-xs text-dim [&>input]:text-center">{x.label}<TextField label={`${label}: ${x.label}`} value={String(x.value)} onSave={(v) => put(i, v)} /></label>)}
     </Row>
+  );
+}
+
+/** "#rrggbb" to hue (0-360), saturation and lightness (0-100), and back. */
+function toHsl(hex: string): [number, number, number] {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255), max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, d = max - min;
+  if (!d) return [0, 0, l * 100];
+  const h = max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [h * 60, (d / (1 - Math.abs(2 * l - 1))) * 100, l * 100];
+}
+function toHex([h, s, l]: [number, number, number]) {
+  const a = (s / 100) * Math.min(l / 100, 1 - l / 100), f = (n: number) => { const k = (n + h / 30) % 12; return Math.round((l / 100 - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))) * 255).toString(16).padStart(2, "0"); };
+  return `#${f(0)}${f(8)}${f(4)}`;
+}
+
+/** Works with a mouse and with a controller: every part has a button for less and more. */
+function Colors({ label, items, onSave }: { label: string; items: string[]; onSave: (item: string, value: string) => void }) {
+  const [at, setAt] = useState<number | null>(null), [now, setNow] = useState<[number, number, number]>([0, 0, 0]), hex = toHex(now);
+  const parts = [["Color", 6, 360], ["Strength", 5, 100], ["Brightness", 4, 100]] as const;
+  const move = (i: number, by: number) => setNow((v) => v.map((x, j) => (j !== i ? x : i === 0 ? (x + by + 360) % 360 : Math.min(100, Math.max(0, x + by)))) as typeof v);
+  return (
+    <div className="flex flex-wrap items-center gap-2 py-1">
+      <span className="w-20 shrink-0 text-xs text-dim">{label}</span>
+      {items.map((c, i) => <button key={i} data-f type="button" title={c} aria-label={`${label}, color ${i + 1}: ${c}`} className="size-8 rounded" style={{ background: c }} onClick={() => { setNow(toHsl(c)); setAt(i); }} />)}
+      {at !== null && (
+        <Dialog title={`${label}, color ${at + 1}`} onClose={() => setAt(null)} foot={<>
+          <Btn onClick={() => setAt(null)}>Cancel</Btn>
+          <Btn kind="main" onClick={() => { if (hex !== items[at]) onSave(String(at), hex); setAt(null); }}>Use this color</Btn>
+        </>}>
+          <div className="flex gap-1"><div className="h-14 flex-1 rounded-l" style={{ background: items[at] }} title="Before" /><div className="h-14 flex-1 rounded-r" style={{ background: hex }} title="After" /></div>
+          {parts.map(([name, step, max], i) => (
+            <Row key={name} title={name}>
+              <Btn data-first={i === 0 || undefined} aria-label={`Less ${name.toLowerCase()}`} onClick={() => move(i, -step)}>−</Btn>
+              <span className="w-12 text-center tabular-nums">{Math.round(now[i])}{max === 100 ? "%" : "°"}</span>
+              <Btn aria-label={`More ${name.toLowerCase()}`} onClick={() => move(i, step)}>+</Btn>
+            </Row>
+          ))}
+          <Row title="Code" hint="Like #3f8fcb"><TextField label="Code" value={hex} onSave={(v) => { const c = `#${v.trim().replace(/^#/, "")}`; if (/^#[0-9a-f]{6}$/i.test(c)) setNow(toHsl(c.toLowerCase())); }} /></Row>
+        </Dialog>
+      )}
+    </div>
   );
 }
 
@@ -131,6 +172,7 @@ export function Blocks({ box, tile, blocks }: { box: string; tile?: string; bloc
             </div>
           );
           case "numbers": return <Numbers key={id} label={b.label} min={b.min} max={b.max} items={b.items} onSave={(value) => act(b.id, { value })} />;
+          case "colors": return <Colors key={id} label={b.label} items={b.items} onSave={(item, value) => act(b.id, { item, value })} />;
           case "log": return <Log key={id} text={b.text} />;
           case "secret": return <Secret key={id} box={box} name={b.id} />;
           case "images": return <Images key={id} box={box} items={b.items} onMore={(item, m) => press(m, () => act(b.id, { item, action: m.id }))} />;

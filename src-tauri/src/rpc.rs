@@ -148,6 +148,8 @@ pub enum Reply {
     Value(Value), Spawn(Vec<String>), StopLeft, Script(usize),
     Fetch(String, /** Sent along, as JSON. */ Option<Value>), OpenUrl(String), Files, Download(Download), Import(Import), Remove { root: String, paths: Vec<String> },
     Info, Secrets, BackupItems, /** Get the newest saves of this app, and of the ones it shares a folder with. */ BackupNewest, BackupChoose { item: String, on: bool }, OpenFolder(PathBuf), ImageUrl(String),
+    /// Songs that you pick, converted to .ogg.
+    Audio { root: String, path: String, again: bool },
     PickFolder { name: String, title: String, /** Where the window opens, if that folder exists. */ start: String },
     /// From, to, and a short name for the place of what it replaces. None = don't keep that.
     Copy { from: PathBuf, to: PathBuf, keep: Option<String>, title: String, /** Give the copy the date of now. */ fresh: bool }, Tool { name: String, args: Vec<String> }, Games, Game { how: String, path: String, pack: Option<Pack> },
@@ -375,6 +377,40 @@ pub fn handle(m: &Module, at: &Place, method: &str, params: &Value) -> R<Reply> 
             if data.len() > 5 << 20 { return Err("That's too much for one file.".into()) }
             crate::modnet::write(&p, &data)?;
             json!(true)
+        }
+        // One zip from pieces, like the .parkobj files of OpenRCT2.
+        "fs.pack" => {
+            let to = target(m, at, arg(params, "root")?, arg(params, "path")?)?;
+            let list = params["files"].as_array().ok_or("\"files\" must be a list.")?;
+            if list.is_empty() || list.len() > 500 { return Err("That's not a good number of files for one pack.".into()) }
+            let (mut files, mut room) = (vec![], 300usize << 20);
+            for f in list {
+                let name = arg(f, "name")?;
+                if !crate::sync::safe(name) || is_program(name) { return Err("That name isn't allowed in a pack.".into()) }
+                let data = if let Some(t) = f["text"].as_str() { t.as_bytes().to_vec() }
+                    else if let Some(d) = f["data"].as_str() { STANDARD.decode(d).map_err(|_| "\"data\" must be base64.")? }
+                    else { small(&readable(m, at, f)?, room as u64)? };
+                room = room.checked_sub(data.len()).ok_or("That's too much for one pack.")?;
+                files.push((name.to_string(), data));
+            }
+            crate::audio::pack(files, &to)?;
+            json!(true)
+        }
+        // A text in a zip, without unpacking the rest.
+        "fs.readInside" => {
+            use std::io::Read;
+            let f = fs::File::open(readable(m, at, params)?).map_err(|e| e.to_string())?;
+            let mut zip = zip::ZipArchive::new(f).map_err(|_| "That isn't a zip.")?;
+            let f = zip.by_name(arg(params, "name")?).map_err(|_| "That isn't in there.")?;
+            let mut d = vec![];
+            f.take(1_000_001).read_to_end(&mut d).map_err(|e| e.to_string())?;
+            if d.len() > 1_000_000 { return Err("That file is too large.".into()) }
+            json!(String::from_utf8_lossy(&d))
+        }
+        "audio.import" => {
+            let (root, path) = (arg(params, "root")?, arg(params, "path")?);
+            target(m, at, root, path)?;
+            return Ok(Reply::Audio { root: root.into(), path: path.into(), again: params["again"] == true });
         }
         "fs.list" | "fs.readText" => {
             let root = arg(params, "root")?;
@@ -657,5 +693,23 @@ mod tests {
         let m = module(t.path().to_str().unwrap(), &["fs:data_delete"]);
         assert!(deletable(&m, &root(), "data", "log.txt").is_ok());
         for bad in ["", ".", "../x", "new/../.."] { assert!(deletable(&m, &root(), "data", bad).is_err(), "{bad:?}"); }
+    }
+
+    #[test]
+    fn packs_and_looks_inside() {
+        let t = tempfile::tempdir().unwrap();
+        let mut m = module(t.path().to_str().unwrap(), &["fs:data_read", "fs:data_write"]);
+        fs::write(t.path().join("song.ogg"), b"OggS").unwrap();
+        let ask = |m: &Module, files: Value| handle(m, &root(), "fs.pack", &json!({ "root": "data", "path": "Own/a.parkobj", "files": files }));
+        ask(&m, json!([{ "name": "object.json", "text": "{}" }, { "name": "images/a.png", "data": "AAE=" }, { "name": "music/1.ogg", "root": "data", "path": "song.ogg" }])).unwrap();
+        let inside = |n: &str| handle(&m, &root(), "fs.readInside", &json!({ "root": "data", "path": "Own/a.parkobj", "name": n }));
+        assert_eq!(inside("object.json").unwrap(), Reply::Value(json!("{}")));
+        assert_eq!(inside("music/1.ogg").unwrap(), Reply::Value(json!("OggS")));
+        assert!(inside("gone").is_err());
+        for bad in ["../x", "a.exe"] { assert!(ask(&m, json!([{ "name": bad, "text": "" }])).is_err()); }
+        assert!(ask(&m, json!([{ "name": "x", "root": "data", "path": "../../etc/passwd" }])).is_err());
+        assert!(ask(&m, json!([])).is_err());
+        m.def.permissions.retain(|p| p != "fs:data_write");
+        assert!(ask(&m, json!([{ "name": "x", "text": "" }])).is_err());
     }
 }

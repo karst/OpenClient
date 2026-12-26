@@ -5,6 +5,8 @@ Changed something that people notice? Add a line under today's date (year-month-
 
 ## 2026-12-26
 
+- Modules can turn your own music into the right kind of file, with a progress bar. If the program FFmpeg isn't there, OpenClient offers to download it.
+- Modules can make files for a game, and show colors that you can change. OpenRCT2 uses it for ride music, scenery groups and palettes.
 - Modules can show the details of a download, with pictures, under a small arrow. OpenRCT2 uses it.
 - Modules can install a pack with different things in it, like scenery, scenarios and tracks. Every file goes to the right folder.
 - New: Discord shows what you play, with its name, picture and time. Nothing shows while you only look around in OpenClient. Turn it off in Settings > OpenClient, or for one app in its own settings.

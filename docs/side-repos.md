@@ -125,6 +125,7 @@ openclient.render({
     { type: "select", id: "sort", label: "Sort by", value: "new", options: [{ id: "new", title: "Newest" }] },
     { type: "toggle", id: "beta", label: "Beta versions", value: false },
     { type: "progress", label: "Syncing", value: 0.4 },
+    { type: "colors", id: "water", label: "Water", items: ["#3f8fcb"] },     // you get "item" (which one) and "value"
     { type: "button", id: "refresh", label: "Refresh" },
   ] }],
 });
@@ -147,6 +148,9 @@ A module without one, like a tool or a sound set, isn't in the library. Its tabs
 | `fs.list { root, path }` | `fs:<root>_read` | `[{ name, dir }]`, or `null` if the folder doesn't exist |
 | `fs.readText { root, path }` | `fs:<root>_read` | The file's text, up to 1 MB |
 | `fs.download { url, root, path, sha256, sha512, unpack, ref }` | `net:<host>` and `fs:<root>_write` | Saves a file and returns the new paths. The hashes are optional. `replaces` names an older file to delete afterwards. `folder_with: "level.dat"` takes the whole folder with that file out of a zip. With `unpack: ["park"]`, `path` is a folder and only those types come out of the zip |
+| `fs.pack { root, path, files }` | `fs:<root>_write` | Makes one zip, like a `.parkobj`. `files` is a list of `{ name, text }`, `{ name, data }` with base64, or `{ name, root, path }` for a file you may read. Check `system.info` for `make: true` first |
+| `fs.readInside { root, path, name }` | `fs:<root>_read` | A text in a zip, up to 1 MB |
+| `audio.import { root, path }` | `fs:<root>_write` | Lets the user pick songs, and gives `[{ path, title, size }]`, or `null`. They become `.ogg` files (Vorbis) in the folder `path`, with a progress bar. Without FFmpeg, OpenClient offers to download it. Remove them with `fs.remove` when you're done |
 | `fs.writeText { root, path, text }` | `fs:<root>_write` | Also `fs.writeBytes { data }` with base64 |
 | `fs.readBytes { root, path }` | `fs:<root>_read` | Base64, up to 5 MB. With `offset` and `length` you get a part of a larger file. `fs.readText` takes `tail: 5000` for only the end of a log |
 | `fs.delete { root, paths }` | `fs:<root>_delete` | OpenClient asks the user first. Gives `false` if they say no |
@@ -259,7 +263,7 @@ Send `tiles: { "<id you pinned>": [tabs] }` along with `openclient.render` to fi
 
 List items can have an `image` (`{ root, path }` or `{ url }`), a switch (`on`, `onLabel`), and `more` buttons with a `confirm` text.
 
-Give an item `open: false` and it gets a chevron. When the user presses it you get an `action` event with `{ item, open: true }`. Render again with `open: true` and `details: { text, images }` to show more below the line. That's the moment to load those details, not before. Pictures in `images` can have a `full` version, which shows when the user opens one.
+Give an item `open: false` and it gets a chevron. When the user presses it you get an `action` event with `{ item, open: true }`. Render again with `open: true` and `details: { text, images }` to show more below the line. That's the moment to load those details, not before. Pictures in `images` can have a `full` version, which shows when the user opens one. A picture can also be `{ data }`: a PNG that you made yourself, as base64.
 
 ## Changelog
 

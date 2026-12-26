@@ -2,7 +2,7 @@
 // sandbox="allow-scripts" means: it may run code, but can't touch our page, storage or windows.
 import { useEffect, useRef } from "react";
 import { api, origin, moduleUrl, type Box } from "../api";
-import { set, toast, useStore, type Question } from "../state/store";
+import { current, set, toast, useStore, type Question } from "../state/store";
 import { cleanUi } from "./ui";
 
 const frames = new Map<string, HTMLIFrameElement>();
@@ -45,6 +45,18 @@ async function request(box: Box, method: string, params: Record<string, unknown>
       if (!yes) return false;
       await api.agreeOwnGames();
       return api.moduleRpc(box.id, method, params);
+    }
+    if (String(e) === "no-ffmpeg") {
+      const mac = current().data?.os === "macos";
+      const yes = await ask({
+        title: "Get FFmpeg?", yes: mac ? "Try again" : "Download FFmpeg", lines: [],
+        text: "Your music has to be converted first, and the free program FFmpeg does that. It isn't on this computer yet. " + (mac
+          ? "On a Mac you get it with Homebrew: open Terminal and type  brew install ffmpeg"
+          : "OpenClient can download it from github.com/BtbN/FFmpeg-Builds. That's about 150 MB, only once. It stays in OpenClient's own folder."),
+      });
+      if (!yes) return null;
+      if (!mac) await api.getFfmpeg(box.id);
+      return api.moduleRpc(box.id, method, { ...params, again: true }); // with the files that you already picked
     }
     if (String(e) !== "untrusted" || method === "process.tool") throw e; // a helper can wait until you started the app once
     const yes = await ask({ title: `Run ${box.name}?`, yes: "Run it", lines: [], text: `This program was downloaded from ${origin(box)}. It can do anything on this computer that you can. Only run it if you trust that project. OpenClient asks this once per app.` });

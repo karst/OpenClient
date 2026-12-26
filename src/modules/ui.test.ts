@@ -14,6 +14,13 @@ test("a chevron only when the module asks for one", () => {
   expect(b.items[1].details).toEqual({ text: "Hi", images: [{ id: "1", title: "", image: { url: "https://a.b/s.png" }, full: { url: "https://a.b/l.png" }, more: [] }] });
   expect(b.items[2].details).toEqual({ text: "", images: [] });
 });
+test("only real colors, and only base64 for pictures that a module made", () => {
+  const image = (data: unknown) => ({ id: "x", title: "", image: { data } });
+  const [c, i] = cleanUi({ tabs: [{ id: "t", title: "T", blocks: [{ type: "colors", id: "c", label: "A", items: ["#AABBCC", "url(x)", 3] }, { type: "images", id: "i", items: [image("AAE="), image("x\" onerror=")] }] }] }).tabs[0].blocks;
+  expect(c).toEqual({ type: "colors", id: "c", label: "A", items: ["#aabbcc", "#000000", "#000000"] });
+  if (i.type !== "images") throw new Error("no images");
+  expect(i.items.map((x) => x.image)).toEqual([{ data: "AAE=" }, null]);
+});
 test("survives nonsense", () => {
   for (const x of [null, 1, "x", [], { tabs: "x", actions: {} }]) expect(cleanUi(x)).toEqual({ badge: "", title: "", actions: [], tabs: [], tiles: {} });
 });
