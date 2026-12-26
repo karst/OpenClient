@@ -43,6 +43,8 @@ const date = (sec) => new Date(sec * 1000).toLocaleString(undefined, { day: "num
 const saveLine = (g) => `Latest save of ${g.name}: ${date(g.at)}${g.on ? `, on ${g.on}` : ""}.`;
 const T = (text) => ({ type: "text", text });
 const B = (id, label, more = {}) => ({ type: "button", id, label, ...more });
+/** Is this version of PokeV-Recomp 0.<n> or newer? */
+const since = (n) => { const m = (s.info.version ?? "").match(/(\d+)\.(\d+)/); return !!m && (+m[1] > 0 || +m[2] >= n); };
 const saveLocal = () => write(LOCAL, JSON.stringify(s.local));
 const closed = () => { if (s.info.running) throw new Error("Close PokeV-Recomp first."); };
 
@@ -176,6 +178,11 @@ async function settle() {
   const done = (s.local.done ??= {}), before = JSON.stringify(done);
   for (const g of GAMES) {
     const mine = await look("user", g.save), there = await look("shared", sharedPath(g)), was = done[g.id];
+    // You chose "New game": the old save stays away here, until the new one is made. Did a newer one come in? Then that one counts.
+    if (s.local.fresh?.[g.id] !== undefined) {
+      if (!mine.main && there.print === s.local.fresh[g.id]) continue;
+      delete s.local.fresh[g.id]; await saveLocal();
+    }
     if (!mine.main && !there.main) continue;
     // OpenClient knows which computer made the newest save in Ryubing's folder. Is that one of another game? Then we don't know it.
     const at = Math.max(mine.time, there.time), last = s.info.partners.ryubing.latestSave;
@@ -201,7 +208,9 @@ async function choose(id, which) {
 // PokeV-Recomp comes with a helper that uses PKHeX, the well-known save editor. We ask that one, so nothing here has to
 // know how a save works. It checks everything before it writes. It makes no backup, so we always do that first.
 
-const mine = () => GAMES.filter((g) => s.saves?.[g.id]);
+/** You chose "New game", and there's no new save yet. */
+const isFresh = (g) => !s.saves?.[g.id] && s.local.fresh?.[g.id] !== undefined;
+const mine = () => GAMES.filter((g) => s.saves?.[g.id] || isFresh(g));
 const current = () => mine().find((g) => g.id === s.pick) ?? mine().find((g) => g.id === s.local.game) ?? mine()[0];
 const savePath = (g) => `{user}/${g.save}/main`;
 async function helper(tool, args) {
@@ -218,7 +227,7 @@ const keyOf = (p) => `${p.box}:${p.slot}`;
 /** The team and the boxes. Only again when the save changed. */
 async function loadTeam() {
   const g = current();
-  if (!g || !s.info.tools || s.info.running) return;
+  if (!g || !s.saves[g.id] || !s.info.tools || s.info.running) return;
   const print = `${g.id}|${s.saves[g.id]}`;
   if (s.team?.print === print || s.asking === print) return;
   s.asking = print; s.teamError = "";
@@ -231,6 +240,8 @@ async function loadTeam() {
     const r = await helper("pokemon", ["--save", savePath(g), "--game", g.slot, "--list"]);
     if (s.edits.size && s.team && s.team.print !== print) { s.edits.clear(); s.open = null; s.note = "Your save changed in the meantime, so the changes that you hadn't saved are gone."; }
     s.team = { ...r, print, game: g.id };
+    // The names of what they hold. A new version of the helper can know more names.
+    if (s.team.pokemon.some((p) => p.heldItem)) { draw(); await catalog().catch(() => {}); }
   } catch (e) { s.team = null; s.teamError = e.message === "untrusted" ? "Start PokeV-Recomp once with Launch. After that your team is here." : e.message; }
   if (s.asking === print) s.asking = "";
   draw();
@@ -242,27 +253,46 @@ function icon(p) {
   const name = (shiny) => `pm${String(at[0]).padStart(4, "0")}_${two(at[1])}_${two(at[2])}_00_${shiny}.png`, is = [p.shiny ? 1 : 0, 0].map(name).find((n) => s.icons.names.has(n));
   return is ? { root: "user", path: `cache/party_icons/${is}` } : null;
 }
+async function catalog() { if (s.catalog?.of !== s.info.version) s.catalog = { ...await helper("pokemon", ["--catalog"]), of: s.info.version }; }
+/** What it holds, once we know the names. */
+const holds = (n) => (n.heldItem && s.catalog?.items.find((x) => x.id === idOf(n.heldItem))?.name) || "";
 /** How it looks with your changes that aren't saved yet. */
 const seen = (p) => s.edits.get(keyOf(p))?.now ?? p;
-const tile = (p) => { const n = seen(p); return { id: keyOf(p), title: n.nickname || n.name, subtitle: n.egg ? "Egg" : `Lv. ${n.level}${s.edits.has(keyOf(p)) ? ", changed" : ""}`, badge: n.shiny ? "✨" : "", bad: n.legal === false, on: s.open === keyOf(p), image: icon(n) }; };
+const tile = (p) => { const n = seen(p); return { id: keyOf(p), title: n.nickname || n.name, subtitle: n.egg ? "Egg" : [`Lv. ${n.level}${s.edits.has(keyOf(p)) ? ", changed" : ""}`, holds(n)].filter(Boolean).join(" · "), badge: n.shiny ? "✨" : "", bad: n.legal === false, on: s.open === keyOf(p), image: icon(n) }; };
 const party = () => (s.team?.pokemon ?? []).filter((p) => p.box === -1).sort((a, b) => a.slot - b.slot);
 
 const two = (n) => String(n).padStart(2, "0");
 /** The same kind of name as PokeV-Recomp gives its backups, so both can put them back. */
-async function backup(g) {
+async function backupName(g) {
   const d = new Date(), base = `backup-${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}`, there = new Set((await list("user", g.root)).map((f) => f.name));
   let name = base;
   for (let i = 2; there.has(name); i++) name = `${base}-${i}`;
-  await call("fs.copy", { root: "user", path: g.save, to: { root: "user", path: `${g.root}/${name}` }, keep: false, title: "your save" });
+  return name;
 }
+const backup = async (g) => call("fs.copy", { root: "user", path: g.save, to: { root: "user", path: `${g.root}/${await backupName(g)}` }, keep: false, title: "your save" });
 /** Before anything changes your save. */
 async function safe() {
   closed();
   const g = current();
-  if (!g) throw new Error("There's no save yet. Play the game first, and save.");
+  if (!g || !s.saves[g.id]) throw new Error("There's no save yet. Play the game first, and save.");
   if (s.both.length) throw new Error("First choose which of your two saves you want to keep, on the first tab.");
   await backup(g);
   return g;
+}
+/** Your save becomes a backup, so the game starts from the beginning. */
+async function newGame() {
+  closed();
+  await load(); // is it still the newest one?
+  const g = current();
+  if (!g || !s.saves[g.id]) throw new Error("There's no save yet, so the game already starts from the beginning.");
+  if (s.both.length) throw new Error("First choose which of your two saves you want to keep, on the first tab.");
+  const old = (await look("shared", sharedPath(g))).print;
+  // Remember it before the save goes away. Otherwise the copy that we share with Ryubing comes right back.
+  (s.local.done ??= {})[g.id] = old; (s.local.fresh ??= {})[g.id] = old; await saveLocal();
+  try { await call("fs.rename", { root: "user", from: g.save, to: `${g.root}/${await backupName(g)}` }); } catch (e) { delete s.local.fresh[g.id]; await saveLocal(); throw e; }
+  s.edits.clear(); s.open = null; s.team = null; s.charm = null;
+  await load();
+  s.note = `Your save is a backup now. Press Launch, and ${g.name} starts from the beginning.`;
 }
 async function backups(g) {
   return (await list("user", g.root)).filter((f) => f.dir && /^backup-\d{8}-\d{6}/.test(f.name)).map((f) => { const m = f.name.match(/^backup-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)/).slice(1).map(Number); return { name: f.name, time: new Date(m[0], m[1] - 1, m[2], m[3], m[4], m[5]).getTime() / 1000 }; }).sort((a, b) => b.time - a.time || (a.name < b.name ? 1 : -1));
@@ -293,6 +323,13 @@ async function saveEdits() {
 }
 const STAT = ["Atk", "Def", "Spe", "SpA", "SpD"], SIX = ["HP", "Atk", "Def", "SpA", "SpD", "Spe"];
 const nature = (n) => { const up = Math.floor(n.id / 5), down = n.id % 5; return { id: String(n.id), title: up === down ? n.name : `${n.name} (+${STAT[up]}, -${STAT[down]})` }; };
+/** By what they make higher, then by what they make lower, like PokeV-Recomp does. The ones that change nothing come last. */
+const natureOrder = (n) => { const up = Math.floor(n.id / 5), down = n.id % 5, at = [0, 1, 4, 2, 3]; return up === down ? 100 + n.id : at[up] * 10 + at[down]; };
+/** What you choose works like a mint: the nature that it was born with stays. Mints that change nothing don't exist, except
+ *  Serious (12), so for the other four it has to be born with it. */
+const natureOf = (id, born) => ({ statNature: id, nature: Math.floor(id / 5) !== id % 5 || id === 12 ? born : id });
+/** The most that one can get: 252, and 510 for all six together. */
+const evRoom = (evs, i) => Math.max(0, Math.min(252, 510 - evs.reduce((a, b, j) => (j === i ? a : a + b), 0)));
 const choices = (all) => (all ?? []).map((x) => ({ id: String(x.id), title: x.name }));
 const pick = (id, label, value, options) => ({ type: "select", id: `edit:${id}`, label, value: String(value ?? ""), options });
 
@@ -300,22 +337,30 @@ function editor(p) {
   const n = seen(p), c = s.catalog, out = [B("close", "Back to all Pokémon")];
   if (s.edits.size) out.push(B("savemons", "Save", { main: true }), B("undo", "Undo this one"));
   out.push({ type: "heading", text: `${n.nickname || n.name}${n.shiny ? " ✨" : ""}` }, { type: "tiles", id: "none", columns: 0, items: [tile(p)] }, T([n.name, `Lv. ${n.level}`, n.trainer && `Trainer: ${n.trainer}`].filter(Boolean).join(" · ")));
-  out.push(T(n.legal === false ? `Not legal: ${(n.issues ?? []).join("\n")}\nThis says that you can't get it like this in the normal game. That also happens with Pokémon that you caught with a mod. In your own game it works fine.` : "Legal: you could get it like this in the normal game."));
+  out.push(T(n.unknownOrigin ? `Unknown origin: you met it at Lv. ${n.metLevel}${n.metPlace ? ` in ${n.metPlace}` : ""}, and the normal game doesn't have it there. You probably caught it with a mod. In your own game it works fine. Online play and Pokémon HOME may refuse it.`
+    : n.legal === false ? `Not legal: ${(n.issues ?? []).join("\n")}\nThis says that you can't get it like this in the normal game. In your own game it works fine.` : "Legal: you could get it like this in the normal game."));
   if (n.egg) return [...out, T("An egg can't be changed.")];
   if (n.locked) return [...out, T("This one is in a team for an online competition, so it can't be changed.")];
   if (!c) return [...out, T("Getting the lists...")];
-  const nat = c.natures.map(nature), moves = new Map(c.moves.map((m) => [m.id, m])), can = new Set((n.legalMoves ?? []).map(idOf)), now = [0, 1, 2, 3].map((i) => idOf(n.moves?.[i]) || 0);
-  const moveList = [{ id: "0", title: "None" }, ...c.moves.filter((m) => m.id && (s.allMoves || can.has(m.id) || now.includes(m.id))).map((m) => ({ id: String(m.id), title: [m.name, typeName(m.type), m.pp && `${m.pp} PP`].filter(Boolean).join(" · ") }))];
+  const nat = [...c.natures].sort((a, b) => natureOrder(a) - natureOrder(b)).map(nature), moves = new Map(c.moves.map((m) => [m.id, m])), can = new Set((n.legalMoves ?? []).map(idOf)), now = [0, 1, 2, 3].map((i) => idOf(n.moves?.[i]) || 0);
+  const moveList = [{ id: "0", title: "None" }, ...c.moves.filter((m) => m.id && (s.allMoves || can.has(m.id) || now.includes(m.id))).map((m) => ({ id: String(m.id), title: [m.name, typeName(m.type), m.pp && `${m.pp} PP`, !can.has(m.id) && "✗ can't learn it"].filter(Boolean).join(" · ") }))];
   const abilities = (n.abilities ?? []).map((a, i) => ({ id: String(i), title: `${(typeof a === "object" ? a.name : null) ?? c.abilities.find((x) => x.id === idOf(a))?.name ?? idOf(a)}${i === 2 ? " (hidden)" : ""}` }));
   out.push({ type: "input", id: "edit:nickname", label: "Name", value: n.nickname || n.name }, { type: "numbers", id: "edit:level", label: "Level", min: 1, max: 100, items: [{ label: "", value: n.level }] },
-    { type: "toggle", id: "edit:shiny", label: "Shiny", value: !!n.shiny }, pick("nature", "Nature", n.nature, nat), pick("statNature", "Nature for the numbers (mint)", n.statNature, nat), pick("abilitySlot", "Ability", n.abilitySlot, abilities),
+    { type: "toggle", id: "edit:shiny", label: "Shiny", value: !!n.shiny }, pick("statNature", "Nature", n.statNature, nat), ...(n.nature !== n.statNature ? [T(`Born as ${c.natures.find((x) => x.id === n.nature)?.name ?? "another one"}, and changed with a mint.`)] : []), pick("abilitySlot", "Ability", n.abilitySlot, abilities),
     pick("heldItem", "Holds", n.heldItem ?? 0, [{ id: "0", title: "Nothing" }, ...choices(c.items).filter((x) => x.id !== "0")]));
   if (n.teraEditable !== false) out.push(pick("teraType", "Tera Type", idOf(n.teraType), choices(c.types)));
   out.push(pick("ball", "Ball", n.ball, choices(c.balls)), { type: "heading", text: "Moves" }, ...now.map((m, i) => pick(`move${i}`, `Move ${i + 1}`, m, moveList)), { type: "toggle", id: "allmoves", label: "Also show moves that it can't learn", value: !!s.allMoves },
-    { type: "heading", text: "Numbers" }, { type: "numbers", id: "edit:ivs", label: "IVs (0 to 31)", min: 0, max: 31, items: SIX.map((label, i) => ({ label, value: n.ivs?.[i] ?? 0 })) }, B("maxiv", "All IVs to 31"),
-    { type: "numbers", id: "edit:evs", label: "EVs (0 to 252)", min: 0, max: 252, items: SIX.map((label, i) => ({ label, value: n.evs?.[i] ?? 0 })) }, T(`${(n.evs ?? []).reduce((a, b) => a + b, 0)} of 510 EVs used.${n.stats ? ` Stats: ${SIX.map((x, i) => `${x} ${n.stats[i]}`).join(", ")}.` : ""}`), B("clearev", "All EVs to 0"));
+    { type: "heading", text: "Numbers" }, { type: "list", id: "stat", items: SIX.map((title, i) => ({ id: String(i), title, subtitle: [`IV ${n.ivs?.[i] ?? 0}`, `EV ${n.evs?.[i] ?? 0}`, n.stats && `now ${n.stats[i]}`, n.baseStats && `base ${n.baseStats[i]}`].filter(Boolean).join(" · "),
+      more: [{ id: "iv31", label: "IV 31" }, { id: "iv0", label: "IV 0" }, { id: "evmost", label: "Most EVs" }, { id: "ev0", label: "EVs 0" }] })) }, { type: "numbers", id: "edit:ivs", label: "IVs (0 to 31)", min: 0, max: 31, items: SIX.map((label, i) => ({ label, value: n.ivs?.[i] ?? 0 })) }, B("maxiv", "All IVs to 31"),
+    { type: "numbers", id: "edit:evs", label: "EVs (0 to 252)", min: 0, max: 252, items: SIX.map((label, i) => ({ label, value: n.evs?.[i] ?? 0 })) }, T(`${(n.evs ?? []).reduce((a, b) => a + b, 0)} of 510 EVs used.`), B("clearev", "All EVs to 0"));
   if (s.edits.size) out.push(B("savemons", "Save", { main: true }));
   return out;
+}
+/** One press for one stat. */
+async function editStat(i, what) {
+  const n = seen(s.team.pokemon.find((x) => keyOf(x) === s.open)), key = what.startsWith("iv") ? "ivs" : "evs", all = [...n[key]];
+  all[i] = { iv31: 31, iv0: 0, evmost: evRoom(all, i), ev0: 0 }[what];
+  return change({ [key]: all });
 }
 const typeName = (t) => (typeof t === "string" ? t : s.catalog?.types.find((x) => x.id === t)?.name ?? "");
 async function editField(name, value) {
@@ -327,10 +372,12 @@ async function editField(name, value) {
     if (!left.length) throw new Error("It needs at least one move.");
     return change({ moves: [...left, 0, 0, 0, 0].slice(0, 4) });
   }
+  if (name === "statNature") return change(natureOf(Number(value), p.nature));
   if (name === "ivs" || name === "evs") return change({ [name]: String(value).split(",").map(Number) });
   return change({ [name]: name === "nickname" ? String(value).trim() : name === "shiny" ? value === true : Number(value) });
 }
 function pokemonTab(g) {
+  if (isFresh(g)) return [...gameChoice(g), T("Your new game has no save yet. Your team is here after you save in the game.")];
   if (s.teamError) return [T(s.teamError)];
   if (!s.team) return [T("Reading your save...")];
   const p = s.open && s.team.pokemon.find((x) => keyOf(x) === s.open);
@@ -346,8 +393,8 @@ const gameChoice = (g) => (mine().length > 1 ? [{ type: "select", id: "game", la
 // ---- cheats
 
 const CHEATS = [
-  ["Items", [["master_ball", "Master Balls"], ["gold_bottle_cap", "Gold Bottle Caps", "For Hyper Training"], ["ability_capsule", "Ability Capsules"], ["ability_patch", "Ability Patches"]]],
-  ["Training", [["rare_candy", "Rare Candies"], ["exp_candy_xs", "Exp. Candies XS"], ["exp_candy_s", "Exp. Candies S"], ["exp_candy_m", "Exp. Candies M"], ["exp_candy_l", "Exp. Candies L"], ["exp_candy_xl", "Exp. Candies XL"]]],
+  ["Items", [["master_ball", "Master Balls"], ["gold_bottle_cap", "Gold Bottle Caps", "For Hyper Training"], ]],
+  ["Training", [["ability_capsule", "Ability Capsules"], ["ability_patch", "Ability Patches"], ["rare_candy", "Rare Candies"], ["exp_candy_xs", "Exp. Candies XS"], ["exp_candy_s", "Exp. Candies S"], ["exp_candy_m", "Exp. Candies M"], ["exp_candy_l", "Exp. Candies L"], ["exp_candy_xl", "Exp. Candies XL"]]],
   ["TMs", [["all_tms", "All TMs", "At least this many of each"]]],
 ];
 async function cheat(args, note) {
@@ -359,18 +406,31 @@ async function cheat(args, note) {
 }
 async function loadCharm() {
   const g = current(), print = g && `${g.id}|${s.saves[g.id]}`;
-  if (!g || !s.info.tools || s.info.running || s.charm?.print === print) return;
+  if (!g || !s.saves[g.id] || !s.info.tools || s.info.running || s.charm?.print === print) return;
   const out = await helper("cheats", ["--save", savePath(g), "--game", g.slot, "--query", "shiny_charm"]).catch(() => "");
   s.charm = { print, known: /owned=/.test(out), on: /owned=1/.test(out), off: /can_remove=1/.test(out) };
   draw();
 }
+/** How many times more shiny Pokémon, for one game. Older versions only have one number for both. */
+function shinyRate(g) {
+  const on = getIni(`sv_higher_shiny_rate_${g.slot}`) ?? getIni("sv_higher_shiny_rate"), n = Number(getIni(`sv_shiny_rate_${g.slot}`) ?? getIni("sv_shiny_rate") ?? 64);
+  return on === "1" && n > 1 ? n : 1;
+}
+/** The number in the file is not the chance itself, but how many times better it gets than the game's own 1 in 4096. */
+function setShinyRate(g, n) {
+  // Both games had the same one? Then the other game keeps it.
+  const other = GAMES.find((x) => x !== g), theirs = shinyRate(other);
+  for (const [x, is] of [[g, n], [other, theirs]]) { setIni(`sv_shiny_rate_${x.slot}`, is); setIni(`sv_higher_shiny_rate_${x.slot}`, is > 1 ? 1 : 0); }
+  setIni("sv_shiny_rate", n > 1 ? n : theirs); setIni("sv_higher_shiny_rate", n > 1 || theirs > 1 ? 1 : 0);
+}
+const ODDS = [[1, "1 in 4096, like in the game"], [2, "1 in 2048"], [4, "1 in 1024"], [8, "1 in 512"], [64, "1 in 64"]];
 function cheatsTab(g) {
-  const rate = getIni("sv_shiny_rate") ?? "64", rates = ["2048", "1024", "512", "256", "128", "64"];
-  return [...gameChoice(g), T("These change your save. OpenClient makes a backup first, which you can put back on the Saves tab. The number is how many you'll have, not how many you get extra."),
+  const rate = shinyRate(g), odds = ODDS.some(([n]) => n === rate) ? ODDS : [...ODDS, [rate, `${rate} times as often`]];
+  return [...gameChoice(g), ...(isFresh(g) ? [T("Your new game has no save yet. First save in the game, then you can add items.")] : []), T("These change your save. OpenClient makes a backup first, which you can put back on the Saves tab. The number is how many you'll have, not how many you get extra."),
     ...CHEATS.flatMap(([title, all]) => [{ type: "heading", text: title }, { type: "list", id: "cheat", items: all.map(([id, title, subtitle]) => ({ id, title, subtitle, more: ["10", "99", "999"].map((n) => ({ id: n, label: n })) })) }]),
     { type: "heading", text: "Shiny Pokémon" }, ...(s.charm?.known ? [{ type: "toggle", id: "charm", label: "Shiny Charm", value: s.charm.on }] : []), ...(s.charm?.on && !s.charm.off ? [T("Your Pokédex is complete, so the Shiny Charm stays.")] : []),
-    ...(s.ini ? [{ type: "toggle", id: "ini:sv_higher_shiny_rate", label: "More shiny Pokémon", value: getIni("sv_higher_shiny_rate") === "1" }, { type: "select", id: "set:sv_shiny_rate", label: "How often", value: rate, options: [...rates, ...(rates.includes(rate) ? [] : [rate])].map((r) => ({ id: r, title: `1 in ${r}` })) },
-      { type: "toggle", id: "ini:sv_tera_raid_shiny", label: "Shiny Pokémon in Tera Raids", value: getIni("sv_tera_raid_shiny") === "1" }, { type: "heading", text: "Other" }, { type: "toggle", id: "ini:sv_iv_judge", label: "See the IVs in your boxes from the start", value: getIni("sv_iv_judge") === "1" }, T("These four don't change your save. They count from the next time that you start the game.")] : [])];
+    ...(s.ini ? [{ type: "select", id: `odds:${g.id}`, label: "Chance of a wild shiny", value: String(rate), options: odds.map(([n, title]) => ({ id: String(n), title })) },
+      { type: "toggle", id: "ini:sv_tera_raid_shiny", label: "Shiny Pokémon in Tera Raids", value: getIni("sv_tera_raid_shiny") === "1" }, { type: "heading", text: "Other" }, ...(since(27) ? [{ type: "toggle", id: "ini:sv_trade_evo_level", label: "Pokémon that evolve by trading do that at the next level", value: getIni("sv_trade_evo_level") === "1" }, T("Does it need an item for that trade? Then it still has to hold it.")] : []), { type: "toggle", id: "ini:sv_iv_judge", label: "See the IVs in your boxes from the start", value: getIni("sv_iv_judge") === "1" }, T("The Shiny Charm changes your save. The other choices from \"Shiny Pokémon\" down don't, and count from the next time that you start the game.")] : [])];
 }
 
 // ------------------------------------------------------------------ setting up
@@ -404,6 +464,8 @@ async function bringMods(g, all) {
   return names;
 }
 
+/** Is this game ready, without the DLC that you have in Ryubing? */
+const lacksDlc = (g) => s.ready && (!s.local.game || s.local.game === g.id) && s.dlc === 0 && g.dlc.length > 0;
 async function setUp(id) {
   closed();
   const g = s.found.find((x) => x.id === id);
@@ -414,6 +476,7 @@ async function setUp(id) {
   if (!s.local.chosen) { s.local.chosen = true; const small = isDeck(); setIni("fps60", small ? 0 : 1); setIni("resolution", small ? "auto" : "1x"); setIni("fullscreen", 1); }
   await write(INI, s.ini);
   await bringMods(g, true);
+  s.local.adding = lacksDlc(g);
   s.local.making = id; s.failed = ""; await saveLocal();
   // {ryuroms} becomes the full path of that folder. OpenClient fills it in.
   await call("process.launch", { args: ["--prepare", `--game=${g.game}`, `--update=${g.update}`, ...g.dlc.map((d) => `--dlc=${d}`)], progress: true, ...(s.info.os === "windows" ? {} : { log: { root: "user", path: "lasrecomp.log" } }) }).catch(async (e) => { delete s.local.making; await saveLocal(); throw e; });
@@ -488,10 +551,11 @@ async function follow() {
 /** The preparing is over. Did it work? */
 async function finish() {
   const g = GAMES.find((x) => x.id === s.local.making), e = s.info.ended;
-  delete s.local.making;
+  const adding = s.local.adding;
+  delete s.local.making; delete s.local.adding;
   if (e && !e.code && !e.signal && s.info.progress) s.ready = true; // it says so itself
   if (s.ready && !e?.code && s.info.version) s.local.version = s.info.version;
-  if (s.ready && !e?.code && !e?.signal) { s.failed = ""; s.local.game = g?.id; s.note = `${g?.name} is ready. Press Launch.`; }
+  if (s.ready && !e?.code && !e?.signal) { s.failed = ""; s.local.game = g?.id; s.note = adding ? "Your DLC is in the game now. Press Launch." : `${g?.name} is ready. Press Launch.`; }
   else {
     const said = (e?.last?.length ? e.last : await ownLog(e)).filter((l) => l.trim()).slice(-14).join("\n");
     // OpenClient forgets how an app ended when it's closed itself. And only build 74 and newer pass on what the app wrote.
@@ -518,6 +582,8 @@ async function load() {
   s.ready = false;
   // First it copies your game, and then it makes lasgame out of that. Only with both you can play.
   for (const at of ["extracted", "games/scarlet", "games/violet"]) s.ready ||= (await list("user", `${at}/exefs`)).some((f) => f.name === "main") && (!!s.local.game || (await list("user", at)).some((f) => /^lasgame\.(so|dll)$/.test(f.name)));
+  // The game that this module made is in "extracted". Its DLC is next to it, one .bin for each.
+  s.dlc = (await list("user", "extracted/exefs")).length ? (await list("user", "extracted/aoc")).filter((f) => /^.+\.bin$/.test(f.name)).length : null;
   s.mods = (await list("user", "mods")).filter((f) => f.dir && !/^[._]/.test(f.name)).map((f) => f.name);
   if (s.local.making && !s.info.running) await finish();
   // Also when OpenClient was closed more than once in the meantime.
@@ -543,11 +609,13 @@ const WHY = {
   long: "The path of its folder is too long for Windows. Go to Settings > Stored in, move PokeV-Recomp to a folder with a short name, like C:\\Games, and press Launch again. You add such a folder first in OpenClient's settings, under Storage, with Add a location.",
   other: "PokeV-Recomp stopped before your game was ready. This is what it said:",
 };
-const COMPASS = "Compass only loads a save that was made with Compass. Another save isn't damaged: it works again when you switch Compass off.";
+const COMPASS = "Compass only loads a save that was made with Compass. To start one, choose New game on the Saves tab. Another save isn't damaged: it works again when you switch Compass off.";
 
 function gameBlocks(g) {
   const need = [["Game", last(g.game)], ["Update", g.update ? last(g.update) : "Not found. Add update 4.0.0 in Ryubing first"], ["DLC", g.dlc.map(last).join(", ") || "None"], ["Mods", g.mods.map((m) => `${m.name}${m.works ? "" : m.romfs ? " (stays off: its code doesn't run here)" : " (can't come along: it only changes code)"}`).join(", ") || "None that are on"]];
-  const done = s.ready && (!s.local.game || s.local.game === g.id), other = s.ready && s.local.game && !done;
+  const done = s.ready && (!s.local.game || s.local.game === g.id);
+  if (done && g.dlc.length) need[2][1] += s.dlc ? " (added)" : " (not in your game yet)";
+  const other = s.ready && s.local.game && !done;
   return [{ type: "heading", text: g.name }, { type: "list", id: "files", items: need.map(([title, subtitle]) => ({ id: `${g.id}:${title}`, title, subtitle })) },
     ...(other ? [T("PokeV-Recomp already has your other game. Add this one in PokeV-Recomp itself.")] : [
       ...(g.update ? [B(`setup:${g.id}`, done ? "Set up again" : "Set up")] : []),
@@ -561,6 +629,7 @@ function draw() {
   if (s.note) home.push(T(s.note));
   if (s.busy) home.push(T(s.busy));
   if (s.info.os && !s.info.partners) home.push(T("This module needs a newer OpenClient. Update it in the settings."));
+  else if (s.info.running && s.local.making && s.local.adding) home.push({ type: "heading", text: "Adding your DLC..." }, T("Your game isn't made again, so this goes quicker. Keep OpenClient open until it's done."));
   else if (s.info.running && s.local.making) home.push({ type: "heading", text: "Making your game..." }, T("PokeV-Recomp turns your own copy into a PC program. The first time this takes 10 to 30 minutes. " + (s.info.progress ? "The bar at the top shows how far it is. It can stand still for a while." : "You see nothing happen.") + " Keep OpenClient open, and plug in your Steam Deck or laptop."));
   else if (s.info.running) home.push(T("PokeV-Recomp is open. Your save is shared again when you close it."));
   else if (s.info.os) {
@@ -571,6 +640,8 @@ function draw() {
     if (s.quick) home.push({ type: "heading", text: "The game stopped right away" }, T("Open PokeV-Recomp's own menu once. It says what's wrong, or gets things ready."), B("menu", "Open its own menu"));
     if (s.team && party().length) home.push({ type: "tiles", id: "mon", columns: 6, items: Array.from({ length: 6 }, (_, i) => { const p = party().find((x) => x.slot === i); return p ? { ...tile(p), on: false } : {}; }) });
     if (s.ready && s.info.installed) home.push(B("play", "Play", { main: true }));
+    if (s.info.installed && !s.failed) for (const g of s.found.filter((x) => x.update && lacksDlc(x))) home.push(T(`You have DLC of ${g.name} in Ryubing, but it isn't in your game here yet.`), B(`setup:${g.id}`, "Add DLC"));
+    for (const g of mine().filter(isFresh)) home.push(T(`${g.name} starts from the beginning the next time that you press Launch. Your old save is a backup, on the Saves tab.`));
     if (s.ready && !s.info.tools) home.push(T("Update OpenClient to see your team, saves, cheats and the Pokémon editor here."));
     if (!s.both.length) for (const g of s.latest ?? []) home.push(T(saveLine(g)));
     for (const g of s.both) home.push({ type: "heading", text: `Two different saves of ${g.name}` }, T(`PokeV-Recomp: ${date(g.here)}. Ryubing: ${date(g.there)}. Which one do you want to use in both?`), B(`use:${g.id}:here`, "The one from PokeV-Recomp"), B(`use:${g.id}:there`, "The one from Ryubing"));
@@ -584,16 +655,17 @@ function draw() {
     home.push(B("reload", "Look again"));
     const g = current();
     if (g && s.info.tools) {
-      tabs.push({ id: "saves", title: "Saves", blocks: [...gameChoice(g), ...(s.latest ?? []).filter((x) => x.id === g.id).map((x) => T(saveLine(x))), B("backup", "Make a backup now"), B("savefolder", "Open the folder"), { type: "heading", text: "Backups" },
+      tabs.push({ id: "saves", title: "Saves", blocks: [...gameChoice(g), ...(s.latest ?? []).filter((x) => x.id === g.id).map((x) => T(saveLine(x))), ...(isFresh(g) ? [T("Your new game has no save yet. Want your old one back? Choose Put back.")] : [B("backup", "Make a backup now")]), B("savefolder", "Open the folder"),
+        ...(isFresh(g) ? [] : [B("newgame", "New game", { confirm: `${g.name} then starts from the beginning. Your save isn't deleted: it becomes a backup on this computer, and Put back brings it back. After you save in the new game, Ryubing and your other computers get that one too.` }), T("For a new adventure, or for a mod that needs a new save, like Compass. At the start the game asks if you want to skip the opening. Don't do that with a mod that changes the story: nobody tested that.")]), { type: "heading", text: "Backups" },
         ...(s.backups.length ? [{ type: "list", id: "old", items: s.backups.map((x) => ({ id: x.name, title: date(x.time), subtitle: x.name, more: [{ id: "back", label: "Put back", confirm: "Your save of now becomes a backup first, so you can always go back. This save then also goes to Ryubing and your other computers." }, { id: "delete", label: "Delete" }] })) }] : [T("None yet. OpenClient makes one by itself before a cheat or a changed Pokémon.")])] },
         { id: "pokemon", title: "Pokémon", blocks: pokemonTab(g) }, { id: "cheats", title: "Cheats", blocks: cheatsTab(g) });
     }
+    if (s.mods.length) tabs.push({ id: "mods", title: "Mods", blocks: [{ type: "list", id: "mod", items: s.mods.map((m) => ({ id: m, title: m, on: !names("mods_off").includes(m), onLabel: "On" })) }, T(COMPASS)] });
     if (s.ini) tabs.push({ id: "settings", title: "Game settings", blocks: [T("These are for this computer only, and count from the next time that you start the game. In the game, F1 or Minus and Plus together opens all settings, also for the buttons."), ...SETTINGS.flatMap(([title, all]) => [{ type: "heading", text: title }, ...all.map(([key, label, options]) => {
       const now = getIni(key) ?? options[0][0];
       return { type: "select", id: `set:${key}`, label, value: now, options: [...options, ...(options.some(([v]) => v === now) ? [] : [[now, now]])].map(([id, title]) => ({ id, title })) };
     })])] });
-    if (s.ready) tabs.push({ id: "files", title: "Files", blocks: [...s.found.flatMap(gameBlocks), B("folder", "Open PokeV-Recomp's folder"), { type: "heading", text: "Only in PokeV-Recomp's own menu" }, T("Making HD textures, bringing in a save or fonts from your own Switch, and choosing your own buttons before you play."), B("menu", "Open its own menu")] });
-    if (s.mods.length) tabs.push({ id: "mods", title: "Mods", blocks: [{ type: "list", id: "mod", items: s.mods.map((m) => ({ id: m, title: m, on: !names("mods_off").includes(m), onLabel: "On" })) }, T(COMPASS)] });
+    if (s.ready) tabs.push({ id: "files", title: "Files", blocks: [...s.found.flatMap(gameBlocks), B("folder", "Open PokeV-Recomp's folder"), { type: "heading", text: "Only in PokeV-Recomp's own menu" }, T("Making HD textures (under Tools), bringing in a save or fonts from your own Switch (under Games), and choosing your own buttons before you play (under Settings)."), B("menu", "Open its own menu")] });
   }
   // What happened also shows on the other tabs.
   for (const t of tabs.slice(1)) t.blocks.unshift(...[s.error, s.note, s.busy].filter(Boolean).map(T));
@@ -620,20 +692,24 @@ openclient.on("action", ({ id, item, value, action }) => {
     case "savefolder": return work("", () => call("ui.openFolder", { root: "user", path: current().root }));
     case "game": return work("Reading your save...", async () => { s.pick = value; s.open = null; s.edits.clear(); s.team = null; s.charm = null; await load(); });
     case "backup": return work("Making a backup...", async () => { closed(); await backup(current()); s.backups = await backups(current()); s.note = "Done. Your backup is in the list."; });
+    case "newgame": return work("Getting your new game ready...", newGame);
     case "old": return action === "back" ? work("Putting your save back...", async () => {
-      const g = await safe();
+      closed();
+      const g = isFresh(current()) ? current() : await safe(); // after "New game" there's nothing to keep first
       await call("fs.copy", { root: "user", path: `${g.root}/${item}`, to: { root: "user", path: g.save }, keep: false, fresh: true, title: "your save" });
       s.edits.clear(); s.open = null; s.team = null; s.charm = null; await load(); s.note = "Your save is back. The one from before is in the list too.";
     }) : work("", async () => { closed(); await call("fs.delete", { root: "user", paths: [`${current().root}/${item}`] }); s.backups = await backups(current()); });
     case "mon": return work("", async () => {
       s.open = item; await call("ui.show", { tab: "pokemon" });
-      if (!s.catalog) { draw(); s.catalog = await helper("pokemon", ["--catalog"]); }
+      draw(); await catalog();
     });
     case "none": return;
     case "box": s.box = Number(value); return draw();
     case "close": s.open = null; return draw();
     case "allmoves": s.allMoves = value; return draw();
     case "edit": return work("Checking...", () => editField(name, value));
+    case "stat": return work("Checking...", () => editStat(Number(item), action));
+    case "odds": return work("", async () => { closed(); s.ini = await read("user", INI); setShinyRate(GAMES.find((x) => x.id === name), Number(value)); await write(INI, s.ini); });
     case "maxiv": return work("Checking...", () => change({ ivs: [31, 31, 31, 31, 31, 31] }));
     case "clearev": return work("Checking...", () => change({ evs: [0, 0, 0, 0, 0, 0] }));
     case "undo": return work("", async () => { s.edits.delete(s.open); await check(); });

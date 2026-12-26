@@ -2,6 +2,14 @@
 
 ## 2026-12-26
 
+- Ready for PokeV-Recomp v0.27.0, with the new things from its own menu.
+- New game, on the Saves tab: starts from the beginning. Your save becomes a backup, and Put back brings it back.
+- Add DLC: for when your game was made without the DLC that you have in Ryubing. Your game isn't made again.
+- Pokémon: one list with natures, sorted by what they make higher. Buttons for the most or no IVs and EVs, for each number.
+- Pokémon: shows what your team and boxes hold, which moves a Pokémon can't learn, and where you met one that the normal game doesn't have there.
+- Cheats: Pokémon that evolve by trading can do that at the next level.
+- Cheats: the chance of a shiny is now for each game on its own.
+- Fixed: the chance of a shiny was wrong. "1 in 2048" made almost every second Pokémon shiny. An old choice shows as "2048 times as often": choose again.
 - Discord shows the name of the game you play, and not only PokeV-Recomp. This needs build 85 or newer.
 - "Latest save" and your team update by themselves when a save comes in from another computer. This needs build 83 or newer. "Look again" now also gets the newest save first.
 - Launch starts the game right away, without PokeV-Recomp's own menu. Only when a mod still needs something, that menu opens by itself.
