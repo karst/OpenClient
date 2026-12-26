@@ -38,6 +38,12 @@ function move(dir: Dir) {
   if (page && (dir === "down" || (dir === "up" && now.getBoundingClientRect().top < page.getBoundingClientRect().top))) {
     return page.scrollBy({ top: dir === "down" ? 120 : -120 });
   }
+  // A heading that you opened, with text below it: read that first, and then go to the next heading.
+  const reading = now.hasAttribute("data-read-part") ? now.closest<HTMLElement>("section") : null, view = reading?.closest<HTMLElement>(".scroll");
+  if (reading && view) {
+    const [a, b] = [reading.getBoundingClientRect(), view.getBoundingClientRect()], below = a.bottom - b.bottom, above = b.top - a.top;
+    if (dir === "down" ? below > 1 : dir === "up" && above > 1) return view.scrollBy({ top: dir === "down" ? Math.min(120, below) : -Math.min(120, above) });
+  }
   let others = all.filter((e) => e !== now);
   const pick = () => pickNext(now.getBoundingClientRect(), others.map((e) => e.getBoundingClientRect()), dir);
   // First stay in the part that scrolls. Something that scrolled out of view there comes before the bar above it.

@@ -5,6 +5,7 @@ Changed something that people notice? Add a line under today's date (year-month-
 
 ## 2026-12-26
 
+- Settings > Changelog > Modules: every module is a closed row now, with the date of its newest change. Choose one to open it.
 - The backup only checks apps with something new, instead of all of them every 15 minutes. Once a day it still looks at everything.
 - New: Settings > Backup > Scan everything, for when you changed or added saves yourself, outside OpenClient.
 - A module's page updates by itself when a save comes in from another computer.
