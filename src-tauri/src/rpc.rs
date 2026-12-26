@@ -148,8 +148,8 @@ pub enum Reply {
     Value(Value), Spawn(Vec<String>), StopLeft, Script(usize),
     Fetch(String, /** Sent along, as JSON. */ Option<Value>), OpenUrl(String), Files, Download(Download), Import(Import), Remove { root: String, paths: Vec<String> },
     Info, Secrets, BackupItems, /** Get the newest saves of this app, and of the ones it shares a folder with. */ BackupNewest, BackupChoose { item: String, on: bool }, OpenFolder(PathBuf), ImageUrl(String),
-    /// A song to play.
-    Play(Vec<u8>),
+    /// Songs to play.
+    Play(crate::music::Album),
     StopMusic,
     /// Songs that you pick, converted to .ogg.
     Audio { root: String, path: String, again: bool },
@@ -431,21 +431,15 @@ pub fn handle(m: &Module, at: &Place, method: &str, params: &Value) -> R<Reply> 
             r.take(length).read_to_end(&mut d).map_err(bad)?;
             json!(STANDARD.encode(d))
         }
-        // `name`: a song in a zip, like the .parkobj files of OpenRCT2.
+        // Songs from one file: `songs` are in a zip, like the .parkobj files of OpenRCT2. Without them it's the file itself.
         "sound.play" => {
-            use std::io::Read;
-            let p = readable(m, at, params)?;
-            let most = 100u64 << 20;
-            return Ok(Reply::Play(match params.get("name").and_then(Value::as_str) {
-                None => small(&p, most)?,
-                Some(name) => {
-                    let mut zip = zip::ZipArchive::new(fs::File::open(p).map_err(|e| e.to_string())?).map_err(|_| "That isn't a zip.")?;
-                    let mut d = vec![];
-                    zip.by_name(name).map_err(|_| "That song isn't in there.")?.take(most + 1).read_to_end(&mut d).map_err(|e| e.to_string())?;
-                    if d.len() as u64 > most { return Err("That song is too large.".into()) }
-                    d
-                }
-            }));
+            let file = readable(m, at, params)?;
+            let t = |v: &Value, k: &str| v[k].as_str().unwrap_or("").chars().take(200).collect::<String>();
+            let name = t(params, "name"); // how it was before there was a player
+            let mut songs: Vec<_> = params["songs"].as_array().map(|l| l.iter().take(100).filter_map(|s| Some(crate::music::Song { file: file.clone(), name: Some(s["name"].as_str()?.into()), title: t(s, "title"), by: t(s, "by") })).collect()).unwrap_or_default();
+            if songs.is_empty() { songs.push(crate::music::Song { name: (!name.is_empty()).then_some(name), title: file.file_stem().unwrap_or_default().to_string_lossy().into_owned(), by: String::new(), file }); }
+            let first = songs[0].title.clone();
+            return Ok(Reply::Play(crate::music::Album { item: t(params, "item"), title: Some(t(params, "title")).filter(|x| !x.is_empty()).unwrap_or(first), at: params["at"].as_u64().unwrap_or(0) as usize, songs }));
         }
         "sound.stop" => return Ok(Reply::StopMusic),
         "audio.import" => {
@@ -773,7 +767,10 @@ mod tests {
         assert!(ask("a.park", "gzip", 0, 50 << 20).is_err());
         assert!(ask("../a.park", "gzip", 0, 10).is_err());
         // Songs: straight from a file, but not without permission.
-        assert_eq!(handle(&m, &root(), "sound.play", &json!({ "root": "data", "path": "a.park" })).unwrap(), Reply::Play(fs::read(t.path().join("a.park")).unwrap()));
+        let Reply::Play(a) = handle(&m, &root(), "sound.play", &json!({ "root": "data", "path": "a.park" })).unwrap() else { panic!() };
+        assert_eq!((a.title.as_str(), a.songs.len(), a.songs[0].name.as_deref()), ("a", 1, None));
+        let Reply::Play(a) = handle(&m, &root(), "sound.play", &json!({ "root": "data", "path": "a.park", "item": "x", "title": "Rock", "at": 1, "songs": [{ "name": "1.ogg", "title": "One", "by": "Me" }, 3, { "name": "2.ogg" }] })).unwrap() else { panic!() };
+        assert_eq!((a.title.as_str(), a.item.as_str(), a.at, a.songs.len(), a.songs[0].by.as_str(), a.songs[1].name.as_deref()), ("Rock", "x", 1, 2, "Me", Some("2.ogg")));
         assert!(handle(&module(t.path().to_str().unwrap(), &[]), &root(), "sound.play", &json!({ "root": "data", "path": "a.park" })).is_err());
     }
 }

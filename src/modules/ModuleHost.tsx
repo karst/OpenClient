@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { api, origin, moduleUrl, type Box } from "../api";
 import { current, set, toast, useStore, type Question } from "../state/store";
+import { useSongOf } from "../state/music";
 import { cleanUi } from "./ui";
 
 const frames = new Map<string, HTMLIFrameElement>();
@@ -97,5 +98,8 @@ function Frame({ box: now }: { box: Box }) {
   const signal = JSON.stringify([now.module!.settings, now.installed?.version, now.running, now.secrets, now.copying, now.busy, now.no_backup, now.touched, backup]);
   const first = useRef(true);
   useEffect(() => { if (first.current) first.current = false; else tell(id, "refresh"); }, [id, signal]);
+  // Which of its songs is playing, or null. Not how far it is: that would be twice a second.
+  const song = useSongOf(id), quiet = useRef(true);
+  useEffect(() => { if (song || !quiet.current) tell(id, "music", song ? JSON.parse(song) : null); quiet.current = !song; }, [id, song]);
   return <iframe ref={ref} sandbox="allow-scripts" title={name} aria-hidden tabIndex={-1} className="absolute size-0 border-0" />;
 }

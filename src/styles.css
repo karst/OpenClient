@@ -49,6 +49,8 @@ input, textarea, pre { user-select: text; }
 .ledge { height: 9px; margin: 0 1rem; border-radius: 1px 1px 3px 3px; background: linear-gradient(#46566a, #232c38 35%, #171d26); box-shadow: 0 10px 14px rgb(0 0 0 / .5); }
 
 .scroll { overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--color-line) transparent; }
+/* Room at the end, so the music player never covers the last buttons. */
+body.music .scroll::after { content: ""; display: block; flex: none; height: 9rem; }
 
 /* The sync icon. Its arrows point against the clock, so it turns that way. */
 .turning { animation: turn 1.4s linear infinite; }

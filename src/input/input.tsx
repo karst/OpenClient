@@ -16,7 +16,8 @@ const isField = (e: Element | null): e is HTMLInputElement | HTMLTextAreaElement
 
 function targets() {
   const root = top()?.el;
-  return root ? [...root.querySelectorAll<HTMLElement>("[data-f]")].filter((e) => e.offsetParent !== null) : [];
+  // The music player is always there, also next to an open window. It comes last, so a window still starts at its own buttons.
+  return root ? [...root.querySelectorAll<HTMLElement>("[data-f]"), ...document.querySelectorAll<HTMLElement>("[data-everywhere] [data-f]")].filter((e) => e.offsetParent !== null) : [];
 }
 function focusFirst() {
   const t = targets();
@@ -50,6 +51,9 @@ function move(dir: Dir) {
   const part = now.parentElement?.closest(".scroll"), everything = others;
   if (part && (dir === "up" || dir === "down")) others = others.filter((e) => part.contains(e));
   let i = pick();
+  // In a very long list the next line can still be loading. Then wait for it, and don't jump out of the list.
+  const line = now.closest<HTMLElement>("[data-line]"), long = line?.closest<HTMLElement>("[data-long]");
+  if (line && long && (dir === "up" || dir === "down") && !(i >= 0 && long.contains(others[i])) && Number(line.dataset.line) !== (dir === "up" ? 0 : Number(long.dataset.long) - 1)) return;
   if (i < 0) { others = everything; i = pick(); }
   if (i >= 0) { show(others[i]); play("move"); }
   // Nothing to go to? Then there may still be text to read above or below.
@@ -101,7 +105,7 @@ export function useInput(): Mode {
       toKeyboard();
       if (isField(document.activeElement)) return;
       const el = (e.target as Element).closest?.<HTMLElement>("[data-f]");
-      if (el && el !== document.activeElement && top()?.el.contains(el)) { el.focus({ preventScroll: true }); play("move"); }
+      if (el && el !== document.activeElement && (top()?.el.contains(el) || el.closest("[data-everywhere]"))) { el.focus({ preventScroll: true }); play("move"); }
     };
     // Mouse, Enter and the A button all end up as a click, so one place is enough for their sound.
     const click = (e: MouseEvent) => {

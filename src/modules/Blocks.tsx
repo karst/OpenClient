@@ -1,12 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { Btn, Choice, Confirm, Dialog, Row, TextField, Toggle } from "../components/ui";
 import { attempt, toast, useStore } from "../state/store";
 import { tell } from "./ModuleHost";
-import type { Block, Picture as Src, Shot } from "./ui";
+import { LongList } from "./LongList";
+import type { Block, Item, Picture as Src, Shot } from "./ui";
 
 /** Pictures we already have, so scrolling back doesn't load them again. */
 const seen = new Map<string, string>();
+let room = 60_000_000;
 
 function Picture({ box, src, className, alt = "", whole }: { box: string; src: Src; className: string; alt?: string; /** Show all of it, without a background. For sprites. */ whole?: boolean }) {
   const own = src && "data" in src ? `data:image/png;base64,${src.data}` : "", key = own ? "" : box + JSON.stringify(src), ref = useRef<HTMLDivElement>(null), [found, setData] = useState(seen.get(key)), data = own || found;
@@ -18,8 +20,10 @@ function Picture({ box, src, className, alt = "", whole }: { box: string; src: S
       if (!e.isIntersecting) return;
       watch.disconnect();
       api.moduleRpc(box, "image.get", src).then((d) => {
-        if (seen.size > 200) seen.delete(seen.keys().next().value!);
         seen.set(key, String(d));
+        // The oldest go when it gets too much. A large screenshot is a few MB, so count that and not the number of pictures.
+        room -= String(d).length;
+        for (const [k, v] of seen) { if (room >= 0 || k === key) break; seen.delete(k); room += v.length; }
         setData(String(d));
       }, () => {});
     }, { rootMargin: "200px" });
@@ -181,8 +185,9 @@ export function Blocks({ box, tile, blocks }: { box: string; tile?: string; bloc
           case "log": return <Log key={id} text={b.text} />;
           case "secret": return <Secret key={id} box={box} name={b.id} />;
           case "images": return <Images key={id} box={box} items={b.items} onMore={(item, m) => press(m, () => act(b.id, { item, action: m.id }))} />;
-          case "list": return b.items.map((x, j) => (
-            <div key={`${id}-${x.id}-${j}`} className="border-b border-line last:border-0">
+          case "list": {
+            const long = b.total !== null, row = (x: Item) => (
+            <div className={`border-b border-line ${long ? "" : "last:border-0"}`}>
               <div className="flex items-center gap-4">
                 {x.image && <Picture box={box} src={x.image} className={x.open === null ? "size-12 rounded" : "h-14 w-20 rounded"} />}
                 <div className="min-w-0 flex-1 [&>div]:border-0">
@@ -201,7 +206,10 @@ export function Blocks({ box, tile, blocks }: { box: string; tile?: string; bloc
                 </div>
               )}
             </div>
-          ));
+            );
+            return long ? <LongList key={id} total={b.total!} from={b.from} items={b.items} what={b.what} row={row} onNear={(from, to) => act(b.id, { near: { from, to } })} />
+              : b.items.map((x, j) => <Fragment key={`${id}-${x.id}-${j}`}>{row(x)}</Fragment>);
+          }
         }
       })}
       {sure && <Confirm title={`${sure.label}?`} yes={sure.label} onClose={() => setSure(null)} onYes={sure.go}><p>{sure.text}</p></Confirm>}

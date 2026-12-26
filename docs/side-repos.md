@@ -154,7 +154,7 @@ A module without one, like a tool or a sound set, isn't in the library. Its tabs
 | `fs.pack { root, path, files }` | `fs:<root>_write` | Makes one zip, like a `.parkobj`. `files` is a list of `{ name, text }`, `{ name, data }` with base64, or `{ name, root, path }` for a file you may read. Check `system.info` for `make: true` first |
 | `fs.readInside { root, path, name }` | `fs:<root>_read` | A text in a zip, up to 1 MB. With `bytes: true` you get any file as base64, up to 5 MB, if `system.info` has `inside: true` |
 | `fs.readPacked { root, path, how, from, at, length }` | `fs:<root>_read` | A piece of something packed with `gzip` or `zstd` inside a file. `from`: where the packed part starts, `at`: where your piece starts after unpacking. At most 5 MB, as base64. This one, `sound.*` and the `tabs` block need `browse: true` in `system.info` |
-| `sound.play { root, path, name }` | `fs:<root>_read` | Plays an `.ogg`, `.wav` or `.flac`. `name`: a song in a zip. Answers when it's over: `true`, or `false` when it was stopped or another song started. Also stops when a game starts or the user leaves the page |
+| `sound.play { root, path, songs, title, item, at }` | `fs:<root>_read` | Plays an `.ogg`, `.wav` or `.flac` in OpenClient's music player, which stays while the user goes somewhere else. `songs`: `[{ name, title, by }]`, songs in a zip. Needs `player: true` in `system.info`. You get a `music` event with `{ item, n, paused }`, or `null` when it's over. Stops when a game starts |
 | `sound.stop` | | Stops the song |
 | `audio.import { root, path }` | `fs:<root>_write` | Lets the user pick songs, and gives `[{ path, title, size }]`, or `null`. They become `.ogg` files (Vorbis) in the folder `path`, with a progress bar. Without FFmpeg, OpenClient offers to download it. Remove them with `fs.remove` when you're done |
 | `fs.writeText { root, path, text }` | `fs:<root>_write` | Also `fs.writeBytes { data }` with base64 |
@@ -280,6 +280,8 @@ Add `title: "My world"` to `openclient.render` while the user is looking at one 
 Send `tiles: { "<id you pinned>": [tabs] }` along with `openclient.render` to fill the window of a tile. When the user opens a tile you get an `open` event with `{ tile }`. Actions from that window carry `tile` too.
 
 List items can have an `image` (`{ root, path }` or `{ url }`), a switch (`on`, `onLabel`), and `more` buttons with a `confirm` text.
+
+For a list with hundreds of lines or more, give `total` (how many there are), `from` (the number of the first line in `items`) and `what` (a text that changes when it's another list, like after a search). OpenClient then only draws the lines close to the screen, plus one full screen above and below. You get an `action` event with `{ id, near: { from, to } }` when that changes: render those lines, load their pictures, and forget the others. Also needs `player: true`.
 
 Give an item `open: false` and it gets a chevron. When the user presses it you get an `action` event with `{ item, open: true }`. Render again with `open: true` and `details: { text, images }` to show more below the line. That's the moment to load those details, not before. Pictures in `images` can have a `full` version, which shows when the user opens one. A picture can also be `{ data }`: a PNG that you made yourself, as base64.
 

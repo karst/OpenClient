@@ -5,7 +5,8 @@ export type Block =
   | { type: "button"; id: string; label: string; main: boolean; confirm: string }
   | { type: "toggle"; id: string; label: string; value: boolean }
   | { type: "progress"; label: string; value: number }
-  | { type: "list"; id: string; items: Item[] }
+  /** `total`: a long list, with only the lines close to your screen in `items`, starting at line `from`. null = these are all of them. */
+  | { type: "list"; id: string; items: Item[]; total: number | null; from: number; what: string }
   | { type: "images"; id: string; items: Shot[] }
   | { type: "editor"; id: string; label: string; value: string; save: string }
   | { type: "log"; text: string }
@@ -27,7 +28,7 @@ type More = { id: string; label: string; confirm: string };
 /** `full`: a larger version, for when you open the picture. */
 export type Shot = { id: string; title: string; image: Picture; full: Picture; more: More[] };
 /** `open`: a chevron that opens and closes `details` below the line. null = no chevron. */
-type Item = { id: string; title: string; subtitle: string; action: string; more: More[]; image: Picture; on: boolean | null; onLabel: string; open: boolean | null; details: { text: string; images: Shot[] } };
+export type Item = { id: string; title: string; subtitle: string; action: string; more: More[]; image: Picture; on: boolean | null; onLabel: string; open: boolean | null; details: { text: string; images: Shot[] } };
 type Tab = { id: string; title: string; blocks: Block[] };
 /** `title`: the module shows one thing inside its app, like an instance. Its tabs then fill the window. */
 export type ModuleUi = { title: string; tiles: Record<string, Tab[]>; badge: string; actions: { id: string; label: string }[]; tabs: Tab[] };
@@ -50,6 +51,7 @@ function details(v: unknown): Item["details"] {
   return { text: text(d.text, 2000), images: shots(d.images, 30) };
 }
 
+const count = (v: unknown, max: number) => (typeof v === "number" && Number.isInteger(v) && v >= 0 ? Math.min(v, max) : null);
 function block(b: Record<string, unknown>): Block | null {
   const id = text(b.id), label = text(b.label);
   switch (b.type) {
@@ -58,7 +60,7 @@ function block(b: Record<string, unknown>): Block | null {
     case "toggle": return id ? { type: "toggle", id, label, value: b.value === true } : null;
     case "progress": return { type: "progress", label, value: Math.min(1, Math.max(0, Number(b.value) || 0)) };
     case "list": return id ? {
-      type: "list", id,
+      type: "list", id, total: count(b.total, 200_000), from: count(b.from, 200_000) ?? 0, what: text(b.what, 1000),
       items: list(b.items, 500).map((x) => ({ id: text(x.id, 500), title: text(x.title), subtitle: text(x.subtitle), action: text(x.action, 30), more: more(x.more),
         image: picture(x.image), on: typeof x.on === "boolean" ? x.on : null, onLabel: text(x.onLabel, 40), open: typeof x.open === "boolean" ? x.open : null, details: details(x.details) })),
     } : null;

@@ -37,8 +37,8 @@ Karst asked for this on 26 December 2026, for the OpenRCT2 module. The choices b
 
 - Subtabs: objects, saves, scenarios, tracks, plugins and screenshots always; landscapes, heightmaps, themes, title sequences, asset packs and replays only when there are any. Chat logs, crash reports and network keys stay out.
 - A `.park` keeps its preview in part 0x39: a screenshot of 250 by 200 and a map. The rest is packed as one piece (gzip, or zstd in newer versions), so the app unpacks only up to that part (`fs.readPacked`).
-- Music plays from Rust and not from the page, like the menu sounds. It stops when you leave the page or start a game.
-- 40 files per page. The names of objects are all read first, so search and *Kind* work on everything.
+- Music plays from Rust and not from the page, like the menu sounds. It has a small player (`Player.tsx`, `music.rs`) that stays everywhere in OpenClient, also on top of open windows, and that a controller can reach. The X stops the music. It also stops when a game starts.
+- One long list, no pages (asked by Karst later that evening): `LongList.tsx` draws what you see plus one full screen above and below, and the module only has pictures for those lines. The names of objects are all read first, so search and *Kind* work on everything; `OpenClient/files.json` keeps them for the next time.
 - `.sv6`, `.sv4` and `.td4` only show their file name and date; `.sc6` also its name and story.
 
 ## Not done

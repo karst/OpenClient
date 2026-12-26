@@ -3,6 +3,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api, fileUrl, standalone, type Box } from "./api";
 import { Shelf, SortShelves } from "./components/Shelf";
 import { BoxModal } from "./components/BoxModal";
+import { Player } from "./components/Player";
 import { PromptBar } from "./components/PromptBar";
 import { SetupBackup } from "./components/Backup";
 import { BrowseCloud } from "./components/Cloud";
@@ -162,6 +163,7 @@ export function App() {
         </Dialog>
       )}
       {note && <div role="status" className={`fixed bottom-16 left-1/2 z-50 max-w-xl -translate-x-1/2 rounded break-words px-5 py-3 font-semibold whitespace-pre-line shadow-xl ${note.bad ? "bg-[#4a1f1c] text-[#ffd9d4]" : "bg-ink text-bg"}`}>{note.text}</div>}
+      <Player />
       <ModuleHost boxes={data.boxes} />
     </>
   );

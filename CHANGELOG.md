@@ -5,6 +5,8 @@ Changed something that people notice? Add a line under today's date (year-month-
 
 ## 2026-12-26
 
+- A small music player at the bottom right. It goes on while you look at something else, and you can pause, go to another song, or close it with the X.
+- Long lists of modules scroll on without pages. Only the lines close to your screen are loaded.
 - Modules can install programs from more websites, like Firefox from Mozilla. The new Firefox module uses it: browse and stream with a controller, with tiles for Netflix, your own Jellyfin server and other websites.
 - New, on Windows: Settings > Start menu. Put OpenClient and the games in your Steam library in the Windows Start menu, one by one or all at once. They start through Steam.
 - Modules can play music, and have tabs inside a tab. OpenRCT2 uses it for its new file browser.

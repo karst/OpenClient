@@ -25,6 +25,12 @@ test("tabs inside a tab", () => {
   const [t] = cleanUi({ tabs: [{ id: "t", title: "T", blocks: [{ type: "tabs", id: "x", value: "a", options: [{ id: "a", title: "A" }, 3] }, { type: "tabs" }] }] }).tabs[0].blocks;
   expect(t).toEqual({ type: "tabs", id: "x", value: "a", options: [{ id: "a", title: "A" }] });
 });
+test("a long list says how many lines there are", () => {
+  const list = (x: object) => cleanUi({ tabs: [{ id: "t", title: "T", blocks: [{ type: "list", id: "l", items: [], ...x }] }] }).tabs[0].blocks[0];
+  expect(list({})).toMatchObject({ total: null, from: 0 });
+  expect(list({ total: 9000, from: 40, what: "a" })).toMatchObject({ total: 9000, from: 40, what: "a" });
+  expect(list({ total: "9", from: -1 })).toMatchObject({ total: null, from: 0 });
+});
 test("survives nonsense", () => {
   for (const x of [null, 1, "x", [], { tabs: "x", actions: {} }]) expect(cleanUi(x)).toEqual({ badge: "", title: "", actions: [], tabs: [], tiles: {} });
 });
