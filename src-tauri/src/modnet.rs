@@ -85,6 +85,28 @@ fn unpack(data: Vec<u8>, name: &str, types: &[String]) -> R<Vec<(String, Vec<u8>
     if out.is_empty() { Err(none()) } else { Ok(out) }
 }
 
+/// Every file goes to the folder for its type. Looks in zips inside the zip too, one level deep: old packs have those.
+/// Gives the folder, the name and the file.
+fn unpack_to(data: Vec<u8>, name: &str, roots: &std::collections::BTreeMap<String, String>) -> R<Vec<(String, String, Vec<u8>)>> {
+    let types: Vec<String> = roots.keys().cloned().collect();
+    let mut zips = types.clone();
+    zips.push("zip".into());
+    // Only the outside is a zip here. A name without a type makes `unpack` open it.
+    let outside = if has_type(name, &["zip".into()]) { "" } else { name };
+    let none = format!("There is no {} file in this download.", types.join(" or "));
+    let (mut out, mut room): (Vec<(String, String, Vec<u8>)>, usize) = (vec![], MAX_FILE);
+    for (n, x) in unpack(data, outside, &zips).map_err(|e| if e.starts_with("There is no") { none.clone() } else { e })? {
+        let inner = if has_type(&n, &["zip".into()]) { unpack(x, "", &types).unwrap_or_default() } else { vec![(n, x)] };
+        for (n, x) in inner {
+            let Some((_, root)) = roots.iter().find(|(t, _)| has_type(&n, std::slice::from_ref(*t))) else { continue };
+            if out.iter().any(|(r, o, _)| r == root && o.eq_ignore_ascii_case(&n)) { continue }
+            room = room.checked_sub(x.len()).ok_or("That file is too large.")?;
+            out.push((root.clone(), n, x));
+        }
+    }
+    if out.is_empty() { Err(none) } else { Ok(out) }
+}
+
 /// Takes one whole folder out of a zip: the one with `marker` in it. Returns its name and files.
 fn unpack_folder(data: Vec<u8>, name: &str, marker: &str) -> R<(String, Vec<(String, Vec<u8>)>)> {
     let bad = |e: zip::result::ZipError| format!("Can't unpack it: {e}");
@@ -161,22 +183,26 @@ impl Core {
             let (name, files) = tokio::task::spawn_blocking(move || unpack_folder(data, &name, &marker)).await.map_err(|e| e.to_string())??;
             return self.place_folder(b, m, &d.root, &d.path, name, files);
         }
-        let files: Vec<(String, Vec<u8>)> = match &d.unpack {
-            None => vec![(d.path.clone(), data)],
-            Some(types) => {
-                let types = types.clone();
-                let list = tokio::task::spawn_blocking(move || unpack(data, &name, &types)).await.map_err(|e| e.to_string())??;
-                list.into_iter().map(|(n, x)| (format!("{}/{n}", d.path), x)).collect()
-            }
-        };
+        // Which folder, which path in it, and what goes in the file.
+        let files: Vec<(String, String, Vec<u8>)> = if let Some(roots) = d.roots.clone() {
+            let list = tokio::task::spawn_blocking(move || unpack_to(data, &name, &roots)).await.map_err(|e| e.to_string())??;
+            list.into_iter().map(|(root, n, x)| (root, format!("{}/{n}", d.path), x)).collect()
+        } else if let Some(types) = d.unpack.clone() {
+            let list = tokio::task::spawn_blocking(move || unpack(data, &name, &types)).await.map_err(|e| e.to_string())??;
+            list.into_iter().map(|(n, x)| (d.root.clone(), format!("{}/{n}", d.path), x)).collect()
+        } else { vec![(d.root.clone(), d.path.clone(), data)] };
         let at = self.place(b);
-        let mut done = vec![];
-        for (path, data) in files {
-            write(&rpc::target(m, &at, &d.root, &path)?, &data)?;
-            let f = Fetched { root: d.root.clone(), path: path.clone(), url: d.url.clone(), sha256: crate::installer::sha256(&data), reference: d.reference.clone(), gone: false };
-            self.db.edit(&b.id, |b| b.fetched.insert(format!("{}/{path}", d.root), Timed { time: now(), value: f }))?;
-            done.push(path);
+        let (mut new, mut failed) = (vec![], None);
+        for (root, path, data) in files {
+            if let Err(e) = rpc::target(m, &at, &root, &path).and_then(|p| write(&p, &data)) { failed = Some(e); break }
+            new.push(Fetched { root, path, url: d.url.clone(), sha256: crate::installer::sha256(&data), reference: d.reference.clone(), gone: false });
         }
+        // Remember them all at once: a big set has hundreds of files. Also when one failed, so you can still remove the rest.
+        let time = now();
+        self.db.edit(&b.id, |b| for f in &new { b.fetched.insert(format!("{}/{}", f.root, f.path), Timed { time, value: f.clone() }); })?;
+        if let Some(e) = failed { return Err(e) }
+        if d.roots.is_some() { return Ok(json!(new.iter().map(|f| json!({ "root": f.root, "path": f.path })).collect::<Vec<_>>())) }
+        let done: Vec<String> = new.into_iter().map(|f| f.path).collect();
         if let Some(old) = d.replaces.filter(|o| !done.contains(o)) {
             let p = rpc::target(m, &at, &d.root, &old)?;
             if p.is_file() { fs::remove_file(p).map_err(|e| format!("The new version is there, but the old one couldn't be deleted: {e}"))?; }
@@ -227,13 +253,19 @@ impl Core {
     }
 
     /// Modules may only delete what they downloaded themselves.
-    pub fn module_remove(&self, b: &AppBox, m: &Module, root: &str, path: &str) -> R<Value> {
-        let key = format!("{root}/{path}");
-        if !b.fetched.get(&key).is_some_and(|f| !f.value.gone) { return Err("This module didn't download that file, so it can't delete it.".into()) }
-        let p = rpc::target(m, &self.place(b), root, path)?;
-        if p.is_file() { fs::remove_file(&p).map_err(|e| format!("Can't delete it: {e}"))?; }
-        self.db.edit(&b.id, |b| if let Some(f) = b.fetched.get_mut(&key) { f.value.gone = true; f.time = now(); })?;
-        Ok(json!(true))
+    pub fn module_remove(&self, b: &AppBox, m: &Module, root: &str, paths: &[String]) -> R<Value> {
+        let key = |p: &String| format!("{root}/{p}");
+        if paths.iter().any(|p| !b.fetched.get(&key(p)).is_some_and(|f| !f.value.gone)) { return Err("This module didn't download that file, so it can't delete it.".into()) }
+        let (at, mut gone, mut failed) = (self.place(b), vec![], None);
+        for path in paths {
+            let p = rpc::target(m, &at, root, path)?;
+            if p.is_file() { if let Err(e) = fs::remove_file(&p) { failed = Some(format!("Can't delete it: {e}")); break } }
+            // The folder that we made for it goes too, but only if nothing is left in it.
+            if path.contains('/') { if let Some(d) = p.parent() { let _ = fs::remove_dir(d); } }
+            gone.push(key(path));
+        }
+        self.db.edit(&b.id, |b| for k in &gone { if let Some(f) = b.fetched.get_mut(k) { f.value.gone = true; f.time = now(); } })?;
+        match failed { Some(e) => Err(e), None => Ok(json!(true)) }
     }
 }
 
@@ -268,5 +300,23 @@ mod tests {
         assert_eq!(names, ["My_ Park.PARK", "evil.park"], "folders are dropped, so nothing can escape");
         assert!(unpack(data, "x.zip", &["td6".into()]).is_err());
         assert_eq!(unpack(vec![1], "a.sv6", &types).unwrap()[0].0, "a.sv6");
+    }
+
+    #[test]
+    fn puts_every_file_type_in_its_own_folder() {
+        let zip = |files: &[(&str, &[u8])]| {
+            let mut z = zip::ZipWriter::new(Cursor::new(vec![]));
+            for (n, c) in files { z.start_file(*n, zip::write::SimpleFileOptions::default()).unwrap(); z.write_all(c).unwrap(); }
+            z.finish().unwrap().into_inner()
+        };
+        let roots = [("dat", "objects"), ("sc6", "scenarios"), ("td6", "tracks")].map(|(a, b)| (a.to_string(), b.to_string())).into();
+        let inside = zip(&[("more/WALL.DAT", b"w"), ("deep.zip", b"x")]);
+        let all = zip(&[("object/TREE.DAT", b"t"), ("scenario/Park.SC6", b"p"), ("track/Fast.td6", b"f"), ("setup.exe", b"e"), ("readme.txt", b"r"), ("pack.zip", &inside), ("broken.zip", b"no zip")]);
+        let mut got: Vec<_> = unpack_to(all, "UCES_Zip.zip", &roots).unwrap().into_iter().map(|(r, n, _)| format!("{r}/{n}")).collect();
+        got.sort();
+        assert_eq!(got, ["objects/TREE.DAT", "objects/WALL.DAT", "scenarios/Park.SC6", "tracks/Fast.td6"]);
+        let e = unpack_to(zip(&[("setup.exe", b"e")]), "a.zip", &roots).unwrap_err();
+        assert!(e.starts_with("There is no dat or sc6 or td6 file"), "{e}");
+        assert_eq!(unpack_to(vec![1], "one.td6", &roots).unwrap(), [("tracks".to_string(), "one.td6".to_string(), vec![1])]);
     }
 }

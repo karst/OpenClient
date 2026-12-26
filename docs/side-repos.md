@@ -159,7 +159,8 @@ A module without one, like a tool or a sound set, isn't in the library. Its tabs
 | `fs.rename { root, from, to }` | `fs:<root>_write` | A file or a folder. Never overwrites |
 | `fs.copy { root, path, to: { root, path }, keep, title }` | `fs:<root>_read` and `fs:<to>_write` | Copies a file or folder over another one, with its dates. A big copy shows a progress bar at the top, with the text "Copying" and your `title`. What it replaces goes to `save-backups`, unless `keep` is `false`. Only while the app is closed. Check `system.info` for `copy: true` first |
 | `fs.copy` with `fresh: true` | | Gives the copy the date of now, like for a save that you put back |
-| `fs.remove { root, path }` | `fs:<root>_write` | Only for files this module downloaded |
+| `fs.download` with `roots: { dat: "objects", sc6: "scenarios" }` | `fs:<root>_write` for each folder | For a zip with different things in it: every file type goes to its own folder. Also looks in zips inside the zip. Returns `[{ root, path }]`. Check `system.info` for `roots: true` first |
+| `fs.remove { root, path }` | `fs:<root>_write` | Only for files this module downloaded. With `paths: [...]` you remove many at once, if `system.info` has `roots: true` |
 | `fs.import { root, path, types }` | `fs:<root>_write` | Lets the user pick a file, and copies it into the folder `path` |
 | `library.pin { id, title, subtitle, args, artwork }` | `library:shortcuts` and `process:spawn` | Adds a tile to the main page. It starts this box's app with these `args`. The same `id` again changes the tile. `artwork` is what to look for on SteamGridDB, if that isn't the app itself |
 | `library.unpin { id }` | `library:shortcuts` | Takes it away |
@@ -257,6 +258,8 @@ Add `title: "My world"` to `openclient.render` while the user is looking at one 
 Send `tiles: { "<id you pinned>": [tabs] }` along with `openclient.render` to fill the window of a tile. When the user opens a tile you get an `open` event with `{ tile }`. Actions from that window carry `tile` too.
 
 List items can have an `image` (`{ root, path }` or `{ url }`), a switch (`on`, `onLabel`), and `more` buttons with a `confirm` text.
+
+Give an item `open: false` and it gets a chevron. When the user presses it you get an `action` event with `{ item, open: true }`. Render again with `open: true` and `details: { text, images }` to show more below the line. That's the moment to load those details, not before. Pictures in `images` can have a `full` version, which shows when the user opens one.
 
 ## Changelog
 

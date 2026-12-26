@@ -146,7 +146,7 @@ fn arg<'a>(p: &'a Value, k: &str) -> R<&'a str> {
 #[derive(Debug, PartialEq)]
 pub enum Reply {
     Value(Value), Spawn(Vec<String>), StopLeft, Script(usize),
-    Fetch(String, /** Sent along, as JSON. */ Option<Value>), OpenUrl(String), Files, Download(Download), Import(Import), Remove { root: String, path: String },
+    Fetch(String, /** Sent along, as JSON. */ Option<Value>), OpenUrl(String), Files, Download(Download), Import(Import), Remove { root: String, paths: Vec<String> },
     Info, Secrets, BackupItems, /** Get the newest saves of this app, and of the ones it shares a folder with. */ BackupNewest, BackupChoose { item: String, on: bool }, OpenFolder(PathBuf), ImageUrl(String),
     PickFolder { name: String, title: String, /** Where the window opens, if that folder exists. */ start: String },
     /// From, to, and a short name for the place of what it replaces. None = don't keep that.
@@ -170,6 +170,8 @@ pub struct Download {
     pub replaces: Option<String>,
     /// File types to take out of a zip, like ["park", "sv6"].
     pub unpack: Option<Vec<String>>,
+    /// The same, but each file type goes to its own folder: { "dat": "objects", "sc6": "scenarios" }.
+    pub roots: Option<std::collections::BTreeMap<String, String>>,
     #[serde(default, rename = "ref")]
     pub reference: Value,
 }
@@ -449,14 +451,19 @@ pub fn handle(m: &Module, at: &Place, method: &str, params: &Value) -> R<Reply> 
             return Ok(Reply::Copy { from, to, keep: (params["keep"] != false).then(|| format!("{root}/{path}")), title: params["title"].as_str().unwrap_or("").chars().take(80).collect(), fresh: params["fresh"] == true });
         }
         "fs.remove" => {
-            let (root, path) = (arg(params, "root")?, arg(params, "path")?);
-            target(m, at, root, path)?;
-            return Ok(Reply::Remove { root: root.into(), path: path.into() });
+            let root = arg(params, "root")?;
+            let paths: Vec<String> = match params.get("paths") {
+                Some(p) => serde_json::from_value(p.clone()).map_err(|_| "\"paths\" must be a list of texts.")?,
+                None => vec![arg(params, "path")?.into()],
+            };
+            for p in &paths { target(m, at, root, p)?; }
+            return Ok(Reply::Remove { root: root.into(), paths });
         }
         "fs.download" => {
             let d: Download = serde_json::from_value(params.clone()).map_err(|e| format!("fs.download: {e}"))?;
             allowed_url(m, &d.url)?;
             target(m, at, &d.root, &d.path)?;
+            for r in d.roots.iter().flat_map(|r| r.values()) { target(m, at, r, &d.path)?; }
             if let Some(old) = &d.replaces { need(m, &format!("fs:{}_delete", d.root))?; target(m, at, &d.root, old)?; }
             return Ok(Reply::Download(d));
         }

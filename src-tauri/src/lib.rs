@@ -1563,7 +1563,7 @@ async fn module_rpc(c: St<'_>, id: String, method: String, params: Value) -> R<V
         rpc::Reply::Value(v) => Ok(v),
         rpc::Reply::Fetch(url, body) => c.module_fetch(&b, m, &url, body.as_ref()).await,
         rpc::Reply::ImageUrl(url) => c.module_image(m, &url).await,
-        rpc::Reply::Info => Ok(json!({ "os": OS, "running": c.running.lock().unwrap().contains(&id), "installed": b.installed.is_some(), "installing": b.installed.is_none() && c.busy.lock().unwrap().contains(&id), "backup": c.backup_folder().is_some() && !b.no_backup, "packs": true, "copy": true, "progress": true, "osEnv": true, "tools": !m.def.tools.is_empty(), "version": b.installed.as_ref().map(|i| i.version.clone()), "left": c.left_running(&id).map(|f| f.open()), "partners": b.module.iter().flat_map(|m| rpc::partners(&m.def, false)).map(|n| {
+        rpc::Reply::Info => Ok(json!({ "os": OS, "running": c.running.lock().unwrap().contains(&id), "installed": b.installed.is_some(), "installing": b.installed.is_none() && c.busy.lock().unwrap().contains(&id), "backup": c.backup_folder().is_some() && !b.no_backup, "packs": true, "copy": true, "roots": true, "progress": true, "osEnv": true, "tools": !m.def.tools.is_empty(), "version": b.installed.as_ref().map(|i| i.version.clone()), "left": c.left_running(&id).map(|f| f.open()), "partners": b.module.iter().flat_map(|m| rpc::partners(&m.def, false)).map(|n| {
             let o = c.db.get(&format!("{}--{}", b.repo_id, repos::slug(&n))).ok();
             let running = o.as_ref().is_some_and(|o| c.running.lock().unwrap().contains(&o.id));
             let save = o.as_ref().and_then(|o| c.db.setting(&format!("latest_save:{}", o.id))).and_then(|s| serde_json::from_str::<Value>(&s).ok());
@@ -1616,7 +1616,7 @@ async fn module_rpc(c: St<'_>, id: String, method: String, params: Value) -> R<V
         rpc::Reply::Download(d) => c.module_download(&b, m, d).await,
         rpc::Reply::Import(i) => c.module_import(&b, m, i).await,
         rpc::Reply::Files => Ok(c.module_files(&b, m)),
-        rpc::Reply::Remove { root, path } => c.module_remove(&b, m, &root, &path),
+        rpc::Reply::Remove { root, paths } => c.module_remove(&b, m, &root, &paths),
         rpc::Reply::OpenUrl(u) => open_url(&u).map(|_| json!(true)),
         rpc::Reply::Spawn(args) => {
             if b.installed.is_none() { return Err(format!("Install {} first.", b.name)) }

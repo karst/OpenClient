@@ -6,7 +6,7 @@ export type Block =
   | { type: "toggle"; id: string; label: string; value: boolean }
   | { type: "progress"; label: string; value: number }
   | { type: "list"; id: string; items: Item[] }
-  | { type: "images"; id: string; items: { id: string; title: string; image: Picture; more: More[] }[] }
+  | { type: "images"; id: string; items: Shot[] }
   | { type: "editor"; id: string; label: string; value: string; save: string }
   | { type: "log"; text: string }
   /** Small pictures next to each other, like a team. `columns` 0: as many as fit. Without an id a place is empty. */
@@ -20,7 +20,10 @@ export type Block =
 export type Picture = { root: string; path: string } | { url: string } | null;
 /** `confirm`: ask this first, for things that can't be undone. */
 type More = { id: string; label: string; confirm: string };
-type Item = { id: string; title: string; subtitle: string; action: string; more: More[]; image: Picture; on: boolean | null; onLabel: string };
+/** `full`: a larger version, for when you open the picture. */
+export type Shot = { id: string; title: string; image: Picture; full: Picture; more: More[] };
+/** `open`: a chevron that opens and closes `details` below the line. null = no chevron. */
+type Item = { id: string; title: string; subtitle: string; action: string; more: More[]; image: Picture; on: boolean | null; onLabel: string; open: boolean | null; details: { text: string; images: Shot[] } };
 type Tab = { id: string; title: string; blocks: Block[] };
 /** `title`: the module shows one thing inside its app, like an instance. Its tabs then fill the window. */
 export type ModuleUi = { title: string; tiles: Record<string, Tab[]>; badge: string; actions: { id: string; label: string }[]; tabs: Tab[] };
@@ -36,6 +39,12 @@ function picture(v: unknown): Picture {
   return typeof p.root === "string" && typeof p.path === "string" ? { root: text(p.root), path: text(p.path, 1000) } : null;
 }
 
+const shots = (v: unknown, max: number): Shot[] => list(v, max).map((x) => ({ id: text(x.id, 500), title: text(x.title), image: picture(x.image), full: picture(x.full), more: more(x.more) }));
+function details(v: unknown): Item["details"] {
+  const d = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+  return { text: text(d.text, 2000), images: shots(d.images, 30) };
+}
+
 function block(b: Record<string, unknown>): Block | null {
   const id = text(b.id), label = text(b.label);
   switch (b.type) {
@@ -46,11 +55,11 @@ function block(b: Record<string, unknown>): Block | null {
     case "list": return id ? {
       type: "list", id,
       items: list(b.items, 500).map((x) => ({ id: text(x.id, 500), title: text(x.title), subtitle: text(x.subtitle), action: text(x.action, 30), more: more(x.more),
-        image: picture(x.image), on: typeof x.on === "boolean" ? x.on : null, onLabel: text(x.onLabel, 40) })),
+        image: picture(x.image), on: typeof x.on === "boolean" ? x.on : null, onLabel: text(x.onLabel, 40), open: typeof x.open === "boolean" ? x.open : null, details: details(x.details) })),
     } : null;
     case "input": return id ? { type: "input", id, label, value: text(b.value) } : null;
     case "select": return id ? { type: "select", id, label, value: text(b.value, 500), options: list(b.options, 4000).map((o) => ({ id: text(o.id, 500), title: text(o.title) })) } : null;
-    case "images": return id ? { type: "images", id, items: list(b.items, 200).map((x) => ({ id: text(x.id, 500), title: text(x.title), image: picture(x.image), more: more(x.more) })) } : null;
+    case "images": return id ? { type: "images", id, items: shots(b.items, 200) } : null;
     case "editor": return id ? { type: "editor", id, label, value: text(b.value, 100_000), save: text(b.save, 30) } : null;
     case "tiles": return id ? { type: "tiles", id, columns: Math.min(12, Math.max(0, Math.round(Number(b.columns)) || 0)), items: list(b.items, 100).map((x) => ({ id: text(x.id), title: text(x.title), subtitle: text(x.subtitle), badge: text(x.badge, 4), bad: x.bad === true, on: x.on === true, image: picture(x.image) })) } : null;
     case "numbers": return id ? { type: "numbers", id, label, min: Number(b.min) || 0, max: Number(b.max) || 0, items: list(b.items, 8).map((x) => ({ label: text(x.label, 20), value: Number(x.value) || 0 })) } : null;

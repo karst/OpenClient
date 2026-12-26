@@ -5,6 +5,8 @@ Changed something that people notice? Add a line under today's date (year-month-
 
 ## 2026-12-26
 
+- Modules can show the details of a download, with pictures, under a small arrow. OpenRCT2 uses it.
+- Modules can install a pack with different things in it, like scenery, scenarios and tracks. Every file goes to the right folder.
 - New: Discord shows what you play, with its name, picture and time. Nothing shows while you only look around in OpenClient. Turn it off in Settings > OpenClient, or for one app in its own settings.
 - Windows: friends on Steam see the name of a game that you added to Steam, also when you opened OpenClient without Steam. You can turn this off.
 - Settings > Changelog > Modules: every module is a closed row now, with the date of its newest change. Choose one to open it.

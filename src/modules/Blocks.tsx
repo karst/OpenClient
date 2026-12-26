@@ -3,7 +3,7 @@ import { api } from "../api";
 import { Btn, Choice, Confirm, Dialog, Row, TextField, Toggle } from "../components/ui";
 import { attempt, toast, useStore } from "../state/store";
 import { tell } from "./ModuleHost";
-import type { Block, Picture as Src } from "./ui";
+import type { Block, Picture as Src, Shot } from "./ui";
 
 /** Pictures we already have, so scrolling back doesn't load them again. */
 const seen = new Map<string, string>();
@@ -66,9 +66,37 @@ export function Secret({ box, name }: { box: string; name: string }) {
   );
 }
 
+const Chevron = ({ up }: { up: boolean }) => (
+  <svg viewBox="0 0 24 24" className={`size-5 transition-transform ${up ? "rotate-180" : ""}`} fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="m6 9 6 6 6-6" /></svg>
+);
+
+/** Pictures next to each other. Choose one to see it large. */
+function Images({ box, items, onMore }: { box: string; items: Shot[]; onMore: (item: string, m: Shot["more"][number]) => void }) {
+  const [big, setBig] = useState<string | null>(null), x = items.find((i) => i.id === big);
+  return (
+    <div className="my-3 grid grid-cols-[repeat(auto-fill,minmax(13rem,1fr))] gap-4">
+      {items.map((i) => (
+        <div key={i.id}>
+          <button data-f type="button" aria-label={i.title || "Picture"} className="block w-full rounded" onClick={() => setBig(i.id)}><Picture box={box} src={i.image} className="aspect-video w-full rounded" /></button>
+          <div className="mt-1 truncate text-sm text-dim">{i.title}</div>
+        </div>
+      ))}
+      {x && (
+        <Dialog wide title={x.title} onClose={() => setBig(null)}>
+          <Picture box={box} src={x.full ?? x.image} alt={x.title} whole={!!x.full} className="aspect-video w-full rounded" />
+          <div className="flex flex-wrap justify-end gap-3">
+            {x.more.map((m) => <Btn key={m.id} onClick={() => { setBig(null); onMore(x.id, m); }}>{m.label}</Btn>)}
+            <Btn data-first onClick={() => setBig(null)}>Close</Btn>
+          </div>
+        </Dialog>
+      )}
+    </div>
+  );
+}
+
 /** Draws what a module asked for, in OpenClient's own style. `tile`: which tile this screen belongs to. */
 export function Blocks({ box, tile, blocks }: { box: string; tile?: string; blocks: Block[] }) {
-  const [sure, setSure] = useState<{ text: string; label: string; go: () => void } | null>(null), [big, setBig] = useState<string | null>(null);
+  const [sure, setSure] = useState<{ text: string; label: string; go: () => void } | null>(null);
   const act = (action: string, extra?: object) => tell(box, "action", { id: action, tile, ...extra });
   const press = (b: { label: string; confirm: string }, go: () => void) => (b.confirm ? setSure({ text: b.confirm, label: b.label, go }) : go());
   const times = new Map<string, number>();
@@ -105,35 +133,26 @@ export function Blocks({ box, tile, blocks }: { box: string; tile?: string; bloc
           case "numbers": return <Numbers key={id} label={b.label} min={b.min} max={b.max} items={b.items} onSave={(value) => act(b.id, { value })} />;
           case "log": return <Log key={id} text={b.text} />;
           case "secret": return <Secret key={id} box={box} name={b.id} />;
-          case "images": return (
-            <div key={id} className="my-3 grid grid-cols-[repeat(auto-fill,minmax(13rem,1fr))] gap-4">
-              {b.items.map((x) => (
-                <div key={x.id}>
-                  <button data-f type="button" aria-label={x.title} className="block w-full rounded" onClick={() => setBig(x.id)}><Picture box={box} src={x.image} className="aspect-video w-full rounded" /></button>
-                  <div className="mt-1 truncate text-sm text-dim">{x.title}</div>
-                </div>
-              ))}
-              {b.items.filter((x) => x.id === big).map((x) => (
-                <Dialog key={x.id} wide title={x.title} onClose={() => setBig(null)}>
-                  <Picture box={box} src={x.image} alt={x.title} className="aspect-video w-full rounded" />
-                  <div className="flex flex-wrap justify-end gap-3">
-                    {x.more.map((m) => <Btn key={m.id} onClick={() => press(m, () => { setBig(null); act(b.id, { item: x.id, action: m.id }); })}>{m.label}</Btn>)}
-                    <Btn data-first onClick={() => setBig(null)}>Close</Btn>
-                  </div>
-                </Dialog>
-              ))}
-            </div>
-          );
+          case "images": return <Images key={id} box={box} items={b.items} onMore={(item, m) => press(m, () => act(b.id, { item, action: m.id }))} />;
           case "list": return b.items.map((x, j) => (
-            <div key={`${id}-${x.id}-${j}`} className="flex items-center gap-4 border-b border-line last:border-0">
-              {x.image && <Picture box={box} src={x.image} className="size-12 rounded" />}
-              <div className="min-w-0 flex-1 [&>div]:border-0">
-                <Row title={x.title} hint={x.subtitle}>
-                  {x.action && <Btn onClick={() => act(b.id, { item: x.id })}>{x.action}</Btn>}
-                  {x.more.map((m) => <Btn key={m.id} onClick={() => press(m, () => act(b.id, { item: x.id, action: m.id }))}>{m.label}</Btn>)}
-                  {x.on !== null && <span className="flex items-center gap-2 text-sm text-dim">{x.onLabel}<Toggle label={`${x.onLabel || "On"}: ${x.title}`} on={x.on} onChange={(value) => act(b.id, { item: x.id, value })} /></span>}
-                </Row>
+            <div key={`${id}-${x.id}-${j}`} className="border-b border-line last:border-0">
+              <div className="flex items-center gap-4">
+                {x.image && <Picture box={box} src={x.image} className={x.open === null ? "size-12 rounded" : "h-14 w-20 rounded"} />}
+                <div className="min-w-0 flex-1 [&>div]:border-0">
+                  <Row title={x.title} hint={x.subtitle}>
+                    {x.action && <Btn onClick={() => act(b.id, { item: x.id })}>{x.action}</Btn>}
+                    {x.more.map((m) => <Btn key={m.id} onClick={() => press(m, () => act(b.id, { item: x.id, action: m.id }))}>{m.label}</Btn>)}
+                    {x.on !== null && <span className="flex items-center gap-2 text-sm text-dim">{x.onLabel}<Toggle label={`${x.onLabel || "On"}: ${x.title}`} on={x.on} onChange={(value) => act(b.id, { item: x.id, value })} /></span>}
+                    {x.open !== null && <Btn aria-label={`Details: ${x.title}`} aria-expanded={x.open} onClick={() => act(b.id, { item: x.id, open: !x.open })}><Chevron up={x.open} /></Btn>}
+                  </Row>
+                </div>
               </div>
+              {x.open && (
+                <div className="pb-3">
+                  {x.details.text && <p className="whitespace-pre-wrap text-dim">{x.details.text}</p>}
+                  {x.details.images.length > 0 && <Images box={box} items={x.details.images} onMore={(_, m) => press(m, () => act(b.id, { item: x.id, action: m.id }))} />}
+                </div>
+              )}
             </div>
           ));
         }
