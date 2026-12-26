@@ -243,7 +243,7 @@ const DAT = { 1: ["scenery_small", 28], 2: ["scenery_large", 22], 3: ["scenery_w
 const PALETTES = { general: 10, "waves-0": 16, "waves-1": 32, "waves-2": 48, "sparkles-0": 80, "sparkles-1": 96, "sparkles-2": 112 };
 
 const fresh = () => ({ name: "", names: {}, lang: "nl-NL", picture: null, tracks: [], merry: false, folder: "", inFolder: [], find: "", entries: [], colors: null, ducks: true, row: "all", shot: "", shotBytes: null });
-s.make = { can: false, inside: false, what: "music", by: "", folders: [], shots: [], own: [], step: null, ...fresh() };
+s.make = { can: false, inside: false, paint: "", found: {}, what: "music", by: "", folders: [], shots: [], own: [], step: null, ...fresh() };
 const mk = s.make;
 
 const slug = (t) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40);
@@ -309,17 +309,46 @@ async function readObject(root, path) {
 // game's own list, we show them in red, yellow and brown.
 
 const REMAP = [[243, 58], [202, 46], [46, 106]]; // the number that the group starts with, and the color we show instead
-let ramp = null, asking = null;
-/** The game's own colors, as [red, green, blue]. We keep them, so this also works without internet the next time. */
-const gameColors = () => (asking ??= loadColors());
+/** Number 243 to 254 in a PNG. Makers draw the first color that you can choose with these. They aren't in a palette. */
+const FIRST = ["#2f2f2f", "#2f2f2f", "#57472f", "#6f332f", "#83372f", "#973f33", "#ab4333", "#bf4b2f", "#d34f2b", "#e75723", "#ff5f1f", "#ff7f27"];
+const rgb = (c) => [1, 3, 5].map((j) => parseInt(c.slice(j, j + 2), 16));
+
+/** `usual`: the game's own colors. `ramp`: the ones to draw with now. Both are [red, green, blue] for every number. */
+let usual = null, ramp = null, asking = null;
+const near = new Map();
+const table = (list) => Array.from({ length: 256 }, (_, i) => rgb(i > 242 && i < 255 ? FIRST[i - 243] : list[i - 10] ?? "#000000"));
+const colorsReady = () => (asking ??= loadColors());
+
 async function loadColors() {
-  const read = (t) => { const c = JSON.parse(t); if (!Array.isArray(c) || c.length !== 236) throw new Error("no colors"); return c; };
-  let list = await call("fs.readText", { root: "workshop", path: "colors.json" }).then(read).catch(() => null);
-  if (!list) {
-    list = JSON.parse(await call("net.fetch", { url: DEFAULT_WATER })).properties.palettes.general.colours;
-    await call("fs.writeText", { root: "workshop", path: "colors.json", text: JSON.stringify(list) }).catch(() => {});
+  if (!usual) {
+    // We keep them, so this also works without internet the next time.
+    const read = (t) => { const c = JSON.parse(t); if (!Array.isArray(c) || c.length !== 236) throw new Error("no colors"); return c; };
+    let list = await call("fs.readText", { root: "workshop", path: "colors.json" }).then(read).catch(() => null);
+    if (!list) {
+      list = JSON.parse(await call("net.fetch", { url: DEFAULT_WATER })).properties.palettes.general.colours;
+      await call("fs.writeText", { root: "workshop", path: "colors.json", text: JSON.stringify(list) }).catch(() => {});
+    }
+    usual = table(list);
   }
-  return (ramp = Array.from({ length: 256 }, (_, i) => { const c = list[i - 10] ?? "#000000"; return [1, 3, 5].map((j) => parseInt(c.slice(j, j + 2), 16)); }));
+  ramp = usual;
+  if (!mk.paint) return;
+  try { ramp = table(fill((await readPalette("objects", mk.paint)).general.colours, 236)); }
+  catch { mk.paint = ""; s.note = "Couldn't read that palette, so these are the game's own colors."; }
+}
+
+/** A PNG has real colors. This finds the number of one, like the game does: the same color, or else the closest. */
+function numberOf(r, g, b) {
+  const key = (r << 16) | (g << 8) | b;
+  if (near.has(key)) return near.get(key);
+  let best = 0, least = Infinity;
+  for (let i = 10; i < 255; i++) {
+    if (i >= 230 && i < 240) continue; // the moving water
+    const [x, y, z] = usual[i], d = (x - r) ** 2 + (y - g) ** 2 + (z - b) ** 2;
+    if (i > 242 && d) continue; // only when it's exactly that color
+    if (d < least) { least = d; best = i; }
+  }
+  near.set(key, best);
+  return best;
 }
 
 /** The number to show for number `n`, when you can choose the colors in `on` (first, second, third). */
@@ -400,9 +429,8 @@ function jsonPictures(o, root, path) {
     c.width = w; c.height = h;
     const g = c.getContext("2d", { willReadFrequently: true });
     g.drawImage(from, -(x.srcX ?? 0), -(x.srcY ?? 0));
-    const px = g.getImageData(0, 0, w, h).data, special = new Map();
-    REMAP.forEach(([a, b], k) => { if (on[k]) for (let j = 0; j < 12; j++) special.set(ramp[a + j].join(), ramp[b + j]); });
-    if (special.size) for (let j = 0; j < px.length; j += 4) { const to = px[j + 3] && special.get(`${px[j]},${px[j + 1]},${px[j + 2]}`); if (to) [px[j], px[j + 1], px[j + 2]] = to; }
+    const px = g.getImageData(0, 0, w, h).data;
+    for (let j = 0; j < px.length; j += 4) if (px[j + 3]) [px[j], px[j + 1], px[j + 2]] = ramp[shown(numberOf(px[j], px[j + 1], px[j + 2]), on)];
     return { w, h, x: x.x ?? 0, y: x.y ?? 0, px };
   } };
 }
@@ -438,7 +466,7 @@ function framed(c, width, height) {
 const pictures = (o, root, path) => (o.json ? (mk.inside ? jsonPictures(o, root, path) : null) : datPictures(o));
 /** The small picture for a list. null = it has none, or we can't read it. The name still shows then. */
 async function thumb(o, root, path) {
-  try { await gameColors(); const from = pictures(o, root, path), c = from && await sideOf(from, 0); return c ? framed(c, 80, 56) : null; } catch { return null; }
+  try { await colorsReady(); const from = pictures(o, root, path), c = from && await sideOf(from, 0); return c ? framed(c, 80, 56) : null; } catch { return null; }
 }
 
 /** What shows under the chevron: every side, and what the file says about itself. */
@@ -447,7 +475,7 @@ async function aboutObject(o) {
   let from = null, trouble = "";
   try {
     if (!ramp) asking = null;
-    await gameColors(); from = pictures(full, "objects", o.path);
+    await colorsReady(); from = pictures(full, "objects", o.path);
     for (let side = 0; from && side < (/^scenery_(small|large)$/.test(o.kind) ? 4 : 1); side++) {
       const c = await sideOf(from, side);
       if (!c) continue;
@@ -517,19 +545,34 @@ async function findFolders(path = "", deep = 0) {
 async function loadFolder() {
   const path = mk.folder === "." ? "" : mk.folder, all = (await call("fs.list", { root: "objects", path })).filter((f) => !f.dir && ["dat", "pob", "parkobj"].includes(type(f.name)));
   const found = [];
-  if (!ramp) asking = null; // it went wrong before, so ask again
-  if (!(await gameColors().catch(() => null))) s.note = "Couldn't get the game's colors from GitHub, so you only see names for now.";
+  asking = null; // it can have gone wrong before, or the palette can be a new one with the same name
+  if (!(await colorsReady().then(() => true, () => false))) s.note = "Couldn't get the game's colors from GitHub, so you only see names for now.";
   // A few at a time: that's much faster than one by one, and doesn't ask for hundreds at once.
   for (let i = 0; i < all.length; i += 12) {
     mk.step = { label: `Reading scenery: ${i} of ${all.length}`, value: i / all.length }; draw();
     found.push(...(await Promise.all(all.slice(i, i + 12).map(async (f) => {
       const at = path ? `${path}/${f.name}` : f.name, o = await readObject("objects", at).catch(() => null);
+      if (o?.kind === "water") mk.found[at] = o.title;
       return o && SCENERY[o.kind] ? { id: o.id, kind: o.kind, title: o.title, path: at, image: await thumb(o, "objects", at) } : null;
     }))));
   }
   mk.inFolder = found.filter(Boolean).sort((a, b) => a.title.localeCompare(b.title));
   if (!mk.inFolder.length) s.note = "There is no scenery in this folder that can go in a group.";
 }
+
+/** Draws everything in the lists again, in the palette that you chose. */
+async function repaint() {
+  asking = null;
+  for (const k of Object.keys(s.open)) if (k.startsWith("m:pick|")) delete s.open[k];
+  await colorsReady();
+  const all = [...new Set([...mk.inFolder, ...mk.entries])].filter((o) => o.path);
+  for (let i = 0; i < all.length; i += 12) {
+    mk.step = { label: `Drawing scenery: ${i} of ${all.length}`, value: i / all.length }; draw();
+    await Promise.all(all.slice(i, i + 12).map(async (o) => { const full = await readObject("objects", o.path).catch(() => null); if (full) o.image = await thumb(full, "objects", o.path); }));
+  }
+}
+/** The palettes to choose from: the usual one, your own, and the ones in folders that you looked in. */
+const paints = () => [{ id: "", title: "The game's own colors" }, ...mk.own.filter((o) => o.kind === "water").map((o) => ({ id: `${OWN}/${o.file}`, title: o.title })), ...Object.entries(mk.found).map(([id, title]) => ({ id, title }))];
 
 // ---- palettes
 
@@ -542,17 +585,22 @@ function useColors(palettes) {
 }
 async function defaultColors() { useColors(JSON.parse(await call("net.fetch", { url: DEFAULT_WATER })).properties.palettes); }
 
+const hex = (r, g, b) => `#${[r, g, b].map((x) => x.toString(16).padStart(2, "0")).join("")}`;
 async function openPalette(path) {
-  const hex = (r, g, b) => `#${[r, g, b].map((x) => x.toString(16).padStart(2, "0")).join("")}`;
   if (type(path) === "bmp") {
     const b = await readBytes("workshop", path), v = new DataView(b.buffer), at = 14 + v.getUint32(14, true);
     if (b[0] !== 0x42 || b[1] !== 0x4d || v.getUint16(28, true) !== 8 || b.length < at + 1024) throw new Error("This .bmp has no palette with 256 colors.");
     if (!mk.colors) await defaultColors(); // a .bmp doesn't have the colors of the moving water
     return useColors({ general: { colours: Array.from({ length: 236 }, (_, i) => { const p = at + (i + 10) * 4; return hex(b[p + 2], b[p + 1], b[p]); }) } });
   }
-  const o = await readObject("workshop", path);
+  useColors(await readPalette("workshop", path));
+}
+
+/** The palettes in a water object, old or new. */
+async function readPalette(root, path) {
+  const o = await readObject(root, path);
   if (o?.kind !== "water") throw new Error("There is no palette in this file.");
-  if (o.json) return useColors(o.json.properties?.palettes);
+  if (o.json) return o.json.properties?.palettes;
   // The original game keeps the colors as "pictures": first a list of them, then blue, green and red for each color.
   const b = o.inside, v = new DataView(b.buffer, b.byteOffset, b.byteLength), n = v.getUint32(o.end, true), list = o.end + 8, data = list + n * 16, out = {};
   Object.keys(PALETTES).forEach((k, i) => {
@@ -560,7 +608,7 @@ async function openPalette(path) {
     const from = data + v.getUint32(list + i * 16, true), many = v.getInt16(list + i * 16 + 4, true);
     out[k] = { colours: Array.from({ length: Math.max(0, many) }, (_, j) => hex(b[from + j * 3 + 2], b[from + j * 3 + 1], b[from + j * 3])) };
   });
-  useColors(out);
+  return out;
 }
 
 /** The general colors in rows of 12, and the moving water in rows of its own. */
@@ -659,6 +707,7 @@ function makeTab(status) {
     blocks.push(head("Scenery"), ...(mk.folders.length
       ? [{ type: "select", id: "m:folder", label: "Look in", value: mk.folder, options: mk.folders }]
       : [btn("folders", "Look for scenery"), say("It looks in OpenRCT2's object folder, also at what you installed from RCTSpace.")]), btn("file", "Add an object file"));
+    if (mk.inFolder.length || mk.entries.length) { const all = paints(); blocks.push({ type: "select", id: "m:paint", label: "Show in palette", value: all.some((x) => x.id === mk.paint) ? mk.paint : "", options: all }, ...(all.length > 1 ? [] : [say("Palettes that you make yourself also show up in this menu.")])); }
     if (mk.inFolder.length) {
       const words = mk.find.toLowerCase(), shown = mk.inFolder.filter((o) => o.title.toLowerCase().includes(words)), chosen = new Set(mk.entries.map((e) => e.id));
       blocks.push({ type: "input", id: "m:find", label: "Search", value: mk.find }, btn("all", `Add all ${shown.length}`),
@@ -702,6 +751,7 @@ async function make(what, rest, { item, value, action }) {
   if (what === "image") return work("Choose a picture...", () => picked(["png", "jpg", "jpeg", "webp", "gif", "bmp"], async (p) => { const b = await readBytes("workshop", p); mk.picture = mk.what === "music" ? await shrink(b, 112, 112) : await shrink(b, 31, 27, 1); }));
   if (what === "noimage") { mk.picture = null; return draw(); }
   if (what === "folders") return work("Looking for scenery...", async () => { mk.folders = await findFolders(); if (!mk.folders.length) s.note = "There is no extra scenery yet. Install some on the RCTSpace tab, or add an object file."; });
+  if (what === "paint") { mk.paint = value; return work("Drawing the scenery again...", () => repaint().finally(() => { mk.step = null; })); }
   if (what === "folder") { mk.folder = value; mk.find = ""; mk.inFolder = []; return work("Reading the scenery...", () => loadFolder().finally(() => { mk.step = null; })); }
   const add = (list) => { const have = new Set(mk.entries.map((e) => e.id)); mk.entries.push(...list.filter((o) => !have.has(o.id))); };
   if (what === "file") return work("Choose an object...", () => picked(["dat", "pob", "parkobj", "json"], async (p) => { const o = await readObject("workshop", p); if (!SCENERY[o?.kind]) throw new Error("That object can't go in a scenery group. Small and large scenery, walls, banners and path items can."); add([{ id: o.id, kind: o.kind, title: o.title, image: await thumb(o, "workshop", p) }]); s.note = `Added ${o.title}. The game also needs that file itself in its object folder.`; }));
@@ -723,7 +773,7 @@ async function make(what, rest, { item, value, action }) {
     return draw();
   }
   if (what === "create") return work("Making it...", create);
-  if (what === "own") return work("", async () => { if (await call("fs.delete", { root: "objects", paths: [`${OWN}/${item}`] })) await loadOwn(); });
+  if (what === "own") return work("", async () => { if (await call("fs.delete", { root: "objects", paths: [`${OWN}/${item}`] })) { if (mk.paint === `${OWN}/${item}`) { mk.paint = ""; await repaint().finally(() => { mk.step = null; }); } await loadOwn(); } });
 }
 
 // ------------------------------------------------------------------ screen

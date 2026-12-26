@@ -2,6 +2,8 @@
 
 ## 2026-12-26
 
+- New: *Show in palette* above the scenery list. See the scenery in the game's own colors, in a palette you made, or in one from the folder you look in.
+- Fixed: parts of .parkobj scenery that you can color showed in the wrong color.
 - When you make a scenery group, you see a picture of every piece of scenery, also from the old .dat files. Press the arrow for all sides, the maker and the file. Pictures from .parkobj files need the newest version of OpenClient.
 - New: a tab to make your own ride music. Choose MP3, FLAC, WAV or other files, and OpenClient converts them with FFmpeg. It shows how far it is, and offers to download FFmpeg if you don't have it.
 - New: make your own scenery groups from the scenery that you installed, and palettes with an example in one of your own screenshots. What you make is in your backup.
