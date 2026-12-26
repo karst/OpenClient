@@ -324,15 +324,17 @@ async function put(c, kind, f, old) {
 /** OpenClient asks for your OK and shows where it comes from. Older versions don't have this yet. */
 const installApp = () => call("ui.install").catch(() => { throw new Error("Press Install at the top of PrismLauncher's own page."); });
 
-/** Installs something plus what it needs. Skips what's already there. */
+/** Installs something plus what it needs. Skips what's already there. Returns the names of everything it installed. */
 async function install(c, kind, source, id, done = new Set()) {
-  if (done.has(`${source}${id}`)) return;
+  if (done.has(`${source}${id}`)) return [];
   done.add(`${source}${id}`);
   const f = await SHOPS[source].newest(id, kind, c);
   if (!f) throw new Error(kind === "mods" ? `There is no version of this for ${loaderName(c)}.` : "There is nothing to download here.");
   if (!f.url) throw new Error(`The maker of ${f.name} only allows downloads through CurseForge itself. Use Page to get it there, and then "Add a downloaded file".`);
   await put(c, kind, f, c[kind].find((i) => i.from?.project === String(id)));
-  for (const need of kind === "mods" ? f.needs : []) if (!c.mods.some((i) => i.from?.project === need)) { say(`Also getting what ${f.name} needs...`); await install(c, kind, source, need, done); }
+  const names = [f.name];
+  for (const need of kind === "mods" ? f.needs : []) if (!c.mods.some((i) => i.from?.project === need)) { say(`Also getting what ${f.name} needs...`); names.push(...await install(c, kind, source, need, done)); }
+  return names;
 }
 
 async function getMissing(c, kind) {
@@ -446,13 +448,17 @@ async function getHit(id) {
     return importPack(`{instances}/${path}`);
   }
   const c = s.cur;
+  let along = []; // what came along, because this needs it
   if (kind === "worlds") {
     const f = await SHOPS[source].newest(id, kind, c);
     if (!f?.url) throw new Error(`The maker of ${hit.title} only allows downloads through CurseForge itself. Use Page to get it there, and then "Add a downloaded file".`);
     await call("fs.download", { url: f.url, root: c.root, path: `${c.dir}/saves`, folder_with: "level.dat", ...(f.hash ? { sha1: f.hash } : {}) });
-  } else await install(c, kind, source, id);
+  } else along = (await install(c, kind, source, id)).slice(1);
   await loadInstance(c.key, kind);
   s.note = `${hit.title} is added.`;
+  if (!along.length) return;
+  s.note += ` It needs ${along.length === 1 ? "this, so it was" : "these, so they were"} installed too: ${along.join(", ")}.`;
+  await call("ui.notify", { text: s.note }).catch(() => {}); // older versions of OpenClient only show it on the page
 }
 async function importPack(from) {
   if (await call("process.launch", { args: ["--import", from] }) === false) return;
@@ -583,7 +589,7 @@ function shopBlocks() {
   const b = s.shop, k = KINDS[b.kind], curse = b.source === "curseforge", ready = SHOPS[b.source].ready(), refused = curse && ready && s.refused;
   const have = (id) => !!installed(b, id);
   return [
-    ...(b.kind === "modpacks" ? [] : [B("shop:close", "‹ Back to what you have")]),
+    B("shop:close", b.kind === "modpacks" ? "‹ Back" : "‹ Back to what you have", { back: true }),
     ...(k.modrinth ? [{ type: "select", id: "shop:source", label: "Look on", value: b.source, options: opts({ modrinth: "Modrinth", curseforge: "CurseForge" }) }] : []),
     ...(ready && !refused ? [{ type: "input", id: "shop:search", label: `Search ${k.title.toLowerCase()}`, value: b.query }] : []),
     ...(b.kind === "mods" ? [T(`Shows what works with ${loaderName(s.cur)}.`)] : []),
@@ -674,11 +680,11 @@ function instanceTabs(c) {
 function homeTabs() {
   const tab = (id, title, blocks) => ({ id, title, blocks });
   if (s.view === "new") return [tab("instances", "Settings", [
-    B("home", "‹ Back to instances"), { type: "input", id: "w:name", label: "Name", value: s.fresh.name }, ...versionFields(s.fresh), ...status(), B("create", "Create instance", { main: true }),
+    B("home", "‹ Back to instances", { back: true }), { type: "input", id: "w:name", label: "Name", value: s.fresh.name }, ...versionFields(s.fresh), ...status(), B("create", "Create instance", { main: true }),
   ])];
   if (s.view === "instance" && s.cur) {
     const [first, ...rest] = instanceTabs(s.cur);
-    return [{ ...first, id: "instances", blocks: [B("home", "‹ Back to instances"), ...first.blocks] }, ...rest];
+    return [{ ...first, id: "instances", blocks: [B("home", "‹ Back to instances", { back: true }), ...first.blocks] }, ...rest];
   }
   return [
     tab("instances", "Instances", [

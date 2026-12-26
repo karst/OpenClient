@@ -1,5 +1,10 @@
 # PrismLauncher module
 
+## 2026-12-27
+
+- When a mod needs other mods, you get a message with the names of the ones that were installed too.
+- The B button (and Esc) goes one step back: from browsing to what you have, and from an instance to all instances. The message and the B button need the newest OpenClient.
+
 ## 2026-12-26
 
 - Discord shows the name of the game you play, and not only PrismLauncher. This needs build 85 or newer.
