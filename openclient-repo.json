@@ -254,7 +254,7 @@
       "author": "karst",
       "summary": "Plugins, parks and scenery for RollerCoaster Tycoon 2",
       "changelog": "openrct2/CHANGELOG.md",
-      "description": "RollerCoaster Tycoon 2, open source. Find plugins, parks from New Element and RCTgo, and scenery, scenarios and tracks from RCTSpace. Make your own ride music, scenery groups and palettes. You need the original game's files.",
+      "description": "RollerCoaster Tycoon 2, open source. Find plugins, parks from New Element and RCTgo, and scenery, scenarios and tracks from RCTSpace. Make your own ride music, scenery groups and palettes. Look through your files, with pictures and music. You need the original game's files.",
       "steamgriddb": {
         "game_name": "OpenRCT2"
       },
@@ -393,6 +393,23 @@
           "fs:workshop_read",
           "fs:workshop_write",
           "fs:screenshots_read",
+          "fs:plugins_delete",
+          "fs:parks_delete",
+          "fs:scenarios_delete",
+          "fs:tracks_delete",
+          "fs:screenshots_delete",
+          "fs:landscapes_read",
+          "fs:landscapes_delete",
+          "fs:heightmaps_read",
+          "fs:heightmaps_delete",
+          "fs:themes_read",
+          "fs:themes_delete",
+          "fs:sequences_read",
+          "fs:sequences_delete",
+          "fs:assetpacks_read",
+          "fs:assetpacks_delete",
+          "fs:replays_read",
+          "fs:replays_delete",
           "fs:scenarios_read",
           "fs:scenarios_write",
           "fs:tracks_read",
@@ -509,6 +526,90 @@
             "macos": [
               "{data}/screenshot",
               "~/Library/Application Support/OpenRCT2/screenshot"
+            ]
+          },
+          "landscapes": {
+            "windows": [
+              "{data}/landscape",
+              "{documents}/OpenRCT2/landscape"
+            ],
+            "linux": [
+              "{data}/landscape",
+              "~/.config/OpenRCT2/landscape"
+            ],
+            "macos": [
+              "{data}/landscape",
+              "~/Library/Application Support/OpenRCT2/landscape"
+            ]
+          },
+          "heightmaps": {
+            "windows": [
+              "{data}/heightmap",
+              "{documents}/OpenRCT2/heightmap"
+            ],
+            "linux": [
+              "{data}/heightmap",
+              "~/.config/OpenRCT2/heightmap"
+            ],
+            "macos": [
+              "{data}/heightmap",
+              "~/Library/Application Support/OpenRCT2/heightmap"
+            ]
+          },
+          "themes": {
+            "windows": [
+              "{data}/themes",
+              "{documents}/OpenRCT2/themes"
+            ],
+            "linux": [
+              "{data}/themes",
+              "~/.config/OpenRCT2/themes"
+            ],
+            "macos": [
+              "{data}/themes",
+              "~/Library/Application Support/OpenRCT2/themes"
+            ]
+          },
+          "sequences": {
+            "windows": [
+              "{data}/sequence",
+              "{documents}/OpenRCT2/sequence"
+            ],
+            "linux": [
+              "{data}/sequence",
+              "~/.config/OpenRCT2/sequence"
+            ],
+            "macos": [
+              "{data}/sequence",
+              "~/Library/Application Support/OpenRCT2/sequence"
+            ]
+          },
+          "assetpacks": {
+            "windows": [
+              "{data}/assetpack",
+              "{documents}/OpenRCT2/assetpack"
+            ],
+            "linux": [
+              "{data}/assetpack",
+              "~/.config/OpenRCT2/assetpack"
+            ],
+            "macos": [
+              "{data}/assetpack",
+              "~/Library/Application Support/OpenRCT2/assetpack"
+            ]
+          },
+          "replays": {
+            "windows": [
+              "{data}/replay",
+              "{documents}/OpenRCT2/replay"
+            ],
+            "linux": [
+              "{data}/replay",
+              "~/.config/OpenRCT2/replay"
+            ],
+            "macos": [
+              "{data}/replay",
+              "~/Library/Application Support/OpenRCT2/replay"
             ]
           }
         }

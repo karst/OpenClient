@@ -209,7 +209,8 @@ async function toggle(list, item, on) {
   s.open[key] = { text: "Loading...", images: [] }; draw();
   let found;
   try {
-    if (list === "spacepack") { const x = s.space.list.find((y) => y.id === item); found = { text: x.about, images: x.small || x.large ? [shot("1", x.title, x.large ?? x.small)] : [] }; }
+    if (list === "f:file") found = await aboutFile(item);
+    else if (list === "spacepack") { const x = s.space.list.find((y) => y.id === item); found = { text: x.about, images: x.small || x.large ? [shot("1", x.title, x.large ?? x.small)] : [] }; }
     else if (list === "m:pick") found = await aboutObject(mk.inFolder.find((o) => o.id === item));
     else found = await (list === "nepark" ? aboutNe : aboutRctgo)(item);
     if (!found.text && !found.images.length) found.text = "The site has no pictures or description of this one.";
@@ -238,7 +239,7 @@ const LANGUAGES = Object.entries({
 const KINDS = { music: { title: "Ride music", id: "music" }, group: { title: "Scenery group", id: "scenery_group" }, palette: { title: "Palette", id: "water" } };
 /** The kinds of scenery that can be in a group. The number is the one in old .dat files, with where its name starts. */
 const SCENERY = { scenery_small: "Small scenery", scenery_large: "Large scenery", scenery_wall: "Wall", footpath_banner: "Banner", footpath_item: "Path item" };
-const DAT = { 1: ["scenery_small", 28], 2: ["scenery_large", 22], 3: ["scenery_wall", 14], 4: ["footpath_banner", 12], 6: ["footpath_item", 14], 9: ["water", 16] };
+const DAT = { 0: ["ride", 450], 5: ["footpath_legacy", 14], 7: ["scenery_group", 270], 8: ["park_entrance", 8], 1: ["scenery_small", 28], 2: ["scenery_large", 22], 3: ["scenery_wall", 14], 4: ["footpath_banner", 12], 6: ["footpath_item", 14], 9: ["water", 16] };
 /** The palettes in a water object, with the number of their first color and what we call them. */
 const PALETTES = { general: 10, "waves-0": 16, "waves-1": 32, "waves-2": 48, "sparkles-0": 80, "sparkles-1": 96, "sparkles-2": 112 };
 
@@ -378,6 +379,12 @@ function sheet(b, at) {
   } };
 }
 
+/** Which picture the game shows for kinds that have no sides, and the ones it puts next to that: [picture, glass, right, down]. */
+const LOOKS = {
+  scenery_group: { base: 1 }, footpath_legacy: { base: 71, more: [[1, false, 53, 0]] }, park_entrance: { base: 1, more: [[-1, false, 32, 14], [1, false, 64, 30]] },
+  footpath_surface: { base: 3, more: [[13, false, 32, -16], [5, false, 32, 16]] }, station: { more: [[4, false]] }, terrain_surface: { base: 1 }, terrain_edge: { base: 5 },
+};
+
 /** Where the pictures start in an old object, and what the game does with them. The parts before it differ per kind. */
 function datPictures(o) {
   const b = o.inside, v = new DataView(b.buffer, b.byteOffset, b.byteLength);
@@ -397,8 +404,18 @@ function datPictures(o) {
     on = [true, !!(b[7] & 64), !!(b[7] & 128)];
     if (b[7] & 2) extra.push([6, true]); else if (b[7] & 16) extra.push([1, false]);
   } else if (o.kind === "footpath_banner") { on = [true, false, false]; extra.push([1, false]); }
-  const all = sheet(b, at);
-  return { on, extra, moves, get: async (i) => all.get(i, on) };
+  else if (o.kind === "scenery_group") { at = o.end; while (at < b.length && b[at] !== 255) at += 16; at++; on = [true, false, false]; }
+  else if (o.kind === "footpath_legacy" || o.kind === "park_entrance") at = o.end;
+  else if (o.kind === "ride") {
+    // After the name come two more texts, the colors, and where guests sit in each of the 4 kinds of cars.
+    at = datName(b, datName(b, o.end).end).end;
+    const colors = b[at++]; at += (colors === 255 ? 32 : colors) * 3;
+    for (let i = 0; i < 4; i++) { let n = b[at++]; if (n === 255) { n = v.getUint16(at, true); at += 2; } at += n; }
+  }
+  const all = sheet(b, at), { base, more } = LOOKS[o.kind] ?? {};
+  // A ride has three pictures, one for each kind of track it can have. The first kind can be empty.
+  const first = o.kind === "ride" ? Math.max(0, [b[12], b[13], b[14]].findIndex((x) => x !== 255)) : base;
+  return { on, extra: more ?? extra, base: first, moves, get: async (i) => all.get(i, on) };
 }
 
 /** The same for a .parkobj. Its pictures are PNG files, or one file in the game's own format. */
@@ -418,7 +435,9 @@ function jsonPictures(o, root, path) {
     const a = Number(r[2]), z = Number(r[3] ?? r[2]), many = Math.min(Math.abs(z - a) + 1, 5000);
     return Array.from({ length: many }, (_, i) => (r[1].startsWith("$LGX:") ? { sheet: r[1].slice(5), at: a + (z < a ? -i : i), x: x.x, y: x.y } : null));
   });
-  return { on, extra, moves: !!p.isAnimated, get: async (i) => {
+  const { base, more } = LOOKS[o.kind] ?? {};
+  if (o.kind === "scenery_group") on[0] = true;
+  return { on, extra: more ?? extra, base, moves: !!p.isAnimated, get: async (i) => {
     const whole = list[0]?.whole ? { ...list[0], at: i } : null, x = whole ?? list[i];
     if (!x) return null;
     if (x.sheet) { const got = (await file(x.sheet, (b) => sheet(b, 0))).get(x.at, on); return got && { ...got, x: x.x ?? got.x, y: x.y ?? got.y }; }
@@ -438,7 +457,7 @@ function jsonPictures(o, root, path) {
 /** Puts the parts of side `side` on top of each other, like the game does. */
 async function sideOf(from, side) {
   const parts = [];
-  for (const [add, glass] of [[0, false], ...from.extra]) { const x = await from.get(side + add); if (x && x.px.some((c, i) => i % 4 === 3 && c)) parts.push({ ...x, glass }); }
+  for (const [add, glass, right = 0, down = 0] of [[0, false], ...from.extra]) { const x = await from.get((from.base ?? 0) + side + add); if (x && x.px.some((c, i) => i % 4 === 3 && c)) parts.push({ ...x, x: x.x + right, y: x.y + down, glass }); }
   if (!parts.length) return null;
   const left = Math.min(...parts.map((p) => p.x)), top = Math.min(...parts.map((p) => p.y)), w = Math.max(...parts.map((p) => p.x + p.w)) - left, h = Math.max(...parts.map((p) => p.y + p.h)) - top;
   if (w > 2048 || h > 2048) return null;
@@ -454,6 +473,14 @@ async function sideOf(from, side) {
   return c;
 }
 
+/** A palette has no picture, so we show its colors. */
+async function swatches(root, path) {
+  const list = fill((await readPalette(root, path)).general.colours, 236), c = document.createElement("canvas"), g = c.getContext("2d");
+  c.width = 20; c.height = 12;
+  list.forEach((x, i) => { g.fillStyle = x; g.fillRect(Math.floor(i / 12), i % 12, 1, 1); });
+  return c;
+}
+
 /** Makes it fit in the middle of a picture of this size, as large as possible, with sharp pixels. */
 function framed(c, width, height) {
   const fit = Math.min(width / c.width, height / c.height), k = fit >= 1 ? Math.floor(fit) : fit, out = document.createElement("canvas"), g = out.getContext("2d");
@@ -466,7 +493,7 @@ function framed(c, width, height) {
 const pictures = (o, root, path) => (o.json ? (mk.inside ? jsonPictures(o, root, path) : null) : datPictures(o));
 /** The small picture for a list. null = it has none, or we can't read it. The name still shows then. */
 async function thumb(o, root, path) {
-  try { await colorsReady(); const from = pictures(o, root, path), c = from && await sideOf(from, 0); return c ? framed(c, 80, 56) : null; } catch { return null; }
+  try { await colorsReady(); const from = o.kind === "water" ? null : pictures(o, root, path), c = o.kind === "water" ? await swatches(root, path) : from && await sideOf(from, 0); return c ? framed(c, 80, 56) : null; } catch { return null; }
 }
 
 /** What shows under the chevron: every side, and what the file says about itself. */
@@ -475,7 +502,8 @@ async function aboutObject(o) {
   let from = null, trouble = "";
   try {
     if (!ramp) asking = null;
-    await colorsReady(); from = pictures(full, "objects", o.path);
+    await colorsReady(); from = o.kind === "water" ? null : pictures(full, "objects", o.path);
+    if (o.kind === "water") { const image = framed(await swatches("objects", o.path), 640, 360); out.push({ id: "0", title: o.title, image, full: image }); }
     for (let side = 0; from && side < (/^scenery_(small|large)$/.test(o.kind) ? 4 : 1); side++) {
       const c = await sideOf(from, side);
       if (!c) continue;
@@ -486,7 +514,7 @@ async function aboutObject(o) {
   if (out.length === 1) out[0].title = o.title;
   const n = from?.on.filter(Boolean).length ?? 0, by = full.json?.authors;
   return { images: out, text: [
-    [SCENERY[o.kind], n && `you can choose ${n === 1 ? "1 color" : `${n} colors`}`, from?.moves && "it moves"].filter(Boolean).join(", "),
+    [OBJECTS[o.kind], n && `you can choose ${n === 1 ? "1 color" : `${n} colors`}`, from?.moves && "it moves"].filter(Boolean).join(", "),
     by?.length && `Made by ${[by].flat().join(", ")}`, `File: ${o.path}`, `Name inside the game: ${full.json ? full.id : full.id.split("|")[1].trim()}`,
     !out.length && (trouble ? `⚠ ${trouble}` : full.json && !mk.inside ? "Update OpenClient to see the pictures of this kind of file." : "This file has no picture of its own that OpenClient can show."),
   ].filter(Boolean).join("\n") };
@@ -776,6 +804,270 @@ async function make(what, rest, { item, value, action }) {
   if (what === "own") return work("", async () => { if (await call("fs.delete", { root: "objects", paths: [`${OWN}/${item}`] })) { if (mk.paint === `${OWN}/${item}`) { mk.paint = ""; await repaint().finally(() => { mk.step = null; }); } await loadOwn(); } });
 }
 
+// ------------------------------------------------------------------ your files
+//
+// A browser for everything that you have in OpenRCT2's folders. Reading a file takes time, so we only read the ones
+// on the page that you look at, and remember what was in them until they change.
+
+/** Every subtab: its folder, the file types in it, and how to read one. The ones with `rare` only show when you have some. */
+const SHELVES = {
+  objects: { title: "Objects", root: "objects", types: ["dat", "pob", "parkobj", "json"] },
+  saves: { title: "Saves", root: "parks", types: ["park", "sv6", "sv4", "sv7"], read: readPark, play: true },
+  scenarios: { title: "Scenarios", root: "scenarios", types: ["park", "sc6", "sc4", "sea"], read: readPark, play: true },
+  tracks: { title: "Tracks", root: "tracks", types: ["td6", "td4", "td7"], read: readTrack },
+  plugins: { title: "Plugins", root: "plugins", types: ["js"], read: readPlugin },
+  screenshots: { title: "Screenshots", root: "screenshots", types: ["png"], read: async (f) => ({ image: { root: f.root, path: f.path }, large: { root: f.root, path: f.path } }) },
+  landscapes: { title: "Landscapes", root: "landscapes", types: ["park", "sc6", "sc4"], read: readPark, rare: true },
+  heightmaps: { title: "Heightmaps", root: "heightmaps", types: ["png", "bmp"], read: async (f) => (type(f.path) === "png" ? { image: { root: f.root, path: f.path }, large: { root: f.root, path: f.path } } : {}), rare: true },
+  themes: { title: "Themes", root: "themes", types: ["json"], read: async (f) => { const o = JSON.parse(await call("fs.readText", { root: f.root, path: f.path })); return { title: typeof o.name === "string" ? o.name : "" }; }, rare: true },
+  sequences: { title: "Title sequences", root: "sequences", types: ["parkseq"], read: readSequence, rare: true },
+  packs: { title: "Asset packs", root: "assetpacks", types: ["parkap"], read: readPack, rare: true },
+  replays: { title: "Replays", root: "replays", types: ["parkrep", "sv6r"], read: async () => ({}), rare: true },
+};
+/** Kinds of objects, in the words that we show. */
+const OBJECTS = { ride: "Ride or shop", ...SCENERY, scenery_group: "Scenery group", footpath_legacy: "Path", footpath_surface: "Path surface", footpath_railings: "Path railings", park_entrance: "Park entrance", station: "Station", water: "Palette", music: "Ride music",
+  terrain_surface: "Ground", terrain_edge: "Cliff edge", audio: "Sounds", scenario_meta: "Scenario info", peep_names: "Guest names", peep_animations: "Guest looks", climate: "Climate" };
+/** The rides by number, like a track file stores them. */
+const RIDES = "Spiral Roller Coaster|Stand-up Roller Coaster|Suspended Swinging Coaster|Inverted Roller Coaster|Junior Roller Coaster|Miniature Railway|Monorail|Mini Suspended Coaster|Boat Hire|Wooden Wild Mouse|Steeplechase|Car Ride|Launched Freefall|Bobsleigh Coaster|Observation Tower|Looping Roller Coaster|Dinghy Slide|Mine Train Coaster|Chairlift|Corkscrew Roller Coaster|Maze|Spiral Slide|Go-Karts|Log Flume|River Rapids|Dodgems|Swinging Ship|Swinging Inverter Ship|Food Stall||Drink Stall||Shop|Merry-Go-Round||Information Kiosk|Toilets|Ferris Wheel|Motion Simulator|3D Cinema|Top Spin|Space Rings|Reverse Freefall Coaster|Lift|Vertical Drop Roller Coaster|Cash Machine|Twist|Haunted House|First Aid Room|Circus|Ghost Train|Twister Roller Coaster|Wooden Roller Coaster|Side-Friction Roller Coaster|Steel Wild Mouse|Multi-Dimension Roller Coaster||Flying Roller Coaster||Virginia Reel|Splash Boats|Mini Helicopters|Lay-down Roller Coaster|Suspended Monorail||Reverser Roller Coaster|Heartline Twister Coaster|Mini Golf|Giga Coaster|Roto-Drop|Flying Saucers|Crooked House|Monorail Cycles|Compact Inverted Coaster|Water Coaster|Air Powered Vertical Coaster|Inverted Hairpin Coaster|Magic Carpet|Submarine Ride|River Rafts||Enterprise|||||Inverted Impulse Coaster|Mini Roller Coaster|Mine Ride||LIM Launched Roller Coaster|Hybrid Coaster|Single Rail Roller Coaster|Alpine Coaster|Classic Wooden Roller Coaster|Classic Stand-up Roller Coaster".split("|");
+const MONTHS = ["March", "April", "May", "June", "July", "August", "September", "October"]; // a park is closed in winter
+
+const PER_PAGE = 40;
+s.browser = { can: false, shelf: "objects", list: null, folder: "", kind: "", find: "", page: 0, have: [], step: null, playing: null };
+const fb = s.browser, known = new Map();
+/** Changes when the file does, so we then read it again. */
+const mark = (f) => `${f.root}|${f.path}|${f.time}|${f.size}`;
+const sizeOf = (n) => (n < 1 << 20 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / (1 << 20)).toFixed(1)} MB`);
+const when = (t) => (t ? new Date(t * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "");
+const folderOf = (f) => f.path.split("/").slice(0, -1).join("/");
+const nameOf = (f) => f.path.split("/").pop().replace(/\.[^.]+$/, "");
+
+async function walk(root, types, path = "", deep = 0) {
+  const list = (await call("fs.list", { root, path }).catch(() => null)) ?? [], out = [];
+  for (const f of list) {
+    const at = path ? `${path}/${f.name}` : f.name;
+    if (f.dir) { if (deep < 5) out.push(...(await walk(root, types, at, deep + 1))); }
+    else if (types.includes(type(f.name))) out.push({ root, path: at, size: f.size, time: f.time });
+  }
+  return out;
+}
+
+/** A text that ends with a zero, and whole numbers of 4 bytes. That's how a .park stores nearly everything. */
+function reader(b) {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  let at = 0;
+  return {
+    text() { const from = at; while (at < b.length && b[at]) at++; return new TextDecoder().decode(b.subarray(from, at++)); },
+    int() { at += 4; return v.getInt32(at - 4, true); }, skip(n) { at += n; }, get at() { return at; }, set at(n) { at = n; },
+  };
+}
+
+/** A .park starts with 64 bytes about the file, then a list of its parts. Everything after that is packed as one piece. */
+async function readPark(f) {
+  if (["sc6", "sea"].includes(type(f.path))) return readOldScenario(f);
+  if (type(f.path) !== "park") return {};
+  const part = async (offset, length) => toBytes(await call("fs.readBytes", { root: f.root, path: f.path, offset, length }));
+  const top = await part(0, 64 + 20 * 100), v = new DataView(top.buffer);
+  if (top.length < 64 || v.getUint32(0, true) !== 0x4b524150) throw new Error("This isn't a park of OpenRCT2."); // "PARK"
+  const many = v.getUint32(12, true), how = v.getUint32(24, true), start = 64 + many * 20;
+  for (let i = 0; i < many && i < 100; i++) {
+    const at = 64 + i * 20;
+    if (v.getUint32(at, true) !== 0x39) continue; // the part with the preview
+    const from = Number(v.getBigUint64(at + 4, true)), length = Number(v.getBigUint64(at + 12, true));
+    if (length > 5 << 20) break;
+    return previewOf(f, how === 0 ? await part(start + from, length) : toBytes(await call("fs.readPacked", { root: f.root, path: f.path, how: how === 1 ? "gzip" : "zstd", from: start, at: from, length })));
+  }
+  return { about: "Saved with an older version of OpenRCT2, so there is no picture in it. Save it again in a newer version to get one." };
+}
+
+async function previewOf(f, b) {
+  await colorsReady();
+  const r = reader(b), name = r.text(), rating = r.int(), year = r.int(), month = r.int(); r.int(); r.skip(1 + 8); // the day, and the money
+  const rides = r.int(), guests = r.int(), pictures = r.int(), each = r.int(), found = {};
+  let at = r.at;
+  for (let i = 0; i < pictures && i < 10; i++) {
+    r.at = at;
+    const kind = r.int(), w = r.int(), h = r.int(), n = r.int(), step = r.int() || 4, from = r.at;
+    if (w > 0 && h > 0 && w * h <= n && from + w * h * step <= b.length) {
+      const c = document.createElement("canvas"), px = new Uint8ClampedArray(w * h * 4);
+      c.width = w; c.height = h;
+      for (let j = 0; j < w * h; j++) { const x = b[from + j * step]; if (x) px.set([...usual[x], 255], j * 4); }
+      c.getContext("2d").putImageData(new ImageData(px, w, h), 0, 0);
+      found[kind] = c;
+    }
+    at = each ? at + each : from + n * step;
+  }
+  // You can have many saves of one park, so those keep their file name as the title.
+  const byFile = f.root === "parks", best = found[1] ?? found[0], big = (c) => framed(c, 711, 400);
+  return {
+    title: byFile ? "" : name, info: [byFile && name, `Year ${year + 1}, ${MONTHS[month] ?? ""}`, `${rides} ${rides === 1 ? "ride" : "rides"}`, `${guests} ${guests === 1 ? "guest" : "guests"}`, `park rating ${rating}`].filter(Boolean).join(" · "),
+    image: best ? framed(best, 80, 56) : null,
+    images: [...(found[1] ? [["shot", "The park when it was saved", big(found[1])]] : []), ...(found[0] ? [["map", "Map", big(found[0])]] : [])].map(([id, title, image]) => ({ id, title, image, full: image })),
+  };
+}
+
+/** An older scenario: the second part has its name and the story. */
+async function readOldScenario(f) {
+  if (type(f.path) === "sea") return {};
+  const b = toBytes(await call("fs.readBytes", { root: f.root, path: f.path, offset: 0, length: 4096 })), v = new DataView(b.buffer);
+  const at = 5 + v.getUint32(1, true), info = openDat(new Uint8Array([...new Uint8Array(16), ...b.subarray(at)]));
+  const t = (from, n) => { const p = info.subarray(from, from + n), z = p.indexOf(0); return new TextDecoder("windows-1252").decode(z < 0 ? p : p.subarray(0, z)).replace(/[\x00-\x1f]/g, "").trim(); };
+  return info.length >= 0x188 ? { title: t(0x48, 64), about: t(0x88, 256) } : {};
+}
+
+/** A ride design: one packed piece, and the first bytes have the numbers that the game shows. */
+async function readTrack(f) {
+  const b = await readBytes(f.root, f.path);
+  if (type(f.path) === "td4") return { info: "From the first RollerCoaster Tycoon" };
+  const whole = new Uint8Array(21 + b.length - 4), v = new DataView(whole.buffer);
+  whole[16] = 1; v.setUint32(17, b.length - 4, true); whole.set(b.subarray(0, -4), 21); // the last 4 bytes are a checksum
+  const d = openDat(whole), n = new DataView(d.buffer), tenth = (x) => (x / 10).toFixed(1);
+  if (d.length < 0xa3) throw new Error("This track is damaged.");
+  const upside = d[0x58] & 31, ride = RIDES[d[0]] || "Unknown ride", golf = ride === "Mini Golf";
+  return { info: `${ride} · excitement ${tenth(d[0x5b])} · intensity ${tenth(d[0x5c])} · nausea ${tenth(d[0x5d])}`,
+    about: [`Size: ${d[0x80]} by ${d[0x81]} tiles`, n.getUint16(0x53, true) && `Length: ${n.getUint16(0x53, true)} m`, d[0x51] && `Fastest: ${Math.round((d[0x51] * 9) / 4 * 1.609)} km/h`, (d[0x59] & 63) && `Drops: ${d[0x59] & 63}`, upside && `${golf ? "Holes" : "Upside down"}: ${upside}${golf ? "" : upside === 1 ? " time" : " times"}`,
+      `Vehicle: ${String.fromCharCode(...d.subarray(0x74, 0x7c)).trim()}`].filter(Boolean).join("\n") };
+}
+
+async function readPlugin(f) {
+  const own = s.files.find((x) => x.root === "plugins" && x.path === f.path)?.ref, code = await call("fs.readText", { root: f.root, path: f.path }), at = code.lastIndexOf("registerPlugin(");
+  // Close to where it signs up at the game. In a packed plugin the names can be somewhere else, then we only show the file name.
+  const near = at < 0 ? "" : code.slice(at, at + 1500), say = (k) => near.match(new RegExp(`\\b${k}\\s*:\\s*(["'\`])(.{1,80}?)\\1`))?.[2];
+  const by = near.match(/\bauthors\s*:\s*\[([^\]]{1,300})\]/)?.[1].replace(/["'`\s]+/g, " ").replace(/ ,/g, ",").trim() ?? say("authors");
+  return { title: say("name") || own?.title, info: [say("version") && `version ${say("version")}`, by && `by ${by}`].filter(Boolean).join(" · ") };
+}
+
+async function readSequence(f) {
+  const script = await call("fs.readInside", { root: f.root, path: f.path, name: "script.txt" }), parks = [...script.matchAll(/^\s*LOAD(?:SC)?\s+(.+)$/gim)].map((x) => x[1].trim());
+  return { info: `${parks.length} ${parks.length === 1 ? "park" : "parks"}`, about: parks.join("\n") };
+}
+async function readPack(f) {
+  const o = JSON.parse(await call("fs.readInside", { root: f.root, path: f.path, name: "manifest.json" })), t = (x) => (typeof x === "string" ? x : x?.["en-GB"] ?? "");
+  return { title: t(o.strings?.name) || o.id, info: o.version ? `version ${o.version}` : "", about: t(o.strings?.description) };
+}
+
+/** The songs of a ride music object that are in the file itself. */
+const songsOf = (o) => (o.json?.properties?.tracks ?? []).filter((t) => typeof t.source === "string" && /^[^$].*\.(ogg|flac|wav)$/i.test(t.source)).map((t) => ({ file: t.source, title: t.name || t.source.split("/").pop(), by: t.composer ?? "" }));
+
+/** The first look at an object: what it is and its name. The picture comes later, only for the page you see. */
+async function meet(f) {
+  const old = known.get(mark(f));
+  if (old) return old;
+  const o = await readObject(f.root, f.path).catch(() => null), songs = o?.kind === "music" ? songsOf(o) : [];
+  const got = o ? { kind: o.kind, id: o.id, title: o.title, songs, info: [OBJECTS[o.kind] ?? "Object", ...songs.slice(0, 1).map((x) => [x.title, x.by].filter(Boolean).join(" by ")), songs.length > 1 && `${songs.length} songs`].filter(Boolean).join(" · ") } : { kind: "?", title: "", info: "Couldn't read this file" };
+  known.set(mark(f), got);
+  return got;
+}
+
+/** Ten or so at a time, with a bar when it takes long. */
+async function inPieces(all, label, job) {
+  for (let i = 0; i < all.length; i += 12) {
+    if (all.length > 24) { fb.step = { label: `${label}: ${i} of ${all.length}`, value: i / all.length }; draw(); }
+    await Promise.all(all.slice(i, i + 12).map(job));
+  }
+  fb.step = null;
+}
+
+const shelf = () => SHELVES[fb.shelf];
+const inPalette = () => mk.paint;
+/** What you see now: the folder, the kind and the words that you search for. */
+function matches() {
+  const words = fb.find.toLowerCase(), all = fb.list ?? [];
+  return all.filter((f) => (!fb.folder || folderOf(f) === (fb.folder === "." ? "" : fb.folder)) && (fb.shelf !== "objects" || !fb.kind || known.get(mark(f))?.kind === fb.kind)
+    && (!words || `${f.path} ${known.get(mark(f))?.title ?? ""}`.toLowerCase().includes(words)));
+}
+const onPage = () => matches().slice(fb.page * PER_PAGE, (fb.page + 1) * PER_PAGE);
+
+/** Reads what is still missing for the page that you see. */
+async function fillPage() {
+  if (!(await colorsReady().then(() => true, () => false))) { asking = null; s.note = "Couldn't get the game's colors from GitHub, so there are no pictures for now."; }
+  await inPieces(onPage().filter((f) => { const k = known.get(mark(f)); return !k || (fb.shelf === "objects" && k.drawn !== inPalette()); }), "Reading", async (f) => {
+    if (fb.shelf !== "objects") { known.set(mark(f), await shelf().read(f).catch((e) => ({ about: `⚠ ${e.message}` }))); return; }
+    const k = await meet(f);
+    if (ramp && OBJECTS[k.kind]) { const o = await readObject(f.root, f.path).catch(() => null); k.image = o && await thumb(o, f.root, f.path); k.drawn = inPalette(); }
+  });
+}
+
+async function openShelf() {
+  const { root, types } = shelf();
+  fb.list = (await walk(root, types)).filter((f) => fb.shelf !== "objects" || type(f.path) !== "json" || f.path.endsWith("object.json") || !f.path.includes("/"));
+  // The newest first, but objects by name.
+  fb.list.sort((a, b) => (fb.shelf === "objects" ? a.path.localeCompare(b.path) : b.time - a.time));
+  if (fb.shelf === "objects") { await inPieces(fb.list.filter((f) => !known.has(mark(f))), "Reading your objects", meet); fb.list.sort((a, b) => (known.get(mark(a))?.title || nameOf(a)).localeCompare(known.get(mark(b))?.title || nameOf(b))); }
+  await fillPage();
+}
+
+/** Which of the rare subtabs have something in them. */
+async function findShelves() {
+  fb.have = [];
+  for (const [id, x] of Object.entries(SHELVES)) if (x.rare && (await walk(x.root, x.types)).length) fb.have.push(id);
+}
+
+async function aboutFile(item) {
+  const f = fb.list.find((x) => x.path === item), k = known.get(mark(f)) ?? {}, end = `File: ${f.path}\n${sizeOf(f.size)}, changed on ${when(f.time)}`;
+  if (fb.shelf === "objects") {
+    if (k.kind === "?") return { text: `This file is damaged, or a kind that OpenClient doesn't know.\n${end}`, images: [] };
+    const a = await aboutObject({ path: f.path, kind: k.kind, title: k.title });
+    return { ...a, text: [a.text, ...k.songs.map((x, i) => `Song ${i + 1}: ${[x.title, x.by].filter(Boolean).join(" by ")}`), `${sizeOf(f.size)}, changed on ${when(f.time)}`].join("\n") };
+  }
+  return { text: [k.info, k.about, end].filter(Boolean).join("\n"), images: k.images ?? (k.large ? [{ id: "1", title: k.title || nameOf(f), image: k.large, full: k.large }] : []) };
+}
+
+/** Plays all songs of an object, one after the other. A new click makes the old one stop by itself. */
+async function listen(f, from = 0) {
+  const { songs } = known.get(mark(f)), mine = (fb.playing = { path: f.path, n: from });
+  s.error = "";
+  try {
+    for (; mine.n < songs.length; mine.n++) {
+      draw();
+      if (!(await call("sound.play", { root: f.root, path: f.path, name: songs[mine.n].file })) || fb.playing !== mine) break;
+    }
+  } catch (e) { if (fb.playing === mine) s.error = e.message; }
+  if (fb.playing === mine) { fb.playing = null; draw(); }
+}
+
+function filesTab(status) {
+  if (!fb.can) return [{ type: "text", text: "To look through your files here you first need the newest version of OpenClient." }];
+  const show = Object.entries(SHELVES).filter(([id, x]) => !x.rare || fb.have.includes(id) || id === fb.shelf), all = matches(), last = Math.max(0, Math.ceil(all.length / PER_PAGE) - 1);
+  const blocks = [{ type: "tabs", id: "f:shelf", value: fb.shelf, options: show.map(([id, x]) => ({ id, title: x.title })) }, ...status, ...(fb.step ? [{ type: "progress", ...fb.step }] : [])];
+  if (!fb.list) return [...blocks, { type: "button", id: "f:load", label: `Show ${shelf().title.toLowerCase()}`, main: true }];
+  if (!fb.list.length) return [...blocks, { type: "text", text: `You have no ${shelf().title.toLowerCase()} in OpenRCT2's folder yet.` }, { type: "button", id: "f:load", label: "Look again" }];
+  const folders = new Map(); for (const f of fb.list) folders.set(folderOf(f), (folders.get(folderOf(f)) ?? 0) + 1);
+  if (folders.size > 1) blocks.push({ type: "select", id: "f:folder", label: "Folder", value: fb.folder, options: [{ id: "", title: `All folders (${fb.list.length})` }, ...[...folders].sort().map(([p, n]) => ({ id: p || ".", title: `${p || "Not in a folder"} (${n})` }))] });
+  if (fb.shelf === "objects") {
+    const kinds = new Map(); for (const f of fb.list) { const k = known.get(mark(f))?.kind; if (OBJECTS[k]) kinds.set(k, (kinds.get(k) ?? 0) + 1); }
+    if (kinds.size > 1) blocks.push({ type: "select", id: "f:kind", label: "Kind", value: fb.kind, options: [{ id: "", title: "Everything" }, ...Object.keys(OBJECTS).filter((k) => kinds.has(k)).map((k) => ({ id: k, title: `${OBJECTS[k]} (${kinds.get(k)})` }))] });
+  }
+  blocks.push({ type: "input", id: "f:find", label: "Search", value: fb.find });
+  if (!all.length) blocks.push({ type: "text", text: "Nothing found." });
+  blocks.push({ type: "list", id: "f:file", items: onPage().map((f) => {
+    const k = known.get(mark(f)) ?? {}, now = fb.playing?.path === f.path && fb.shelf === "objects" ? k.songs?.[fb.playing.n] : null, key = `f:file|${f.path}`;
+    return { id: f.path, title: k.title || nameOf(f), subtitle: now ? `♪ Playing: ${now.title}${k.songs.length > 1 ? ` (${fb.playing.n + 1} of ${k.songs.length})` : ""}` : k.info || [folderOf(f), when(f.time)].filter(Boolean).join(" · "),
+      image: k.image ?? null, action: now ? "Stop" : k.songs?.length || shelf().play ? "Play" : "",
+      more: [...(now && fb.playing.n + 1 < k.songs.length ? [{ id: "next", label: "Next song" }] : []), { id: "folder", label: "Folder" }, { id: "delete", label: "Delete" }], open: !!s.open[key], details: s.open[key] };
+  }) });
+  if (last > 0) blocks.push({ type: "text", text: `Page ${fb.page + 1} of ${last + 1}` }, ...(fb.page > 0 ? [{ type: "button", id: "f:prev", label: "Previous page" }] : []), ...(fb.page < last ? [{ type: "button", id: "f:next", label: "Next page" }] : []));
+  blocks.push({ type: "button", id: "f:load", label: "Look again" });
+  return blocks;
+}
+
+/** Something was used on the tab "Your files". */
+async function browse(what, { item, value, action }) {
+  const turn = (page) => { fb.page = page; return work("", fillPage); };
+  if (what === "shelf") { Object.assign(fb, { shelf: value, list: null, folder: "", kind: "", find: "", page: 0 }); return work("Looking...", openShelf); }
+  if (what === "load") return work("Looking...", async () => { await findShelves(); await openShelf(); });
+  if (what === "folder" || what === "kind" || what === "find") { fb[what] = value; return turn(0); }
+  if (what === "next") return turn(fb.page + 1);
+  if (what === "prev") return turn(fb.page - 1);
+  if (what !== "file") return;
+  const f = fb.list.find((x) => x.path === item);
+  if (action === "folder") return work("", () => call("ui.openFolder", { root: f.root, path: f.path }));
+  if (action === "delete") return work("", async () => { if (await call("fs.delete", { root: f.root, paths: [f.path] })) { fb.list = fb.list.filter((x) => x !== f); if (fb.page && !onPage().length) fb.page--; await loadFiles(); await loadOwn(); await fillPage(); } });
+  if (action === "next") return void listen(f, fb.playing.n + 1);
+  if (shelf().play) return work("Starting OpenRCT2...", () => call("process.launch", { args: [`{${f.root}}/${f.path}`] }));
+  if (fb.playing?.path === f.path) { fb.playing = null; draw(); return call("sound.stop"); }
+  listen(f);
+}
+
 // ------------------------------------------------------------------ screen
 
 function draw() {
@@ -823,6 +1115,7 @@ function draw() {
         ...(x.list ? pages("x", x.page, 1, x.more) : []),
         { type: "button", id: "x:site", label: "Open the website" },
       ] },
+      { id: "files", title: "Your files", blocks: filesTab(status) },
       { id: "make", title: "Make your own", blocks: makeTab(status) },
       { id: "mine", title: "My downloads", blocks: [
         ...status,
@@ -844,12 +1137,13 @@ const open = (url) => call("ui.openUrl", { url });
 
 openclient.on("action", async ({ id, item, value, action, open: on }) => {
   if (typeof on === "boolean") return toggle(id, item, on);
-  if (s.busy) return;
+  if (s.busy && !(id === "f:file" && fb.playing)) return;
   const [tab, what] = id.split(":");
   const part = { p: ["plugins", loadPlugins, 0], n: ["ne", loadNe, 1], r: ["rctgo", loadRctgo, 1], x: ["space", loadSpace, 1] }[tab];
   if (id === "r:add") return work("Choose a park file...", async () => { const f = await call("fs.import", { root: "parks", path: "RCTgo", types: PARK_TYPES }); if (f) s.note = `Added ${f.map((x) => x.split("/").pop()).join(", ")}. You find it in OpenRCT2 under Load Game > RCTgo.`; });
   if (id === "r:site") return work("", () => open(`${RCTGO}/downloads/parks/openrct2`));
   if (tab === "m") return make(what, id.split(":").slice(2), { item, value, action });
+  if (tab === "f") return browse(what, { item, value, action });
   if (id === "x:site") return work("", () => open(`${SPACE}/downloads/index.html`));
   if (part && what) {
     const [name, load, first] = part, x = s[name];
@@ -884,11 +1178,12 @@ openclient.on("action", async ({ id, item, value, action, open: on }) => {
 openclient.on("refresh", () => { if (!s.busy) loadFiles().then(draw); });
 work("", async () => { 
   const info = await call("system.info");
-  s.spread = !!info.roots; mk.can = !!info.make; mk.inside = !!info.inside;
+  s.spread = !!info.roots; mk.can = !!info.make; mk.inside = !!info.inside; fb.can = !!info.browse;
   await loadFiles();
   if (!mk.can) return;
   // Songs of something that you never finished.
   const left = (await call("files.list")).filter((f) => f.root === "workshop");
   if (left.length) await remove(left).catch(() => {});
   await loadMaker();
+  if (fb.can) await findShelves();
 });

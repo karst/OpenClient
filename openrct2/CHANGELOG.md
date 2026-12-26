@@ -2,6 +2,8 @@
 
 ## 2026-12-26
 
+- New: *Your files*, a browser with subtabs for objects, saves, scenarios, tracks, plugins, screenshots and more. You see the pictures of objects, and you can listen to ride music. Needs the newest version of OpenClient.
+- Newer .park saves have a screenshot in them: you see it in *Your files*, with the map, the date, the rides and the guests.
 - New: *Show in palette* above the scenery list. See the scenery in the game's own colors, in a palette you made, or in one from the folder you look in.
 - Fixed: parts of .parkobj scenery that you can color showed in the wrong color.
 - When you make a scenery group, you see a picture of every piece of scenery, also from the old .dat files. Press the arrow for all sides, the maker and the file. Pictures from .parkobj files need the newest version of OpenClient.
