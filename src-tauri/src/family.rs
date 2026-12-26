@@ -9,6 +9,8 @@ pub const MARK: &str = "OPENCLIENT_GAME";
 /// A game may open a web page, or ask Steam something. Those aren't the game, so never close or resize them.
 const OTHERS: [&str; 13] = ["chrome", "chromium", "msedge", "firefox", "firefox-bin", "brave", "opera", "vivaldi", "vivaldi-bin", "zen", "steam", "steamwebhelper", "openclient"];
 
+fn other(name: &str) -> bool { let n = name.to_lowercase(); OTHERS.contains(&n.strip_suffix(".exe").unwrap_or(&n)) }
+
 /// `birth` tells two programs apart that got the same number after each other.
 struct Program { id: u32, parent: u32, name: String, birth: u64, marked: bool }
 struct Member { seen: Instant, birth: Option<u64> }
@@ -28,7 +30,7 @@ impl Family {
 
     fn update(&mut self, mut all: Vec<Program>) {
         let me = std::process::id();
-        all.retain(|p| p.id > 4 && p.id != me && (self.has(p.id) || { let n = p.name.to_lowercase(); !OTHERS.contains(&n.strip_suffix(".exe").unwrap_or(&n)) }));
+        all.retain(|p| p.id > 4 && p.id != me);
         let now = Instant::now();
         for p in &all {
             let Some(m) = self.members.get_mut(&p.id) else { continue };
@@ -36,12 +38,26 @@ impl Family {
             *m = Member { seen: now, birth: Some(p.birth) };
         }
         loop {
-            let new: Vec<(u32, u64)> = all.iter().filter(|p| !self.has(p.id) && (p.marked || self.has(p.parent))).map(|p| (p.id, p.birth)).collect();
+            // Did you open a browser yourself? Then what it starts of itself does belong to it: on Windows, Firefox is two programs.
+            let own = |p: &Program| all.iter().any(|q| q.id == p.parent && self.has(q.id) && q.name.eq_ignore_ascii_case(&p.name));
+            let new: Vec<(u32, u64)> = all.iter().filter(|p| !self.has(p.id) && (p.marked || self.has(p.parent)) && (!other(&p.name) || own(p))).map(|p| (p.id, p.birth)).collect();
             if new.is_empty() { break }
             self.members.extend(new.into_iter().map(|(id, b)| (id, Member { seen: now, birth: Some(b) })));
         }
         // Forget a closed program, but not right away: its game may just be starting.
         self.members.retain(|_, m| m.seen.elapsed() < Duration::from_secs(10));
+    }
+
+    /// Asks them to close, so they can save what they need. A program that hangs doesn't listen to this.
+    pub fn ask_to_close(&mut self) {
+        self.look();
+        for id in self.members.iter().filter(|(_, m)| m.birth.is_some()).map(|x| *x.0) {
+            #[cfg(unix)]
+            let _ = std::process::Command::new("kill").args(["-TERM", &id.to_string()]).stderr(std::process::Stdio::null()).status();
+            // Without /F, Windows only closes its windows.
+            #[cfg(windows)]
+            { use std::os::windows::process::CommandExt; let _ = std::process::Command::new("taskkill").args(["/PID", &id.to_string()]).creation_flags(0x0800_0000).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status(); }
+        }
     }
 
     /// Stops all of them, right now. They may start each other again, so it looks a few times. False = something stayed open.
@@ -130,6 +146,14 @@ mod tests {
         assert!(f.has(101) && f.has(104), "the launcher closed, the game is still ours");
         f.update(vec![p(101, 1, "something else", 9)]);
         assert!(!f.has(101), "another program got the same number");
+    }
+
+    #[test]
+    fn a_browser_that_you_opened_yourself() {
+        let mut f = Family::new(100, "");
+        f.update(vec![p(100, 1, "firefox.exe", 1), p(101, 100, "Firefox.exe", 2), p(102, 101, "firefox.exe", 3), p(103, 101, "steam.exe", 4), p(200, 1, "firefox.exe", 5)]);
+        assert!(f.has(101) && f.has(102), "the window is in the second program");
+        assert!(!f.has(103) && !f.has(200), "your normal Firefox stays out of it");
     }
 
     #[cfg(target_os = "linux")]

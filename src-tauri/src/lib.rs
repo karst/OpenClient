@@ -670,8 +670,24 @@ impl Core {
         Some(url)
     }
 
+    /// Closes an app that's still open, nicely if it listens, so it can start again with something else.
+    fn close_first(self: &Arc<Self>, id: &str) -> R<()> {
+        // From before OpenClient itself restarted.
+        if let Some(mut f) = self.left_running(id).filter(|f| f.open()) { f.stop(); }
+        let Some(f) = self.games_open.lock().unwrap().get(id).map(|g| g.0.clone()) else { return Ok(()) };
+        self.log(id, "Closing it first, because only one can be open");
+        let gone = |secs: u64| { let t = Instant::now(); while t.elapsed() < Duration::from_secs(secs) { if !self.running.lock().unwrap().contains(id) { return true } std::thread::sleep(Duration::from_millis(100)); } false };
+        f.lock().unwrap().ask_to_close();
+        if gone(4) { return Ok(()) }
+        if let Some(g) = self.games_open.lock().unwrap().get_mut(id) { g.1 = true; }
+        f.lock().unwrap().stop();
+        if gone(5) { Ok(()) } else { Err("It's still open, and it doesn't close. Use Force close, and try again.".into()) }
+    }
+
     fn launch_now(self: &Arc<Self>, id: &str, extra: &[String], tile: Option<String>) -> R<()> {
         if self.busy.lock().unwrap().contains(id) { return Err("Wait until the update is finished.".into()) }
+        // Its own lock: not two tiles at the same time.
+        if !extra.is_empty() && self.db.get(id).is_ok_and(|b| b.data.alone) { self.close_first(id)?; }
         if !self.running.lock().unwrap().insert(id.into()) {
             if extra.is_empty() { return Err("It's already running.".into()) }
             // A module wants something from an app that's already open. Apps like PrismLauncher pass
@@ -2037,7 +2053,8 @@ async fn google_sign_out(c: St<'_>) -> R<()> {
 }
 
 fn with_fullscreen(d: &model::DataDef, extra: &[String]) -> Vec<String> {
-    let new = d.fullscreen.iter().cloned();
+    // Not twice: Firefox, for example, then forgets what comes after it.
+    let new = d.fullscreen.iter().filter(|x| !x.starts_with('-') || !extra.contains(x)).cloned();
     if d.args_last { extra.iter().cloned().chain(new).collect() } else { new.chain(extra.iter().cloned()).collect() }
 }
 

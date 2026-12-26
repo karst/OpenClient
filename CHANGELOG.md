@@ -3,6 +3,11 @@
 What changed in OpenClient, in plain words. You also see this list in the app: Settings > Changelog.
 Changed something that people notice? Add a line under today's date (year-month-day), one line per change.
 
+## 2026-12-27
+
+- Apps that can only be open once, like the Firefox module: a tile now closes the open one first, and then starts it again with that tile.
+- Windows: *Resume* and *Force close* also work for a browser that you opened from OpenClient.
+
 ## 2026-12-26
 
 - Modules can download from links that only have a number in them. OpenRCT2 uses it for RCTgo.

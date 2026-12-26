@@ -14,7 +14,7 @@ Asked by Karst on 26 December 2026: a module that opens a browser which works co
 - The module (`firefox/` on branch `modules`) puts the extension and `user.js` in a profile of its own (`{data}/profile`). The Firefox that somebody already has never sees them. OpenClient updates this Firefox, so its own updater is off (`distribution/policies.json`, through `data.files`).
 - The extension reads the controller in the page. `page.js` finds what you can choose, `pad.js` does the buttons, the menu and the keyboard, `api/api.js` sends real input.
 - `sites/*.json` describes a website: which links are tiles, where they play, where the info is. People can add their own in `OpenClient/sites`. Without a file, the general controls work.
-- A tile starts `--kiosk moz-extension://<our id>/open.html#<address>|<name>`. From then on there's no address bar, no new empty tab, and no shortcut for it.
+- Firefox always starts with `--kiosk` (once: with a second one it forgets the address after it). A tile adds `moz-extension://<our id>/open.html#url=<address>&name=<name>`. From then on there's no address bar, no new empty tab, and no shortcut for it.
 
 ## Buttons (Karst's choice)
 

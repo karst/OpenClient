@@ -368,6 +368,10 @@
           "type": "object",
           "description": "How to tell the app to keep its files in its own folder. {data} becomes the full path of that folder.",
           "properties": {
+            "alone": {
+              "type": "boolean",
+              "description": "Only one can be open: a tile closes it first, and then starts it again"
+            },
             "files": {
               "type": "object",
               "description": "Small settings files that must be next to the program itself: path -> text",

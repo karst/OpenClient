@@ -304,6 +304,8 @@ pub struct DataDef {
     pub find: Vec<FindDef>,
     /// Small settings files that must be next to the program itself: path -> text.
     pub files: BTreeMap<String, String>,
+    /// Only one can be open. Do you open a tile while it's open? Then close it first, and start it again with that tile.
+    pub alone: bool,
 }
 
 /// The "before" part of openclient-repo.json: where to find this app if it was already on the computer.

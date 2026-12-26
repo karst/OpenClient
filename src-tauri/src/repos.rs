@@ -563,6 +563,28 @@ mod tests {
         println!("{:?}", &crate::runner::find_executables(&to.join("current"), "firefox")[..2]);
     }
 
+    /// Also not a normal test. Does what a module asked for (OPENCLIENT_TEST_CALLS: a list of { method, params }) in the app
+    /// from the test above, and writes down how OpenClient would start it with the options in OPENCLIENT_TEST_ARGS.
+    #[test]
+    #[ignore]
+    fn does_what_a_module_asks() {
+        let var = |n: &str| std::env::var(n).unwrap();
+        let m = parse_manifest(&std::fs::read_to_string(var("OPENCLIENT_TEST_ENTRY")).unwrap()).unwrap();
+        let e = m.entries.into_iter().find(|e| e.module.is_some()).unwrap();
+        let dir = crate::installer::BoxDir(std::path::PathBuf::from(var("OPENCLIENT_TEST_TO")));
+        let module = Module { def: e.module.unwrap(), enabled: true, ..Default::default() };
+        let at = crate::rpc::Place { app: dir.current(), data: Some(dir.data()), ..Default::default() };
+        let calls: Vec<serde_json::Value> = serde_json::from_str(&std::fs::read_to_string(var("OPENCLIENT_TEST_CALLS")).unwrap()).unwrap();
+        for c in calls { crate::rpc::handle(&module, &at, c["method"].as_str().unwrap(), &c["params"]).unwrap_or_else(|e| panic!("{}: {e}", c["method"])); }
+        let program = crate::runner::find_executables(&dir.current(), "firefox")[0].clone();
+        let b = AppBox { data: e.data, installed: Some(Installed { executable: Some(program), ..Default::default() }), settings: BoxSettings { runner: "native".into(), ..Default::default() }, ..Default::default() };
+        let args: Vec<String> = serde_json::from_str(&var("OPENCLIENT_TEST_ARGS")).unwrap();
+        let c = crate::runner::command(&b, &dir.current(), &args).unwrap();
+        let text = |x: &std::ffi::OsStr| x.to_string_lossy().into_owned();
+        let env: std::collections::BTreeMap<_, _> = c.get_envs().map(|(k, v)| (text(k), v.map(text))).collect();
+        std::fs::write(dir.0.join("start.json"), serde_json::json!({ "program": text(c.get_program()), "args": c.get_args().map(text).collect::<Vec<_>>(), "dir": c.get_current_dir(), "env": env }).to_string()).unwrap();
+    }
+
     #[test]
     fn reads_repo_links() {
         for s in ["PrismLauncher/PrismLauncher", "https://github.com/PrismLauncher/PrismLauncher", "github.com/PrismLauncher/PrismLauncher.git",

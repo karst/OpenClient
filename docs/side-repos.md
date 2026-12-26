@@ -47,6 +47,8 @@ Does it take that from an environment variable? Use `"env": { "MY_DATA": "{data}
 
 Without it, OpenClient tries the ways many apps listen to: `XDG_DATA_HOME` and friends on Linux, `APPDATA` and `LOCALAPPDATA` on Windows. The user can switch this off per app, so also list the usual folder after `{data}` in `paths` and `backup`.
 
+Can only one of the app be open, like a browser with its own profile? Then `"alone": true` closes it before a tile starts it again.
+
 Does the app read a settings file that must be next to the program itself? Then `"files": { "settings/policies.json": "{}" }` puts it there before every start. Programs aren't allowed.
 
 Does the app take a file to open, with options only after it? Then add `"args_last": true` to `data`.
