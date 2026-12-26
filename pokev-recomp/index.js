@@ -604,7 +604,7 @@ openclient.on("action", ({ id, item, value, action }) => {
   const [what, name, more] = id.split(":");
   switch (what) {
     case "install": return work("", () => call("ui.install"));
-    case "reload": return work("Looking in Ryubing...", load);
+    case "reload": return work("Looking for a newer save...", async () => { if (!s.info.running) await call("backup.newest").catch(() => {}); await load(); });
     case "setup": return work("Getting everything ready...", async () => { await setUp(name); s.info = await call("system.info"); });
     case "again": return work("Stopping it...", async () => {
       await call("process.stopLeft");
