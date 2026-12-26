@@ -1,7 +1,7 @@
 //! Menu sounds. They play from Rust and not from the web page, because web views often stay
 //! silent until you click with a mouse, and with a controller you never do.
 
-use std::{collections::HashMap, io::Cursor, sync::{mpsc, Arc}, time::Duration};
+use std::{collections::HashMap, io::Cursor, sync::{atomic::{AtomicU64, Ordering}, mpsc, Arc}, time::Duration};
 
 /// The sounds that come with OpenClient. `include_bytes!` puts the files inside the program itself.
 const DEFAULTS: [(&str, &[u8]); 8] = [
@@ -56,6 +56,30 @@ impl Sounds {
     /// `volume` goes from 0 to 100.
     pub fn play(&self, name: &str, custom: &Set, volume: u8) {
         if let Some(b) = pick(name, custom) { let _ = self.0.send((b, f32::from(volume.min(100)) / 100.0)); }
+    }
+}
+
+/// A whole song, like the music of a ride that a module shows. One at a time.
+#[derive(Default)]
+pub struct Music(AtomicU64);
+
+impl Music {
+    pub fn stop(&self) { self.0.fetch_add(1, Ordering::SeqCst); }
+
+    /// Comes back when the song is over (true), or when it was stopped or another one started (false).
+    pub fn play(&self, bytes: Vec<u8>) -> Result<bool, String> {
+        let mine = self.0.fetch_add(1, Ordering::SeqCst) + 1;
+        let song = Cursor::new(bytes);
+        rodio::Decoder::new(song.clone()).map_err(|_| "OpenClient can't play this kind of music.")?;
+        let mut out = rodio::DeviceSinkBuilder::open_default_sink().map_err(|_| "No speakers or headphones found.")?;
+        out.log_on_drop(false);
+        let p = rodio::play(out.mixer(), song).map_err(|_| "OpenClient can't play this kind of music.")?;
+        p.set_volume(0.7);
+        while !p.empty() {
+            if self.0.load(Ordering::SeqCst) != mine { p.stop(); return Ok(false) }
+            std::thread::sleep(Duration::from_millis(60));
+        }
+        Ok(true)
     }
 }
 

@@ -126,6 +126,7 @@ openclient.render({
     { type: "toggle", id: "beta", label: "Beta versions", value: false },
     { type: "progress", label: "Syncing", value: 0.4 },
     { type: "colors", id: "water", label: "Water", items: ["#3f8fcb"] },     // you get "item" (which one) and "value"
+    { type: "tabs", id: "kind", value: "a", options: [{ id: "a", title: "Parks" }] }, // tabs inside a tab
     { type: "button", id: "refresh", label: "Refresh" },
   ] }],
 });
@@ -150,6 +151,9 @@ A module without one, like a tool or a sound set, isn't in the library. Its tabs
 | `fs.download { url, root, path, sha256, sha512, unpack, ref }` | `net:<host>` and `fs:<root>_write` | Saves a file and returns the new paths. The hashes are optional. `replaces` names an older file to delete afterwards. `folder_with: "level.dat"` takes the whole folder with that file out of a zip. With `unpack: ["park"]`, `path` is a folder and only those types come out of the zip |
 | `fs.pack { root, path, files }` | `fs:<root>_write` | Makes one zip, like a `.parkobj`. `files` is a list of `{ name, text }`, `{ name, data }` with base64, or `{ name, root, path }` for a file you may read. Check `system.info` for `make: true` first |
 | `fs.readInside { root, path, name }` | `fs:<root>_read` | A text in a zip, up to 1 MB. With `bytes: true` you get any file as base64, up to 5 MB, if `system.info` has `inside: true` |
+| `fs.readPacked { root, path, how, from, at, length }` | `fs:<root>_read` | A piece of something packed with `gzip` or `zstd` inside a file. `from`: where the packed part starts, `at`: where your piece starts after unpacking. At most 5 MB, as base64. This one, `sound.*` and the `tabs` block need `browse: true` in `system.info` |
+| `sound.play { root, path, name }` | `fs:<root>_read` | Plays an `.ogg`, `.wav` or `.flac`. `name`: a song in a zip. Answers when it's over: `true`, or `false` when it was stopped or another song started. Also stops when a game starts or the user leaves the page |
+| `sound.stop` | | Stops the song |
 | `audio.import { root, path }` | `fs:<root>_write` | Lets the user pick songs, and gives `[{ path, title, size }]`, or `null`. They become `.ogg` files (Vorbis) in the folder `path`, with a progress bar. Without FFmpeg, OpenClient offers to download it. Remove them with `fs.remove` when you're done |
 | `fs.writeText { root, path, text }` | `fs:<root>_write` | Also `fs.writeBytes { data }` with base64 |
 | `fs.readBytes { root, path }` | `fs:<root>_read` | Base64, up to 5 MB. With `offset` and `length` you get a part of a larger file. `fs.readText` takes `tail: 5000` for only the end of a log |

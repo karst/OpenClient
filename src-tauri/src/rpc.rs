@@ -148,6 +148,9 @@ pub enum Reply {
     Value(Value), Spawn(Vec<String>), StopLeft, Script(usize),
     Fetch(String, /** Sent along, as JSON. */ Option<Value>), OpenUrl(String), Files, Download(Download), Import(Import), Remove { root: String, paths: Vec<String> },
     Info, Secrets, BackupItems, /** Get the newest saves of this app, and of the ones it shares a folder with. */ BackupNewest, BackupChoose { item: String, on: bool }, OpenFolder(PathBuf), ImageUrl(String),
+    /// A song to play.
+    Play(Vec<u8>),
+    StopMusic,
     /// Songs that you pick, converted to .ogg.
     Audio { root: String, path: String, again: bool },
     PickFolder { name: String, title: String, /** Where the window opens, if that folder exists. */ start: String },
@@ -409,6 +412,42 @@ pub fn handle(m: &Module, at: &Place, method: &str, params: &Value) -> R<Reply> 
             if d.len() as u64 > most { return Err("That file is too large.".into()) }
             if bytes { json!(STANDARD.encode(d)) } else { json!(String::from_utf8_lossy(&d)) }
         }
+        // A piece of something packed inside a file, like the screenshot in a saved park. We stop unpacking after that piece.
+        "fs.readPacked" => {
+            use std::io::{Read, Seek, SeekFrom};
+            let n = |k: &str| params.get(k).and_then(Value::as_u64).unwrap_or(0);
+            let (skip, length) = (n("at"), n("length"));
+            if skip > 1 << 30 || length > 5 << 20 { return Err("That's too much to unpack.".into()) }
+            let mut f = fs::File::open(readable(m, at, params)?).map_err(|e| e.to_string())?;
+            f.seek(SeekFrom::Start(n("from"))).map_err(|e| e.to_string())?;
+            let mut r: Box<dyn Read> = match arg(params, "how")? {
+                "gzip" => Box::new(flate2::read::GzDecoder::new(std::io::BufReader::new(f))),
+                "zstd" => Box::new(zstd::stream::read::Decoder::new(f).map_err(|e| e.to_string())?),
+                _ => return Err("\"how\" must be gzip or zstd.".into()),
+            };
+            let bad = |_| "This file is damaged.".to_string();
+            std::io::copy(&mut r.by_ref().take(skip), &mut std::io::sink()).map_err(bad)?;
+            let mut d = vec![];
+            r.take(length).read_to_end(&mut d).map_err(bad)?;
+            json!(STANDARD.encode(d))
+        }
+        // `name`: a song in a zip, like the .parkobj files of OpenRCT2.
+        "sound.play" => {
+            use std::io::Read;
+            let p = readable(m, at, params)?;
+            let most = 100u64 << 20;
+            return Ok(Reply::Play(match params.get("name").and_then(Value::as_str) {
+                None => small(&p, most)?,
+                Some(name) => {
+                    let mut zip = zip::ZipArchive::new(fs::File::open(p).map_err(|e| e.to_string())?).map_err(|_| "That isn't a zip.")?;
+                    let mut d = vec![];
+                    zip.by_name(name).map_err(|_| "That song isn't in there.")?.take(most + 1).read_to_end(&mut d).map_err(|e| e.to_string())?;
+                    if d.len() as u64 > most { return Err("That song is too large.".into()) }
+                    d
+                }
+            }));
+        }
+        "sound.stop" => return Ok(Reply::StopMusic),
         "audio.import" => {
             let (root, path) = (arg(params, "root")?, arg(params, "path")?);
             target(m, at, root, path)?;
@@ -714,5 +753,27 @@ mod tests {
         assert!(ask(&m, json!([])).is_err());
         m.def.permissions.retain(|p| p != "fs:data_write");
         assert!(ask(&m, json!([{ "name": "x", "text": "" }])).is_err());
+    }
+
+    #[test]
+    fn unpacks_only_the_piece_you_ask_for() {
+        use std::io::Write;
+        let t = tempfile::tempdir().unwrap();
+        let m = module(t.path().to_str().unwrap(), &["fs:data_read"]);
+        let all: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+        let mut gz = flate2::write::GzEncoder::new(b"HEADER".to_vec(), Default::default());
+        gz.write_all(&all).unwrap();
+        fs::write(t.path().join("a.park"), gz.finish().unwrap()).unwrap();
+        fs::write(t.path().join("b.park"), [b"HEADER".to_vec(), zstd::stream::encode_all(&all[..], 3).unwrap()].concat()).unwrap();
+        let ask = |path: &str, how: &str, at: u64, length: u64| handle(&m, &root(), "fs.readPacked", &json!({ "root": "data", "path": path, "how": how, "from": 6, "at": at, "length": length }));
+        for (p, how) in [("a.park", "gzip"), ("b.park", "zstd")] {
+            assert_eq!(ask(p, how, 150_000, 1000).unwrap(), Reply::Value(json!(STANDARD.encode(&all[150_000..151_000]))));
+        }
+        assert!(ask("a.park", "zstd", 0, 10).is_err());
+        assert!(ask("a.park", "gzip", 0, 50 << 20).is_err());
+        assert!(ask("../a.park", "gzip", 0, 10).is_err());
+        // Songs: straight from a file, but not without permission.
+        assert_eq!(handle(&m, &root(), "sound.play", &json!({ "root": "data", "path": "a.park" })).unwrap(), Reply::Play(fs::read(t.path().join("a.park")).unwrap()));
+        assert!(handle(&module(t.path().to_str().unwrap(), &[]), &root(), "sound.play", &json!({ "root": "data", "path": "a.park" })).is_err());
     }
 }

@@ -126,6 +126,7 @@ struct Core {
     /// Your Google Drive, if you signed in.
     drive: Arc<drive::Drive>,
     sounds: sounds::Sounds,
+    music: Arc<sounds::Music>,
     /// Menu sounds of the module that is chosen in the settings.
     custom_sounds: Mutex<sounds::Set>,
     /// A newer OpenClient, if there is one.
@@ -583,6 +584,7 @@ impl Core {
 
     /// You pressed Launch. Not again until the game is there, or until a minute later.
     fn begin(&self, id: &str, tile: Option<&str>) -> R<()> {
+        self.music.stop(); // not through your game
         {
             let mut s = self.starting.lock().unwrap();
             if !s.insert(id.into()) { return Err("It's already starting. Give it a moment.".into()) }
@@ -1551,6 +1553,9 @@ async fn backup_keys(c: St<'_>, on: bool) -> R<()> {
     c.sync(None).await.map(|_| ())
 }
 
+#[tauri::command]
+fn stop_music(c: St) { c.music.stop(); }
+
 /// Only after you said yes to it.
 #[tauri::command]
 async fn get_ffmpeg(c: St<'_>, id: String) -> R<()> { c.get_ffmpeg(&id).await }
@@ -1560,7 +1565,7 @@ async fn module_rpc(c: St<'_>, id: String, method: String, params: Value) -> R<V
     let b = c.db.get(&id)?;
     let m = b.module.as_ref().ok_or("This box has no module.")?;
     let reply = rpc::handle(m, &c.place(&b), &method, &params)?;
-    if (method.starts_with("fs.") && !["fs.list", "fs.readText", "fs.readBytes", "fs.hash", "fs.size", "fs.readInside"].contains(&method.as_str())) || method == "process.tool" {
+    if (method.starts_with("fs.") && !["fs.list", "fs.readText", "fs.readBytes", "fs.hash", "fs.size", "fs.readInside", "fs.readPacked"].contains(&method.as_str())) || method == "process.tool" {
         c.may_have_changed(&id);
         for n in rpc::partners(&m.def, true) { c.may_have_changed(&format!("{}--{}", b.repo_id, repos::slug(&n))); }
     }
@@ -1568,7 +1573,7 @@ async fn module_rpc(c: St<'_>, id: String, method: String, params: Value) -> R<V
         rpc::Reply::Value(v) => Ok(v),
         rpc::Reply::Fetch(url, body) => c.module_fetch(&b, m, &url, body.as_ref()).await,
         rpc::Reply::ImageUrl(url) => c.module_image(m, &url).await,
-        rpc::Reply::Info => Ok(json!({ "os": OS, "running": c.running.lock().unwrap().contains(&id), "installed": b.installed.is_some(), "installing": b.installed.is_none() && c.busy.lock().unwrap().contains(&id), "backup": c.backup_folder().is_some() && !b.no_backup, "packs": true, "copy": true, "roots": true, "make": true, "inside": true, "progress": true, "osEnv": true, "tools": !m.def.tools.is_empty(), "version": b.installed.as_ref().map(|i| i.version.clone()), "left": c.left_running(&id).map(|f| f.open()), "partners": b.module.iter().flat_map(|m| rpc::partners(&m.def, false)).map(|n| {
+        rpc::Reply::Info => Ok(json!({ "os": OS, "running": c.running.lock().unwrap().contains(&id), "installed": b.installed.is_some(), "installing": b.installed.is_none() && c.busy.lock().unwrap().contains(&id), "backup": c.backup_folder().is_some() && !b.no_backup, "packs": true, "copy": true, "roots": true, "make": true, "inside": true, "browse": true, "progress": true, "osEnv": true, "tools": !m.def.tools.is_empty(), "version": b.installed.as_ref().map(|i| i.version.clone()), "left": c.left_running(&id).map(|f| f.open()), "partners": b.module.iter().flat_map(|m| rpc::partners(&m.def, false)).map(|n| {
             let o = c.db.get(&format!("{}--{}", b.repo_id, repos::slug(&n))).ok();
             let running = o.as_ref().is_some_and(|o| c.running.lock().unwrap().contains(&o.id));
             let save = o.as_ref().and_then(|o| c.db.setting(&format!("latest_save:{}", o.id))).and_then(|s| serde_json::from_str::<Value>(&s).ok());
@@ -1619,6 +1624,11 @@ async fn module_rpc(c: St<'_>, id: String, method: String, params: Value) -> R<V
         rpc::Reply::BackupChoose { item, on } => choose_item(&c, &id, item, on).map(|_| json!(true)),
         rpc::Reply::OpenFolder(p) => open_url(&p.to_string_lossy()).map(|_| json!(true)),
         rpc::Reply::Download(d) => c.module_download(&b, m, d).await,
+        rpc::Reply::Play(bytes) => {
+            let music = c.music.clone();
+            tokio::task::spawn_blocking(move || music.play(bytes)).await.map_err(|e| e.to_string())?.map(Value::Bool)
+        }
+        rpc::Reply::StopMusic => { c.music.stop(); Ok(json!(true)) }
         rpc::Reply::Audio { root, path, again } => c.audio_import(&b, m, root, path, again).await,
         rpc::Reply::Import(i) => c.module_import(&b, m, i).await,
         rpc::Reply::Files => Ok(c.module_files(&b, m)),
@@ -2162,7 +2172,7 @@ pub fn run() {
             let core = Arc::new(Core {
                 drive: Arc::new(drive::Drive::new(http.clone(), &data)), http,
                 app: h.clone(), db, device,
-                sounds: sounds::Sounds::start(), custom_sounds: Default::default(), app_update: Default::default(), syncing: Default::default(), sync_step: Mutex::new(json!(false)), quit_after: Default::default(), full: Default::default(), ends: Default::default(), touched: Default::default(), jobs: Default::default(), titles: Default::default(), discord: discord::Discord::start(), friends_see: Default::default(),
+                sounds: sounds::Sounds::start(), music: Default::default(), custom_sounds: Default::default(), app_update: Default::default(), syncing: Default::default(), sync_step: Mutex::new(json!(false)), quit_after: Default::default(), full: Default::default(), ends: Default::default(), touched: Default::default(), jobs: Default::default(), titles: Default::default(), discord: discord::Discord::start(), friends_see: Default::default(),
                 data, usual, keys: Default::default(), module_keys: Default::default(), old: Default::default(), copying: Default::default(), copy_turn: Default::default(), changes: Default::default(), busy: Default::default(), running: Default::default(), starting: Default::default(), games_open: Default::default(),
                 offers: Default::default(), checking: Default::default(), wake: Default::default(),
             });
@@ -2254,7 +2264,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_state, battery, screen_keyboard, edit_box, own_layout, open_layout, steam_has, add_to_steam, set_check_on_start, set_key, preview_repo, search_sites, open_search, open_page, add_repo, remove_repo, pick_module, unpick_module, check_updates,
             install_box, update_all, rollback_box, uninstall_box, launch_box, resume_box, force_close, folders, open_folder, own_add, own_locate, program_info, program_folder, program_keep, program_save, program_get, choose_file, launch_options,
-            art_auto, art_search, art_images, art_set, module_enable, module_rpc, get_ffmpeg, run_script,
+            art_auto, art_search, art_images, art_set, module_enable, module_rpc, get_ffmpeg, stop_music, run_script,
             set_develop, before_look, before_scan, before_later, before_rules, before_move, before_settings, before_redo, before_reset, missing_home, missing_home_solve, move_home, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, cloud_want, cloud_game, cloud_games_folder, backup_set, backup_scan, backup_now, backup_forget_lost, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,
             play_sound, set_sound, remove_shortcut, set_test_builds, set_in_steam, set_steam_layer, set_steam_names, set_discord, trust_box, module_delete, set_module_key, agree_own_games, app_check, app_update
         ])

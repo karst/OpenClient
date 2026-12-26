@@ -21,6 +21,10 @@ test("only real colors, and only base64 for pictures that a module made", () => 
   if (i.type !== "images") throw new Error("no images");
   expect(i.items.map((x) => x.image)).toEqual([{ data: "AAE=" }, null]);
 });
+test("tabs inside a tab", () => {
+  const [t] = cleanUi({ tabs: [{ id: "t", title: "T", blocks: [{ type: "tabs", id: "x", value: "a", options: [{ id: "a", title: "A" }, 3] }, { type: "tabs" }] }] }).tabs[0].blocks;
+  expect(t).toEqual({ type: "tabs", id: "x", value: "a", options: [{ id: "a", title: "A" }] });
+});
 test("survives nonsense", () => {
   for (const x of [null, 1, "x", [], { tabs: "x", actions: {} }]) expect(cleanUi(x)).toEqual({ badge: "", title: "", actions: [], tabs: [], tiles: {} });
 });

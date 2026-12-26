@@ -33,6 +33,14 @@ Karst asked for this on 26 December 2026, for the OpenRCT2 module. The choices b
 - Objects that borrow pictures from the original game's files (`$RCT2:`, `$G1`, `$CSG`) show only their name.
 - The game's colors come from OpenRCT2's objects on GitHub once, and are kept in `OpenClient/colors.json`.
 
+## Your files (asked by Karst the same evening)
+
+- Subtabs: objects, saves, scenarios, tracks, plugins and screenshots always; landscapes, heightmaps, themes, title sequences, asset packs and replays only when there are any. Chat logs, crash reports and network keys stay out.
+- A `.park` keeps its preview in part 0x39: a screenshot of 250 by 200 and a map. The rest is packed as one piece (gzip, or zstd in newer versions), so the app unpacks only up to that part (`fs.readPacked`).
+- Music plays from Rust and not from the page, like the menu sounds. It stops when you leave the page or start a game.
+- 40 files per page. The names of objects are all read first, so search and *Kind* work on everything.
+- `.sv6`, `.sv4` and `.td4` only show their file name and date; `.sc6` also its name and story.
+
 ## Not done
 
 - Exporting a palette to `.bmp`, a priority or version number for objects, and editing an object that you made before (making it again with the same name replaces it).

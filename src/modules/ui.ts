@@ -16,6 +16,8 @@ export type Block =
   | { type: "secret"; id: string }
   /** Colors in a row, like a palette. Choose one to change it. */
   | { type: "colors"; id: string; label: string; items: string[] }
+  /** Tabs inside a tab. You choose one, and the module draws what goes with it. */
+  | { type: "tabs"; id: string; value: string; options: { id: string; title: string }[] }
   | { type: "input"; id: string; label: string; value: string }
   | { type: "select"; id: string; label: string; value: string; options: { id: string; title: string }[] };
 /** A picture in one of the module's folders, on a site it may use, or a PNG that it made itself (base64). */
@@ -62,6 +64,7 @@ function block(b: Record<string, unknown>): Block | null {
     } : null;
     case "input": return id ? { type: "input", id, label, value: text(b.value) } : null;
     case "select": return id ? { type: "select", id, label, value: text(b.value, 500), options: list(b.options, 4000).map((o) => ({ id: text(o.id, 500), title: text(o.title) })) } : null;
+    case "tabs": return id ? { type: "tabs", id, value: text(b.value, 500), options: list(b.options, 20).map((o) => ({ id: text(o.id, 500), title: text(o.title, 40) })) } : null;
     case "images": return id ? { type: "images", id, items: shots(b.items, 200) } : null;
     case "editor": return id ? { type: "editor", id, label, value: text(b.value, 100_000), save: text(b.save, 30) } : null;
     case "tiles": return id ? { type: "tiles", id, columns: Math.min(12, Math.max(0, Math.round(Number(b.columns)) || 0)), items: list(b.items, 100).map((x) => ({ id: text(x.id), title: text(x.title), subtitle: text(x.subtitle), badge: text(x.badge, 4), bad: x.bad === true, on: x.on === true, image: picture(x.image) })) } : null;

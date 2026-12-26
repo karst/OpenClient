@@ -53,6 +53,7 @@ export function BoxModal({ box, start, onClose }: { box: Box; start: string; onC
   const here = tabs.some((t) => t[0] === tab) ? tab : tabs[0][0]; // a module tab can disappear
   useEffect(() => { if (tile) tell(owner, "open", { tile }); }, [owner, tile, !!moduleUi[owner]]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (show && show.box === owner && show.tile === (tile ?? "")) { setTab(`m:${show.tab}`); set({ show: null }); } }, [show, owner, tile]);
+  useEffect(() => () => { void api.stopMusic(); }, []); // a song of a module stops when you leave the page
   const seen = useRef(here);
   useEffect(() => {
     if (seen.current !== here) document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();

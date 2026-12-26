@@ -172,6 +172,11 @@ export function Blocks({ box, tile, blocks }: { box: string; tile?: string; bloc
             </div>
           );
           case "numbers": return <Numbers key={id} label={b.label} min={b.min} max={b.max} items={b.items} onSave={(value) => act(b.id, { value })} />;
+          case "tabs": return (
+            <div key={id} role="tablist" className="my-2 flex flex-wrap gap-1">
+              {b.options.map((o) => <button key={o.id} data-f type="button" role="tab" aria-selected={o.id === b.value} onClick={() => act(b.id, { value: o.id })} className={`rounded-full px-3.5 py-1.5 text-sm font-bold ${o.id === b.value ? "bg-ink text-bg" : "text-dim focus:text-ink"}`}>{o.title}</button>)}
+            </div>
+          );
           case "colors": return <Colors key={id} label={b.label} items={b.items} onSave={(item, value) => act(b.id, { item, value })} />;
           case "log": return <Log key={id} text={b.text} />;
           case "secret": return <Secret key={id} box={box} name={b.id} />;

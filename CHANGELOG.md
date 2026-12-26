@@ -5,6 +5,7 @@ Changed something that people notice? Add a line under today's date (year-month-
 
 ## 2026-12-26
 
+- Modules can play music, and have tabs inside a tab. OpenRCT2 uses it for its new file browser.
 - Modules can show pictures from inside a packed file. OpenRCT2 uses it for scenery.
 - Modules can turn your own music into the right kind of file, with a progress bar. If the program FFmpeg isn't there, OpenClient offers to download it.
 - Modules can make files for a game, and show colors that you can change. OpenRCT2 uses it for ride music, scenery groups and palettes.
