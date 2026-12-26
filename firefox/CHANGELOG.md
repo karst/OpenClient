@@ -1,5 +1,13 @@
 # Firefox module
 
+## 2026-12-27
+
+- Fixed: a tile now opens its website, also when OpenClient runs full screen from Steam. It showed the start page instead.
+- Firefox always opens on the whole screen, with our own start page.
+- Steam Deck: Steam's overlay no longer loads into Firefox. It can freeze Firefox, which then shows only white.
+- Steam Deck: letters no longer come twice when you type with Steam's keyboard.
+- Did Firefox crash? Then you go straight back to OpenClient, without a window that a controller can't close.
+
 ## 2026-12-26
 
 - New: Firefox that you can use completely with a controller. The D-pad jumps between everything you can choose, the left stick moves a cursor, the right stick scrolls, and a keyboard shows when you choose a text box.

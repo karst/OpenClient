@@ -1507,13 +1507,22 @@
       "data": {
         "args": [
           "--wait-for-browser",
+          "--kiosk",
           "--profile",
           "{data}/profile"
         ],
-        "fullscreen": [
-          "--kiosk"
-        ],
         "through_steam": true,
+        "alone": true,
+        "no_steam_layer": true,
+        "env": {
+          "MOZ_CRASHREPORTER_NO_REPORT": "1"
+        },
+        "os_env": {
+          "linux": {
+            "LD_PRELOAD": "",
+            "GTK_IM_MODULE": "gtk-im-context-simple"
+          }
+        },
         "files": {
           "distribution/policies.json": "{\"policies\": {\"DisableAppUpdate\": true, \"DisableTelemetry\": true, \"DisableFirefoxStudies\": true, \"DisableProfileImport\": true, \"DontCheckDefaultBrowser\": true, \"NoDefaultBookmarks\": true, \"SkipTermsOfUse\": true, \"OverrideFirstRunPage\": \"\", \"OverridePostUpdatePage\": \"\", \"EncryptedMediaExtensions\": {\"Enabled\": true}}}"
         }

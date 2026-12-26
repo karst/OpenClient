@@ -6,7 +6,7 @@
 // How it works:
 //   1. Firefox gets its own folder ("profile"), so the Firefox that you already have never sees any of this.
 //   2. In there we put the extension, and a file with settings (user.js). See prepare().
-//   3. A tile starts Firefox with "--kiosk", which hides everything around the page, and with the address of the website.
+//   3. Firefox always starts with "--kiosk", which hides everything around the page. A tile adds the address of the website.
 
 const ID = "controls@openclient";
 /** Firefox normally makes up this number. We choose it, so a tile knows the address of our own page. */
@@ -29,7 +29,7 @@ const SETTINGS = {
   "datareporting.policy.dataSubmissionEnabled": false, "datareporting.healthreport.uploadEnabled": false, "app.normandy.enabled": false,
   // After "Force close" there's no page that asks what to do with the old tabs.
   "browser.sessionstore.resume_from_crash": false, "toolkit.startup.max_resumed_crashes": -1,
-  "browser.startup.page": 1, "browser.startup.homepage": `${OURS}/start.html`, "browser.toolbars.bookmarks.visibility": "never",
+  "browser.startup.page": 1, "browser.startup.homepage": `${OURS}/start.html`, "browser.startup.couldRestoreSession.count": -1, "browser.toolbars.bookmarks.visibility": "never",
 };
 
 const IDEAS = [
@@ -61,8 +61,10 @@ function address(text, own = false) {
   if (!/^https?:$/.test(u.protocol) || /\s/.test(text)) throw new Error(`"${text}" isn't an address of a website.`);
   return u.href;
 }
-/** What a tile gives to Firefox. */
-const options = (x) => ["--kiosk", `${OURS}/open.html#${encodeURIComponent(x.url)}|${encodeURIComponent(x.title)}`];
+/** What a tile gives to Firefox. "--kiosk" isn't in here, but in openclient-repo.json: twice in one command, and Firefox forgets the address. */
+const options = (x) => [`${OURS}/open.html#${new URLSearchParams({ url: x.url, name: x.title })}`];
+/** Firefox itself, with our start page. We name that page, because on a first start Firefox shows its own one otherwise. */
+const BROWSER = [`${OURS}/start.html`];
 
 // ------------------------------------------------------------------ getting Firefox ready
 
@@ -111,7 +113,13 @@ async function load() {
   let list = []; try { list = JSON.parse(text ?? "[]"); } catch { throw new Error("The list with your websites is damaged. It's websites.json in the folder OpenClient, on the Folders tab."); }
   s.mine = (Array.isArray(list) ? list : []).filter((x) => x && typeof x.id === "string" && typeof x.title === "string" && /^https?:\/\//.test(x.url ?? ""));
   s.pinned = new Set(s.mine.length ? await call("library.pins", { ids: s.mine.map((x) => x.id) }) : []);
+  // Tiles from the first version of this module open in another way, so make them again once.
+  if (s.pinned.size && (await read("OpenClient/tiles.txt")) !== TILES) {
+    for (const x of s.mine) if (s.pinned.has(x.id)) await pin(x);
+    await write("OpenClient/tiles.txt", TILES);
+  }
 }
+const TILES = "2";
 const save = () => write("OpenClient/websites.json", JSON.stringify(s.mine, null, 2));
 const pin = (x) => call("library.pin", { id: x.id, title: x.title, subtitle: host(x.url), args: options(x), artwork: x.title });
 
@@ -175,7 +183,7 @@ openclient.on("action", ({ id, item, value, action }) => {
   switch (id) {
     case "install": return work("", () => call("ui.install"));
     // The Launch button of OpenClient, see "launch" in openclient-repo.json.
-    case "play": return work("Opening Firefox...", async () => { await load(); await prepare(); await call("process.launch", { args: [] }); });
+    case "play": return work("Opening Firefox...", async () => { await load(); await prepare(); await call("process.launch", { args: BROWSER }); });
     case "mine":
       if (action === "remove") return work("", async () => { await call("library.unpin", { id: item }).catch(() => {}); s.mine = s.mine.filter((x) => x.id !== item); await save(); await prepare(); });
       if (typeof value === "boolean") return work("", async () => { if (value) await pin(mine); else await call("library.unpin", { id: item }); value ? s.pinned.add(item) : s.pinned.delete(item); });
