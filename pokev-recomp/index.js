@@ -14,13 +14,13 @@
 const call = openclient.call;
 const LOCAL = "OpenClient/local.json", INI = "larecomp.ini";
 const GAMES = [
-  { id: "0100a3d008c5c000", name: "Pokémon Scarlet", word: /scarlet/i, save: "save/scarlet/save_0", off: "mods_violet_off" },
-  { id: "01008f6008c5e000", name: "Pokémon Violet", word: /violet/i, save: "save/save_0", off: "mods_scarlet_off" },
+  { id: "0100a3d008c5c000", name: "Pokémon Scarlet", word: /scarlet/i, slot: "scarlet", root: "save/scarlet", save: "save/scarlet/save_0", off: "mods_violet_off" },
+  { id: "01008f6008c5e000", name: "Pokémon Violet", word: /violet/i, slot: "violet", root: "save", save: "save/save_0", off: "mods_scarlet_off" },
 ];
 const FILE = /\.(nsp|xci)$/i;
 
 /** Everything the screen depends on. Change it, then call draw(). */
-const s = { busy: "", error: "", note: "", info: {}, local: {}, ini: "", ready: false, found: [], both: [], mods: [], failed: "" };
+const s = { busy: "", error: "", note: "", info: {}, local: {}, ini: "", ready: false, found: [], both: [], mods: [], failed: "", saves: {}, backups: [], edits: new Map(), open: null, team: null };
 
 // ------------------------------------------------------------------ helpers
 
@@ -62,17 +62,41 @@ async function look(root, path) {
 
 // ------------------------------------------------------------------ settings, in larecomp.ini: one "name=value" per line
 
-const getIni = (key) => s.ini.match(new RegExp(`^${key}=(.*)$`, "m"))?.[1].trim();
+// PokeV-Recomp itself writes "name = value", with spaces.
+const getIni = (key) => [...s.ini.matchAll(new RegExp(`^${key}[ \\t]*=(.*)$`, "gm"))].at(-1)?.[1].trim();
 function setIni(key, value) {
-  const line = `${key}=${value}`, old = new RegExp(`^${key}=.*$`, "m");
+  const line = `${key} = ${value}`, old = new RegExp(`^${key}[ \\t]*=.*$`, "gm");
   s.ini = old.test(s.ini) ? s.ini.replace(old, () => line) : `${s.ini}${s.ini && !s.ini.endsWith("\n") ? "\n" : ""}${line}\n`;
 }
 const names = (key) => (getIni(key) ?? "").split("|").filter(Boolean);
 const switchName = (key, name, on) => setIni(key, [...new Set(names(key).filter((n) => n !== name).concat(on ? [name] : []))].join("|"));
+const onOff = [["0", "Off"], ["1", "On"]], levels = (n, first = 1) => Array.from({ length: n }, (_, i) => [String(i + first), i ? `Level ${i + first}` : first ? "Normal" : "Off"]), auto = [["auto", "Automatic"], ["on", "On"], ["off", "Off"]];
+const steps = (all, end = "") => all.map((n) => [String(n), `${n}${end}`]), detail = steps([1, 2, 3, 4, 6, 8, 12, 16], "x").map(([v, t]) => [v, v === "1" ? "Normal" : t]);
+/** Heading, and below it: name in larecomp.ini, name on the screen, choices. The first choice also counts when it isn't in the file. */
 const SETTINGS = [
-  ["fps60", "Frames per second", [["0", "30, like on the Switch"], ["1", "60"]]],
-  ["resolution", "Resolution", [["auto", "Let PokeV-Recomp choose"], ["50%", "50%, the fastest"], ["75%", "75%"], ["1x", "100%"], ["1.5x", "150%"], ["2x", "200%"]]],
-  ["fullscreen", "Window", [["1", "Full screen"], ["0", "In a window"]]],
+  ["Picture", [
+    ["resolution", "Resolution", [["auto", "Let PokeV-Recomp choose"], ["25%", "25%"], ["50%", "50%"], ["75%", "75%"], ["1x", "100%"], ["1.5x", "150%"], ["2x", "200%"], ["3x", "300%"], ["4x", "400%"], ["match", "Same as your screen"], ["dynamic", "Changes while you play"]]],
+    ["fps60", "Frames per second", [["0", "30, like on the Switch"], ["1", "60"]]], ["fps60_lock", "Keep a steady frame rate", [["1", "On"], ["0", "Off"]]],
+    ["fullscreen", "Window", [["0", "In a window"], ["1", "Full screen"]]], ["aspect", "Shape of the picture", [["original", "16:9, like on the Switch"], ["unlocked", "Fill your screen"]]],
+    ["present_mode", "Vertical sync", [["mailbox", "Fast"], ["fifo", "Strict"]]], ["operation_mode", "Play as", [["auto", "Automatic"], ["docked", "In the dock (sharper)"], ["handheld", "In your hands (faster)"]]],
+    ["upscaler", "Make it sharper by scaling", [["auto", "Automatic"], ["bilinear", "Simple"], ["xess", "XeSS"]]], ["temporal_aa", "Smooth edges over time", [["game", "Like the game"], ["fsr2", "FSR 2"], ["dlaa", "DLAA (NVIDIA RTX)"]]],
+    ["antialias", "Smooth edges", [["off", "Off"], ["smaa", "SMAA"]]], ["sharpening", "Sharpening", [["auto", "Automatic"], ["off", "Off"], ["low", "Low"], ["medium", "Medium"], ["high", "High"]]],
+    ["dynamic_res", "The game's own changing resolution", [["off", "Off"], ["game", "On"]]], ["hdr", "HDR", onOff], ["show_fps", "Show the frame rate", onOff]]],
+  ["Graphics", [
+    ["aniso16", "Sharper ground in the distance", onOff], ["tex_hd", "HD textures, if you made them", [["1", "On"], ["0", "Off"]]], ["shadow_resolution", "Shadow detail", levels(4)], ["shadow_sharpness", "Shadow sharpness", levels(4)],
+    ["ambient_occlusion", "Soft shadows in corners", levels(4, 0)], ["indirect_light", "Reflected light", levels(4, 0)], ["water_reflections", "Reflections in water", onOff], ["water_depth", "Deeper looking water", onOff], ["water_caustics", "Light patterns under water", onOff], ["water_vivid", "Brighter water", onOff],
+    ["bloom", "Glow around lights", steps([100, 0, 25, 50, 75, 150, 200], "%")], ["blur_removal", "Take away blur", onOff]]],
+  ["The world", [
+    ["world_detail", "Detail in the distance", detail], ["pokemon_detail", "Pokémon in the distance", detail], ["npc_detail", "People in the distance", detail], ["anim_distance", "Smooth movement of Pokémon in the distance", detail], ["people_anim_distance", "Smooth movement of people in the distance", detail]]],
+  ["Sound", [["volume", "Volume", steps([100, 0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 125, 150, 200], "%").map(([v, t]) => [(v / 100).toFixed(2), t])], ["reverb", "Echo", [["1", "On"], ["0", "Off"]]], ["movie_audio", "Sound in films", [["1", "On"], ["0", "Off"]]]]],
+  ["Controls", [
+    ["prompts", "Buttons on the screen", [["auto", "Automatic"], ["nintendo", "Nintendo"], ["xbox", "Xbox"], ["playstation", "PlayStation"], ["steamdeck", "Steam Deck"], ["keyboard", "Keyboard"]]], ["rumble", "Rumble", [["1", "On"], ["0", "Off"]]], ["rumble_strength", "Rumble strength", steps([100, 25, 50, 75], "%")],
+    ["stick_deadzone", "Dead zone of the sticks", steps([15, 0, 5, 10, 20, 25, 30, 40], "%")], ["dpad_move", "Walk with the D-pad", onOff], ["move_360", "Walk in every direction", onOff], ["battle_abxy_position", "Choose attacks by the place of A, B, X and Y", onOff],
+    ["mouse_camera", "Mouse turns the camera", [["captured", "Always"], ["hold", "While you hold a button"], ["off", "Never"]]], ["mouse_sens", "Mouse speed", steps([1, 0.25, 0.5, 0.75, 1.5, 2, 3], "x").map(([v, t]) => [Number(v).toFixed(2), t])], ["background_input", "Controller also works when another window is in front", [["1", "On"], ["0", "Off"]]],
+    ["ff_speed", "Speed of fast forward", [["2", "Level 3"], ["0", "Level 1"], ["1", "Level 2"], ["3", "Level 4"]]], ["ff_pad_toggle", "Fast forward with a controller", [["1", "Press once"], ["0", "Hold"]]]]],
+  ["Game", [
+    ["language", "Language", [["auto", "Automatic"], ["en-US", "English"], ["fr", "French"], ["de", "German"], ["es", "Spanish"], ["it", "Italian"], ["ja", "Japanese"], ["ko", "Korean"], ["zh-Hans", "Chinese (Simplified)"], ["zh-Hant", "Chinese (Traditional)"]]], ["units", "Sizes in the Pokédex", [["auto", "Automatic"], ["metric", "Metres and kilograms"], ["imperial", "Feet and pounds"]]]]],
+  ["When the picture is wrong", [["gpu_overlap", "Overlap"], ["gpu_dynamic_vertex", "Dynamic vertex"], ["gpu_straight_shaders", "Straight shaders"], ["gpu_robust_access", "Robust access"], ["gpu_texture_prefetch", "Load textures early"], ["gpu_prepare_shaders", "Prepare shaders"]].map((x) => [...x, auto])],
 ];
 
 // ------------------------------------------------------------------ finding everything in Ryubing
@@ -172,6 +196,183 @@ async function choose(id, which) {
   s.note = "Done. The other save is kept too, in save-backups in OpenClient's folder.";
 }
 
+// ------------------------------------------------------------------ your save: the team, the editor and the cheats
+//
+// PokeV-Recomp comes with a helper that uses PKHeX, the well-known save editor. We ask that one, so nothing here has to
+// know how a save works. It checks everything before it writes. It makes no backup, so we always do that first.
+
+const mine = () => GAMES.filter((g) => s.saves?.[g.id]);
+const current = () => mine().find((g) => g.id === s.pick) ?? mine().find((g) => g.id === s.local.game) ?? mine()[0];
+const savePath = (g) => `{user}/${g.save}/main`;
+async function helper(tool, args) {
+  const r = await call("process.tool", { tool, args }), said = `${r.out}\n${r.err}`;
+  if (tool === "cheats") { if (r.code) throw new Error(sentence(said.match(/^error: (.*)$/m)?.[1])); return r.out; }
+  const j = parse(r.out.trim().split("\n").at(-1) ?? "");
+  if (!j?.ok) throw new Error(sentence(j?.error ?? said.trim().split("\n").at(-1)));
+  return j;
+}
+const sentence = (t) => { const x = (t ?? "").trim().replace(/^edit \d+: /, "") || "The save helper of PokeV-Recomp didn't answer"; return x[0].toUpperCase() + x.slice(1) + (/[.!?]$/.test(x) ? "" : "."); };
+const idOf = (x) => (x && typeof x === "object" ? x.id : x);
+const keyOf = (p) => `${p.box}:${p.slot}`;
+
+/** The team and the boxes. Only again when the save changed. */
+async function loadTeam() {
+  const g = current();
+  if (!g || !s.info.tools || s.info.running) return;
+  const print = `${g.id}|${s.saves[g.id]}`;
+  if (s.team?.print === print || s.asking === print) return;
+  s.asking = print; s.teamError = "";
+  try {
+    if (!s.icons) {
+      const names = new Set((await list("user", "cache/party_icons")).map((f) => f.name)), map = new Map();
+      for (const l of (await read("user", "cache/party_icons/species_map.txt")).split("\n")) { const [a, b, c, d, e] = l.trim().split(/\s+/); if (d) map.set(`${a}:${b}`, [c, d, e ?? 0]); }
+      if (names.size) s.icons = { names, map };
+    }
+    const r = await helper("pokemon", ["--save", savePath(g), "--game", g.slot, "--list"]);
+    if (s.edits.size && s.team && s.team.print !== print) { s.edits.clear(); s.open = null; s.note = "Your save changed in the meantime, so the changes that you hadn't saved are gone."; }
+    s.team = { ...r, print, game: g.id };
+  } catch (e) { s.team = null; s.teamError = e.message === "untrusted" ? "Start PokeV-Recomp once with Launch. After that your team is here." : e.message; }
+  if (s.asking === print) s.asking = "";
+  draw();
+}
+function icon(p) {
+  if (!s.icons || p.egg) return null;
+  const two = (n) => String(n).padStart(2, "0"), at = s.icons.map.get(`${p.species}:${p.form}`) ?? s.icons.map.get(`${p.species}:0`);
+  if (!at) return null;
+  const name = (shiny) => `pm${String(at[0]).padStart(4, "0")}_${two(at[1])}_${two(at[2])}_00_${shiny}.png`, is = [p.shiny ? 1 : 0, 0].map(name).find((n) => s.icons.names.has(n));
+  return is ? { root: "user", path: `cache/party_icons/${is}` } : null;
+}
+/** How it looks with your changes that aren't saved yet. */
+const seen = (p) => s.edits.get(keyOf(p))?.now ?? p;
+const tile = (p) => { const n = seen(p); return { id: keyOf(p), title: n.nickname || n.name, subtitle: n.egg ? "Egg" : `Lv. ${n.level}${s.edits.has(keyOf(p)) ? ", changed" : ""}`, badge: n.shiny ? "✨" : "", bad: n.legal === false, on: s.open === keyOf(p), image: icon(n) }; };
+const party = () => (s.team?.pokemon ?? []).filter((p) => p.box === -1).sort((a, b) => a.slot - b.slot);
+
+const two = (n) => String(n).padStart(2, "0");
+/** The same kind of name as PokeV-Recomp gives its backups, so both can put them back. */
+async function backup(g) {
+  const d = new Date(), base = `backup-${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}`, there = new Set((await list("user", g.root)).map((f) => f.name));
+  let name = base;
+  for (let i = 2; there.has(name); i++) name = `${base}-${i}`;
+  await call("fs.copy", { root: "user", path: g.save, to: { root: "user", path: `${g.root}/${name}` }, keep: false, title: "your save" });
+}
+/** Before anything changes your save. */
+async function safe() {
+  closed();
+  const g = current();
+  if (!g) throw new Error("There's no save yet. Play the game first, and save.");
+  if (s.both.length) throw new Error("First choose which of your two saves you want to keep, on the first tab.");
+  await backup(g);
+  return g;
+}
+async function backups(g) {
+  return (await list("user", g.root)).filter((f) => f.dir && /^backup-\d{8}-\d{6}/.test(f.name)).map((f) => { const m = f.name.match(/^backup-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)/).slice(1).map(Number); return { name: f.name, time: new Date(m[0], m[1] - 1, m[2], m[3], m[4], m[5]).getTime() / 1000 }; }).sort((a, b) => b.time - a.time || (a.name < b.name ? 1 : -1));
+}
+
+// ---- the editor
+
+async function check() {
+  if (!s.edits.size) return;
+  await call("fs.writeText", { root: "user", path: "OpenClient/edits.json", text: JSON.stringify({ edits: [...s.edits.values()].map(({ box, slot, fingerprint, set }) => ({ box, slot, fingerprint, set })) }) });
+  const g = current(), r = await helper("pokemon", ["--save", savePath(g), "--game", g.slot, "--check", "{user}/OpenClient/edits.json"]);
+  for (const p of r.pokemon ?? []) { const e = s.edits.get(keyOf(p)); if (e) e.now = p; }
+}
+async function change(what) {
+  const p = s.team.pokemon.find((x) => keyOf(x) === s.open), old = s.edits.get(s.open);
+  if (!p) return;
+  s.edits.set(s.open, { box: p.box, slot: p.slot, fingerprint: p.fingerprint, now: old?.now ?? p, set: { ...old?.set, ...what } });
+  try { await check(); } catch (e) { if (old) s.edits.set(s.open, old); else s.edits.delete(s.open); throw e; }
+}
+async function saveEdits() {
+  closed();
+  await check(); // the file can still have a change in it that was refused
+  const g = await safe(), n = s.edits.size;
+  await helper("pokemon", ["--save", savePath(g), "--game", g.slot, "--apply", "{user}/OpenClient/edits.json"]);
+  s.edits.clear(); s.team = null;
+  await load();
+  s.note = `Saved ${n === 1 ? "your change" : `${n} Pokémon`}. A backup of how it was is on the Saves tab.`;
+}
+const STAT = ["Atk", "Def", "Spe", "SpA", "SpD"], SIX = ["HP", "Atk", "Def", "SpA", "SpD", "Spe"];
+const nature = (n) => { const up = Math.floor(n.id / 5), down = n.id % 5; return { id: String(n.id), title: up === down ? n.name : `${n.name} (+${STAT[up]}, -${STAT[down]})` }; };
+const choices = (all) => (all ?? []).map((x) => ({ id: String(x.id), title: x.name }));
+const pick = (id, label, value, options) => ({ type: "select", id: `edit:${id}`, label, value: String(value ?? ""), options });
+
+function editor(p) {
+  const n = seen(p), c = s.catalog, out = [B("close", "Back to all Pokémon")];
+  if (s.edits.size) out.push(B("savemons", "Save", { main: true }), B("undo", "Undo this one"));
+  out.push({ type: "heading", text: `${n.nickname || n.name}${n.shiny ? " ✨" : ""}` }, { type: "tiles", id: "none", columns: 0, items: [tile(p)] }, T([n.name, `Lv. ${n.level}`, n.trainer && `Trainer: ${n.trainer}`].filter(Boolean).join(" · ")));
+  out.push(T(n.legal === false ? `Not legal: ${(n.issues ?? []).join("\n")}\nThis says that you can't get it like this in the normal game. That also happens with Pokémon that you caught with a mod. In your own game it works fine.` : "Legal: you could get it like this in the normal game."));
+  if (n.egg) return [...out, T("An egg can't be changed.")];
+  if (n.locked) return [...out, T("This one is in a team for an online competition, so it can't be changed.")];
+  if (!c) return [...out, T("Getting the lists...")];
+  const nat = c.natures.map(nature), moves = new Map(c.moves.map((m) => [m.id, m])), can = new Set((n.legalMoves ?? []).map(idOf)), now = [0, 1, 2, 3].map((i) => idOf(n.moves?.[i]) || 0);
+  const moveList = [{ id: "0", title: "None" }, ...c.moves.filter((m) => m.id && (s.allMoves || can.has(m.id) || now.includes(m.id))).map((m) => ({ id: String(m.id), title: [m.name, typeName(m.type), m.pp && `${m.pp} PP`].filter(Boolean).join(" · ") }))];
+  const abilities = (n.abilities ?? []).map((a, i) => ({ id: String(i), title: `${(typeof a === "object" ? a.name : null) ?? c.abilities.find((x) => x.id === idOf(a))?.name ?? idOf(a)}${i === 2 ? " (hidden)" : ""}` }));
+  out.push({ type: "input", id: "edit:nickname", label: "Name", value: n.nickname || n.name }, { type: "numbers", id: "edit:level", label: "Level", min: 1, max: 100, items: [{ label: "", value: n.level }] },
+    { type: "toggle", id: "edit:shiny", label: "Shiny", value: !!n.shiny }, pick("nature", "Nature", n.nature, nat), pick("statNature", "Nature for the numbers (mint)", n.statNature, nat), pick("abilitySlot", "Ability", n.abilitySlot, abilities),
+    pick("heldItem", "Holds", n.heldItem ?? 0, [{ id: "0", title: "Nothing" }, ...choices(c.items).filter((x) => x.id !== "0")]));
+  if (n.teraEditable !== false) out.push(pick("teraType", "Tera Type", idOf(n.teraType), choices(c.types)));
+  out.push(pick("ball", "Ball", n.ball, choices(c.balls)), { type: "heading", text: "Moves" }, ...now.map((m, i) => pick(`move${i}`, `Move ${i + 1}`, m, moveList)), { type: "toggle", id: "allmoves", label: "Also show moves that it can't learn", value: !!s.allMoves },
+    { type: "heading", text: "Numbers" }, { type: "numbers", id: "edit:ivs", label: "IVs (0 to 31)", min: 0, max: 31, items: SIX.map((label, i) => ({ label, value: n.ivs?.[i] ?? 0 })) }, B("maxiv", "All IVs to 31"),
+    { type: "numbers", id: "edit:evs", label: "EVs (0 to 252)", min: 0, max: 252, items: SIX.map((label, i) => ({ label, value: n.evs?.[i] ?? 0 })) }, T(`${(n.evs ?? []).reduce((a, b) => a + b, 0)} of 510 EVs used.${n.stats ? ` Stats: ${SIX.map((x, i) => `${x} ${n.stats[i]}`).join(", ")}.` : ""}`), B("clearev", "All EVs to 0"));
+  if (s.edits.size) out.push(B("savemons", "Save", { main: true }));
+  return out;
+}
+const typeName = (t) => (typeof t === "string" ? t : s.catalog?.types.find((x) => x.id === t)?.name ?? "");
+async function editField(name, value) {
+  const p = s.team.pokemon.find((x) => keyOf(x) === s.open), n = seen(p), move = name.match(/^move(\d)$/)?.[1];
+  if (move) {
+    const all = [0, 1, 2, 3].map((i) => idOf(n.moves?.[i]) || 0); all[move] = Number(value);
+    const left = all.filter(Boolean);
+    if (new Set(left).size !== left.length) throw new Error("It already knows that move.");
+    if (!left.length) throw new Error("It needs at least one move.");
+    return change({ moves: [...left, 0, 0, 0, 0].slice(0, 4) });
+  }
+  if (name === "ivs" || name === "evs") return change({ [name]: String(value).split(",").map(Number) });
+  return change({ [name]: name === "nickname" ? String(value).trim() : name === "shiny" ? value === true : Number(value) });
+}
+function pokemonTab(g) {
+  if (s.teamError) return [T(s.teamError)];
+  if (!s.team) return [T("Reading your save...")];
+  const p = s.open && s.team.pokemon.find((x) => keyOf(x) === s.open);
+  if (p) return editor(p);
+  const box = s.box ?? 0, per = s.team.slotsPerBox || 30, inBox = new Map(s.team.pokemon.filter((x) => x.box === box).map((x) => [x.slot, x])), count = (b) => s.team.pokemon.filter((x) => x.box === b).length;
+  const place = (x) => (x ? tile(x) : {});
+  return [...gameChoice(g), ...(s.edits.size ? [B("savemons", "Save", { main: true }), B("undoall", "Undo all changes")] : []), { type: "heading", text: "Your team" }, { type: "tiles", id: "mon", columns: 6, items: Array.from({ length: 6 }, (_, i) => place(party().find((x) => x.slot === i))) },
+    { type: "heading", text: "Boxes" }, { type: "select", id: "box", label: "Box", value: String(box), options: Array.from({ length: s.team.boxes || 32 }, (_, i) => ({ id: String(i), title: `${s.team.boxNames?.[i] || `Box ${i + 1}`} (${count(i)})` })) },
+    { type: "tiles", id: "mon", columns: 6, items: Array.from({ length: per }, (_, i) => place(inBox.get(i))) }, T("Choose a Pokémon to change it. A red dot means that you couldn't get it like that in the normal game.")];
+}
+const gameChoice = (g) => (mine().length > 1 ? [{ type: "select", id: "game", label: "Game", value: g.id, options: mine().map((x) => ({ id: x.id, title: x.name })) }] : []);
+
+// ---- cheats
+
+const CHEATS = [
+  ["Items", [["master_ball", "Master Balls"], ["gold_bottle_cap", "Gold Bottle Caps", "For Hyper Training"], ["ability_capsule", "Ability Capsules"], ["ability_patch", "Ability Patches"]]],
+  ["Training", [["rare_candy", "Rare Candies"], ["exp_candy_xs", "Exp. Candies XS"], ["exp_candy_s", "Exp. Candies S"], ["exp_candy_m", "Exp. Candies M"], ["exp_candy_l", "Exp. Candies L"], ["exp_candy_xl", "Exp. Candies XL"]]],
+  ["TMs", [["all_tms", "All TMs", "At least this many of each"]]],
+];
+async function cheat(args, note) {
+  const g = await safe();
+  await helper("cheats", ["--save", savePath(g), "--game", g.slot, ...args]);
+  s.charm = null; s.team = null;
+  await load();
+  s.note = note;
+}
+async function loadCharm() {
+  const g = current(), print = g && `${g.id}|${s.saves[g.id]}`;
+  if (!g || !s.info.tools || s.info.running || s.charm?.print === print) return;
+  const out = await helper("cheats", ["--save", savePath(g), "--game", g.slot, "--query", "shiny_charm"]).catch(() => "");
+  s.charm = { print, known: /owned=/.test(out), on: /owned=1/.test(out), off: /can_remove=1/.test(out) };
+  draw();
+}
+function cheatsTab(g) {
+  const rate = getIni("sv_shiny_rate") ?? "64", rates = ["2048", "1024", "512", "256", "128", "64"];
+  return [...gameChoice(g), T("These change your save. OpenClient makes a backup first, which you can put back on the Saves tab. The number is how many you'll have, not how many you get extra."),
+    ...CHEATS.flatMap(([title, all]) => [{ type: "heading", text: title }, { type: "list", id: "cheat", items: all.map(([id, title, subtitle]) => ({ id, title, subtitle, more: ["10", "99", "999"].map((n) => ({ id: n, label: n })) })) }]),
+    { type: "heading", text: "Shiny Pokémon" }, ...(s.charm?.known ? [{ type: "toggle", id: "charm", label: "Shiny Charm", value: s.charm.on }] : []), ...(s.charm?.on && !s.charm.off ? [T("Your Pokédex is complete, so the Shiny Charm stays.")] : []),
+    ...(s.ini ? [{ type: "toggle", id: "ini:sv_higher_shiny_rate", label: "More shiny Pokémon", value: getIni("sv_higher_shiny_rate") === "1" }, { type: "select", id: "set:sv_shiny_rate", label: "How often", value: rate, options: [...rates, ...(rates.includes(rate) ? [] : [rate])].map((r) => ({ id: r, title: `1 in ${r}` })) },
+      { type: "toggle", id: "ini:sv_tera_raid_shiny", label: "Shiny Pokémon in Tera Raids", value: getIni("sv_tera_raid_shiny") === "1" }, { type: "heading", text: "Other" }, { type: "toggle", id: "ini:sv_iv_judge", label: "See the IVs in your boxes from the start", value: getIni("sv_iv_judge") === "1" }, T("These four don't change your save. They count from the next time that you start the game.")] : [])];
+}
+
 // ------------------------------------------------------------------ setting up
 
 /** How much is in a mod: "2035:699806749". Quick, also for a big one. */
@@ -225,8 +426,13 @@ async function play() {
   if (s.info.running) return;
   if (s.ready && !s.both.length) {
     s.busy = "Looking for new mods..."; draw();
-    for (const g of s.found) if (!s.local.game || s.local.game === g.id) await bringMods(g);
-    return void await call("process.launch", { args: [] });
+    const g = s.found.find((x) => !s.local.game || s.local.game === x.id);
+    for (const x of s.found) if (!s.local.game || s.local.game === x.id) await bringMods(x);
+    // A new version of PokeV-Recomp makes some parts of your game again. What didn't change stays.
+    if (g?.update && s.info.version && s.local.version && s.local.version !== s.info.version) { await setUp(g.id); s.info = await call("system.info"); return; }
+    s.local.playing = true; await saveLocal();
+    // Straight into the game. Does a mod need something first? Then PokeV-Recomp opens its own screen by itself.
+    return void await call("process.launch", { args: ["--play", ...(s.local.game ? ["--game-slot", GAMES.find((x) => x.id === s.local.game).slot] : [])] });
   }
   await show();
   // Two games? Then you choose. Is something missing? Then the screen says what.
@@ -284,7 +490,8 @@ async function finish() {
   const g = GAMES.find((x) => x.id === s.local.making), e = s.info.ended;
   delete s.local.making;
   if (e && !e.code && !e.signal && s.info.progress) s.ready = true; // it says so itself
-  if (s.ready && !e?.code && !e?.signal) { s.failed = ""; s.local.game = g?.id; s.note = `${g?.name} is ready. Press Play.`; }
+  if (s.ready && !e?.code && s.info.version) s.local.version = s.info.version;
+  if (s.ready && !e?.code && !e?.signal) { s.failed = ""; s.local.game = g?.id; s.note = `${g?.name} is ready. Press Launch.`; }
   else {
     const said = (e?.last?.length ? e.last : await ownLog(e)).filter((l) => l.trim()).slice(-14).join("\n");
     // OpenClient forgets how an app ended when it's closed itself. And only build 74 and newer pass on what the app wrote.
@@ -317,6 +524,13 @@ async function load() {
   else if (!s.ready && !s.info.running && !s.failed && await background()) { s.failed = "busy"; follow(); }
   await findAll();
   await settle();
+  s.saves = {};
+  for (const g of GAMES) { const at = await look("user", g.save); if (at.main) s.saves[g.id] = at.print; }
+  s.backups = current() ? await backups(current()) : [];
+  if (s.ready && s.info.version && !s.local.version) { s.local.version = s.info.version; await saveLocal(); }
+  // It stopped right after it started? Then its own screen can tell more.
+  s.quick = !!s.local.playing && !s.info.running && !!s.info.ended?.code && s.info.ended.secs < 20 && s.info.ended.how !== "stopped";
+  loadTeam().then(loadCharm);
 }
 
 // ------------------------------------------------------------------ the screen
@@ -354,27 +568,39 @@ function draw() {
     if (s.failed === "busy") home.push({ type: "heading", text: "Still making your game..." }, T("PokeV-Recomp is still busy in the background, from before OpenClient restarted. That's fine. Leave your computer on and awake, and this page says when it's ready."),
       ...(s.far?.share != null ? [{ type: "progress", label: `${s.far.what} · ${Math.floor(s.far.share * 100)}%`, value: s.far.share }] : [T("It hasn't said how far it is for a while. Does this stay for more than half an hour? Then restart your computer and press Launch. It goes on where it was.")]), ...(s.info.left ? [B("again", "Stop it and start again"), T("Is it stuck? The parts that are done stay, so it goes on where it was.")] : []));
     else if (s.failed) home.push({ type: "heading", text: s.failed === "cut" ? "Not finished yet" : s.failed === "keys" ? "Almost there" : "That didn't work" }, T(WHY[s.failed]), ...(s.failed === "keys" && s.found[0] ? [B("where", "Open the folder with my game")] : []), ...(s.why ? [{ type: "log", text: s.why }] : []));
-    if (s.ready && s.info.installed) home.push(B("play", "Play"), T("This opens PokeV-Recomp, just like Launch. Press PLAY there. After an update, or with a new mod, it first gets things ready."));
+    if (s.quick) home.push({ type: "heading", text: "The game stopped right away" }, T("Open PokeV-Recomp's own menu once. It says what's wrong, or gets things ready."), B("menu", "Open its own menu"));
+    if (s.team && party().length) home.push({ type: "tiles", id: "mon", columns: 6, items: Array.from({ length: 6 }, (_, i) => { const p = party().find((x) => x.slot === i); return p ? { ...tile(p), on: false } : {}; }) });
+    if (s.ready && s.info.installed) home.push(B("play", "Play", { main: true }));
+    if (s.ready && !s.info.tools) home.push(T("Update OpenClient to see your team, saves, cheats and the Pokémon editor here."));
     if (!s.both.length) for (const g of s.latest ?? []) home.push(T(saveLine(g)));
     for (const g of s.both) home.push({ type: "heading", text: `Two different saves of ${g.name}` }, T(`PokeV-Recomp: ${date(g.here)}. Ryubing: ${date(g.there)}. Which one do you want to use in both?`), B(`use:${g.id}:here`, "The one from PokeV-Recomp"), B(`use:${g.id}:there`, "The one from Ryubing"));
     if (!ryu?.here) home.push(T("This module gets everything from Ryubing. First turn on the Ryubing module, and choose your game folder there."));
     else {
       if (!s.found.length) home.push(T("There's no Pokémon Scarlet or Violet in your game folders of Ryubing. Choose the right folder in the Ryubing module."));
-      for (const g of s.found) home.push(...gameBlocks(g));
+      if (!s.ready || s.failed) for (const g of s.found) home.push(...gameBlocks(g));
       if (s.found.length && !s.ready && !s.failed) home.push(T("Use the button here, or Launch above. The button \"Set up the game\" in PokeV-Recomp itself doesn't know your files from Ryubing."), T(KEYS));
       home.push(T("Ryubing and PokeV-Recomp use the same save, and it goes in your backup once, with Ryubing."));
     }
     home.push(B("reload", "Look again"));
-    if (s.ini) tabs.push({ id: "picture", title: "Picture", blocks: [T("These are for this computer only. Press F1 in the game for all settings."), ...SETTINGS.map(([key, label, all]) => {
-      const now = getIni(key) ?? all[0][0];
-      return { type: "select", id: `set:${key}`, label, value: now, options: [...all, ...(all.some(([v]) => v === now) ? [] : [[now, now]])].map(([id, title]) => ({ id, title })) };
-    })] });
+    const g = current();
+    if (g && s.info.tools) {
+      tabs.push({ id: "saves", title: "Saves", blocks: [...gameChoice(g), ...(s.latest ?? []).filter((x) => x.id === g.id).map((x) => T(saveLine(x))), B("backup", "Make a backup now"), B("savefolder", "Open the folder"), { type: "heading", text: "Backups" },
+        ...(s.backups.length ? [{ type: "list", id: "old", items: s.backups.map((x) => ({ id: x.name, title: date(x.time), subtitle: x.name, more: [{ id: "back", label: "Put back", confirm: "Your save of now becomes a backup first, so you can always go back. This save then also goes to Ryubing and your other computers." }, { id: "delete", label: "Delete" }] })) }] : [T("None yet. OpenClient makes one by itself before a cheat or a changed Pokémon.")])] },
+        { id: "pokemon", title: "Pokémon", blocks: pokemonTab(g) }, { id: "cheats", title: "Cheats", blocks: cheatsTab(g) });
+    }
+    if (s.ini) tabs.push({ id: "settings", title: "Game settings", blocks: [T("These are for this computer only, and count from the next time that you start the game. In the game, F1 or Minus and Plus together opens all settings, also for the buttons."), ...SETTINGS.flatMap(([title, all]) => [{ type: "heading", text: title }, ...all.map(([key, label, options]) => {
+      const now = getIni(key) ?? options[0][0];
+      return { type: "select", id: `set:${key}`, label, value: now, options: [...options, ...(options.some(([v]) => v === now) ? [] : [[now, now]])].map(([id, title]) => ({ id, title })) };
+    })])] });
+    if (s.ready) tabs.push({ id: "files", title: "Files", blocks: [...s.found.flatMap(gameBlocks), B("folder", "Open PokeV-Recomp's folder"), { type: "heading", text: "Only in PokeV-Recomp's own menu" }, T("Making HD textures, bringing in a save or fonts from your own Switch, and choosing your own buttons before you play."), B("menu", "Open its own menu")] });
     if (s.mods.length) tabs.push({ id: "mods", title: "Mods", blocks: [{ type: "list", id: "mod", items: s.mods.map((m) => ({ id: m, title: m, on: !names("mods_off").includes(m), onLabel: "On" })) }, T(COMPASS)] });
   }
+  // What happened also shows on the other tabs.
+  for (const t of tabs.slice(1)) t.blocks.unshift(...[s.error, s.note, s.busy].filter(Boolean).map(T));
   openclient.render({ tabs });
 }
 
-openclient.on("action", ({ id, item, value }) => {
+openclient.on("action", ({ id, item, value, action }) => {
   const [what, name, more] = id.split(":");
   switch (what) {
     case "install": return work("", () => call("ui.install"));
@@ -389,6 +615,33 @@ openclient.on("action", ({ id, item, value }) => {
     });
     case "where": return work("", async () => { const [, root, path] = s.found[0].game.match(/^\{(\w+)\}\/(.*)$/); await call("ui.openFolder", { root, path }); });
     case "play": return work("Getting everything ready...", play);
+    case "menu": return work("Opening its own menu...", async () => { closed(); s.local.playing = false; await saveLocal(); await call("process.launch", { args: [] }); });
+    case "folder": return work("", () => call("ui.openFolder", { root: "user", path: "" }));
+    case "savefolder": return work("", () => call("ui.openFolder", { root: "user", path: current().root }));
+    case "game": return work("Reading your save...", async () => { s.pick = value; s.open = null; s.edits.clear(); s.team = null; s.charm = null; await load(); });
+    case "backup": return work("Making a backup...", async () => { closed(); await backup(current()); s.backups = await backups(current()); s.note = "Done. Your backup is in the list."; });
+    case "old": return action === "back" ? work("Putting your save back...", async () => {
+      const g = await safe();
+      await call("fs.copy", { root: "user", path: `${g.root}/${item}`, to: { root: "user", path: g.save }, keep: false, fresh: true, title: "your save" });
+      s.edits.clear(); s.open = null; s.team = null; s.charm = null; await load(); s.note = "Your save is back. The one from before is in the list too.";
+    }) : work("", async () => { closed(); await call("fs.delete", { root: "user", paths: [`${current().root}/${item}`] }); s.backups = await backups(current()); });
+    case "mon": return work("", async () => {
+      s.open = item; await call("ui.show", { tab: "pokemon" });
+      if (!s.catalog) { draw(); s.catalog = await helper("pokemon", ["--catalog"]); }
+    });
+    case "none": return;
+    case "box": s.box = Number(value); return draw();
+    case "close": s.open = null; return draw();
+    case "allmoves": s.allMoves = value; return draw();
+    case "edit": return work("Checking...", () => editField(name, value));
+    case "maxiv": return work("Checking...", () => change({ ivs: [31, 31, 31, 31, 31, 31] }));
+    case "clearev": return work("Checking...", () => change({ evs: [0, 0, 0, 0, 0, 0] }));
+    case "undo": return work("", async () => { s.edits.delete(s.open); await check(); });
+    case "undoall": s.edits.clear(); return draw();
+    case "savemons": return work("Saving...", saveEdits);
+    case "cheat": return work("Changing your save...", () => cheat(["--apply", `${item}:${action}`], `Done: ${action} ${CHEATS.flatMap((c) => c[1]).find((c) => c[0] === item)[1]}.`));
+    case "charm": return work("Changing your save...", () => cheat(value ? ["--apply", "shiny_charm"] : ["--remove", "shiny_charm"], value ? "You have the Shiny Charm now." : "The Shiny Charm is gone."));
+    case "ini": return work("", async () => { closed(); s.ini = await read("user", INI); setIni(name, value ? "1" : "0"); await write(INI, s.ini); });
     case "use": return work("Copying your save...", () => choose(name, more));
     case "set": return work("", async () => { closed(); s.ini = await read("user", INI); setIni(name, value); await write(INI, s.ini); });
     case "mod": return work("", async () => { closed(); s.ini = await read("user", INI); switchName("mods_off", item, !value); await write(INI, s.ini); });

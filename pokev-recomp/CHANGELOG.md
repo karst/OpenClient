@@ -2,6 +2,10 @@
 
 ## 2026-12-26
 
+- Launch starts the game right away, without PokeV-Recomp's own menu. Only when a mod still needs something, that menu opens by itself.
+- Your team, as sprites from your own game.
+- New tabs: Saves (backups, and putting one back), Pokémon (change your team and boxes), Cheats, Game settings and Files. These need build 82 or newer.
+- Fixed: the settings for the picture didn't always show and keep what you chose.
 - Shows when your latest save was made, and on which computer.
 - Gets your newest save from your other computers when you press Launch. This needs build 81 or newer.
 

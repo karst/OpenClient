@@ -1166,8 +1166,21 @@
           {"title": "Logs", "root": "user", "path": "logs"}
         ],
         "launch": "play",
+        "tools": {
+          "pokemon": {
+            "title": "See and change the Pokémon in your save",
+            "args": ["--pokemon"],
+            "paths": { "windows": "zaimport/zaimport.exe", "linux": "usr/bin/zaimport/zaimport" }
+          },
+          "cheats": {
+            "title": "Add items to your save",
+            "args": ["--cheat"],
+            "paths": { "windows": "zaimport/zaimport.exe", "linux": "usr/bin/zaimport/zaimport" }
+          }
+        },
         "permissions": [
           "process:spawn",
+          "fs:user_delete",
           "fs:user_read",
           "fs:user_write",
           "fs:shared_read",
