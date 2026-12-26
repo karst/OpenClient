@@ -2,6 +2,8 @@
 
 ## 2026-12-26
 
+- New: a tab to make your own ride music. Choose MP3, FLAC, WAV or other files, and OpenClient converts them with FFmpeg. It shows how far it is, and offers to download FFmpeg if you don't have it.
+- New: make your own scenery groups from the scenery that you installed, and palettes with an example in one of your own screenshots. What you make is in your backup.
 - New: an RCTSpace tab with the downloads of RCT*Mart, like UCES. Scenery, scenarios, tracks and parks each go to the right folder of OpenRCT2. Needs the newest version of OpenClient.
 - Parks show a small picture. Press the arrow next to one for its description, banner and screenshots, for New Element, RCTgo and RCTSpace.
 

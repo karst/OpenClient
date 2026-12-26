@@ -254,7 +254,7 @@
       "author": "karst",
       "summary": "Plugins, parks and scenery for RollerCoaster Tycoon 2",
       "changelog": "openrct2/CHANGELOG.md",
-      "description": "RollerCoaster Tycoon 2, open source. Find plugins, parks from New Element and RCTgo, and scenery, scenarios and tracks from RCTSpace. You need the original game's files.",
+      "description": "RollerCoaster Tycoon 2, open source. Find plugins, parks from New Element and RCTgo, and scenery, scenarios and tracks from RCTSpace. Make your own ride music, scenery groups and palettes. You need the original game's files.",
       "steamgriddb": {
         "game_name": "OpenRCT2"
       },
@@ -351,6 +351,7 @@
           "landscape/**",
           "scenario/**",
           "heightmap/**",
+          "object/Own/**",
           "screenshot/**",
           "plugin/**",
           "plugin.store.json"
@@ -388,6 +389,10 @@
           "fs:parks_write",
           "fs:objects_read",
           "fs:objects_write",
+          "fs:objects_delete",
+          "fs:workshop_read",
+          "fs:workshop_write",
+          "fs:screenshots_read",
           "fs:scenarios_read",
           "fs:scenarios_write",
           "fs:tracks_read",
@@ -404,7 +409,8 @@
           "net:thumb.rctgo.com",
           "net:img.rctgo.com",
           "net:screenshots.nedesigns.com",
-          "net:rctmart.rctspace.com"
+          "net:rctmart.rctspace.com",
+          "net:raw.githubusercontent.com"
         ],
         "paths": {
           "plugins": {
@@ -475,6 +481,34 @@
             "macos": [
               "{data}/track",
               "~/Library/Application Support/OpenRCT2/track"
+            ]
+          },
+          "workshop": {
+            "windows": [
+              "{data}/OpenClient",
+              "{documents}/OpenRCT2/OpenClient"
+            ],
+            "linux": [
+              "{data}/OpenClient",
+              "~/.config/OpenRCT2/OpenClient"
+            ],
+            "macos": [
+              "{data}/OpenClient",
+              "~/Library/Application Support/OpenRCT2/OpenClient"
+            ]
+          },
+          "screenshots": {
+            "windows": [
+              "{data}/screenshot",
+              "{documents}/OpenRCT2/screenshot"
+            ],
+            "linux": [
+              "{data}/screenshot",
+              "~/.config/OpenRCT2/screenshot"
+            ],
+            "macos": [
+              "{data}/screenshot",
+              "~/Library/Application Support/OpenRCT2/screenshot"
             ]
           }
         }

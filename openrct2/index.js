@@ -7,6 +7,9 @@
 //   rctspace.com         RCTSpace keeps the downloads of RCT*Mart: scenery, scenarios, tracks and parks from the 2000s.
 //                        Its site is plain pages with a table on them, so we read those tables.
 //
+// You can also make your own ride music, scenery groups and palettes, like on goes.rctspace.com. That happens on this
+// computer: nothing is sent to a site.
+//
 // We only load a page when you ask for it, one at a time.
 
 const PLUGINS = "https://openrct2plugins.org", NE = "https://api.nedesigns.com", RCTGO = "https://rctgo.com", SPACE = "https://rctmart.rctspace.com";
@@ -42,7 +45,7 @@ async function work(text, job) {
 const page = async (url) => new DOMParser().parseFromString(await call("net.fetch", { url }), "text/html");
 const text = (el) => el?.textContent.replace(/\s+/g, " ").trim() ?? "";
 const safeName = (n) => n.replace(/[\\/:*?"<>|]/g, "_").replace(/[. ]+$/, "").slice(0, 80) || "park";
-const loadFiles = async () => { s.files = await call("files.list"); };
+const loadFiles = async () => { s.files = (await call("files.list")).filter((f) => f.root !== "workshop"); };
 
 const pic = (url) => (/^https:/.test(url ?? "") ? { url } : null);
 /** Descriptions can have HTML in them. This keeps only the words. */
@@ -221,6 +224,340 @@ async function updatePlugins() {
   s.note = done.length ? `Updated: ${done.join(", ")}` : "All plugins are up to date.";
 }
 
+// ------------------------------------------------------------------ make your own
+//
+// An object for OpenRCT2 is a zip with the name .parkobj. In it is object.json, which says what it is, and the pictures
+// or music that go with it. Ours go in object/Own, and those are in your backup.
+
+const OWN = "Own", DEFAULT_WATER = "https://raw.githubusercontent.com/OpenRCT2/objects/master/objects/rct2/water/rct2.water.wtrcyan.json";
+const LANGUAGES = Object.entries({
+  "ar-EG": "Arabic (Egypt)", "ca-ES": "Catalan", "da-DK": "Danish", "nl-NL": "Dutch", "en-US": "English (US)", "eo-ZZ": "Esperanto", "fi-FI": "Finnish", "fr-FR": "French", "de-DE": "German", "hu-HU": "Hungarian",
+  "it-IT": "Italian", "ja-JP": "Japanese", "ko-KR": "Korean", "nb-NO": "Norwegian (Bokmål)", "pt-BR": "Portuguese (Brazil)", "ru-RU": "Russian", "zh-CN": "Simplified Chinese", "es-ES": "Spanish", "sv-SE": "Swedish", "zh-TW": "Traditional Chinese", "tr-TR": "Turkish",
+}).map(([id, title]) => ({ id, title }));
+const KINDS = { music: { title: "Ride music", id: "music" }, group: { title: "Scenery group", id: "scenery_group" }, palette: { title: "Palette", id: "water" } };
+/** The kinds of scenery that can be in a group. The number is the one in old .dat files, with where its name starts. */
+const SCENERY = { scenery_small: "Small scenery", scenery_large: "Large scenery", scenery_wall: "Wall", footpath_banner: "Banner", footpath_item: "Path item" };
+const DAT = { 1: ["scenery_small", 28], 2: ["scenery_large", 22], 3: ["scenery_wall", 14], 4: ["footpath_banner", 12], 6: ["footpath_item", 14], 9: ["water", 16] };
+/** The palettes in a water object, with the number of their first color and what we call them. */
+const PALETTES = { general: 10, "waves-0": 16, "waves-1": 32, "waves-2": 48, "sparkles-0": 80, "sparkles-1": 96, "sparkles-2": 112 };
+
+const fresh = () => ({ name: "", names: {}, lang: "nl-NL", picture: null, tracks: [], merry: false, folder: "", inFolder: [], find: "", entries: [], colors: null, ducks: true, row: "all", shot: "", shotBytes: null });
+s.make = { can: false, what: "music", by: "", folders: [], shots: [], own: [], step: null, ...fresh() };
+const mk = s.make;
+
+const slug = (t) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40);
+const toBytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+/** In pieces, because a function can't take a million values at once. */
+const toBase64 = (b) => { let t = ""; for (let i = 0; i < b.length; i += 32768) t += String.fromCharCode(...b.subarray(i, i + 32768)); return btoa(t); };
+const readBytes = async (root, path) => toBytes(await call("fs.readBytes", { root, path }));
+const type = (name) => name.split(".").pop().toLowerCase();
+
+/** Unpacks an object from the original game (.dat): 16 bytes about the file, 1 for how it's packed, 4 for the length. */
+function openDat(b) {
+  const len = new DataView(b.buffer, b.byteOffset).getUint32(17, true), src = b.subarray(21, 21 + len), how = b[16];
+  const bad = () => { throw new Error("This .dat file is damaged."); };
+  if (how === 0) return src;
+  if (how === 3) return src.map((x, i) => { const n = (1 + 2 * i) % 8; return ((x >> n) | (x << (8 - n))) & 255; });
+  if (how > 3) bad();
+  let out = [];
+  for (let i = 0; i < src.length; i++) {
+    if (src[i] & 128) { const n = 257 - src[i], x = src[++i]; for (let j = 0; j < n; j++) out.push(x); }
+    else { const n = src[i] + 1; for (let j = 0; j < n; j++) out.push(src[++i]); }
+  }
+  if (how === 1) return Uint8Array.from(out);
+  const from = out; out = [];
+  for (let i = 0; i < from.length; i++) {
+    if (from[i] === 255) { out.push(from[++i]); continue; }
+    const at = out.length - 32 + (from[i] >> 3), n = (from[i] & 7) + 1;
+    if (at < 0) bad();
+    for (let j = 0; j < n; j++) out.push(out[at + j]);
+  }
+  return Uint8Array.from(out);
+}
+
+/** The names at `at`: a language, the text, a zero, and again. 255 = the end. English goes first. */
+function datName(b, at) {
+  let name = "";
+  while (at < b.length && b[at] !== 255) {
+    const language = b[at++], start = at;
+    while (at < b.length && b[at]) at++;
+    const t = new TextDecoder("windows-1252").decode(b.subarray(start, at++)).trim();
+    if (t && (!name || language === 0)) name = t;
+  }
+  return { name, end: at + 1 };
+}
+
+/** What one object file is: { id, kind, title }. null = nothing for a scenery group. */
+async function readObject(root, path) {
+  if (type(path) === "parkobj") {
+    const o = JSON.parse(await call("fs.readInside", { root, path, name: "object.json" }));
+    return { id: o.id, kind: o.objectType, title: o.strings?.name?.["en-GB"] ?? o.id, json: o };
+  }
+  if (type(path) === "json") { const o = JSON.parse(await call("fs.readText", { root, path })); return { id: o.id, kind: o.objectType, title: o.strings?.name?.["en-GB"] ?? o.id, json: o }; }
+  const b = await readBytes(root, path), known = DAT[b[0] & 15];
+  if (b.length < 22 || !known) return null;
+  const flags = new DataView(b.buffer).getUint32(0, true).toString(16).toUpperCase().padStart(8, "0"), code = String.fromCharCode(...b.subarray(4, 12));
+  const inside = openDat(b), { name, end } = datName(inside, known[1]);
+  return { id: `$DAT:${flags}|${code}`, kind: known[0], title: name || code.trim(), inside, end };
+}
+
+/** Any picture becomes a small PNG that fits. The game only knows see-through or not, nothing in between. */
+async function shrink(bytes, width, height, edge = 0) {
+  const from = await createImageBitmap(new Blob([bytes])).catch(() => { throw new Error("That isn't a picture that OpenClient can read."); });
+  const c = document.createElement("canvas"), k = Math.min((width - 2 * edge) / from.width, (height - 2 * edge) / from.height), w = Math.max(1, from.width * k), h = Math.max(1, from.height * k);
+  c.width = width; c.height = height;
+  const g = c.getContext("2d");
+  g.imageSmoothingQuality = "high";
+  g.drawImage(from, (width - w) / 2, (height - h) / 2, w, h);
+  const p = g.getImageData(0, 0, width, height);
+  for (let i = 3; i < p.data.length; i += 4) p.data[i] = p.data[i] < 128 ? 0 : 255;
+  g.putImageData(p, 0, 0);
+  return c.toDataURL("image/png").split(",")[1];
+}
+/** A small tree, for a scenery group without a picture. */
+function tree() {
+  const c = document.createElement("canvas"), g = c.getContext("2d");
+  c.width = 31; c.height = 27;
+  const box = (color, x, y, w, h) => { g.fillStyle = color; g.fillRect(x, y, w, h); };
+  box("#6f4b17", 14, 18, 4, 6); box("#2f6b1f", 8, 8, 16, 10); box("#2f6b1f", 11, 4, 10, 4); box("#4f8f2f", 10, 8, 8, 6); box("#4f8f2f", 13, 5, 5, 3);
+  return c.toDataURL("image/png").split(",")[1];
+}
+
+/** Lets you pick a file, uses it, and throws our copy away again. */
+async function picked(types, use) {
+  const got = await call("fs.import", { root: "workshop", path: "picked", types, temporary: true });
+  if (!got) return;
+  try { return await use(got[0]); } finally { await call("fs.remove", { root: "workshop", paths: got }).catch(() => {}); }
+}
+
+async function loadMaker() {
+  const saved = JSON.parse(await call("fs.readText", { root: "workshop", path: "maker.json" }).catch(() => "{}"));
+  mk.by ||= saved.by ?? "";
+  await loadOwn();
+}
+
+async function loadOwn() {
+  const list = (await call("fs.list", { root: "objects", path: OWN }).catch(() => null)) ?? [];
+  mk.own = [];
+  for (const f of list) if (type(f.name) === "parkobj") { const o = await readObject("objects", `${OWN}/${f.name}`).catch(() => null); mk.own.push({ file: f.name, title: o?.title ?? f.name, kind: o?.kind ?? "" }); }
+}
+
+/** Every folder with scenery in it. */
+async function findFolders(path = "", deep = 0) {
+  const list = (await call("fs.list", { root: "objects", path }).catch(() => null)) ?? [], out = [];
+  const n = list.filter((f) => !f.dir && ["dat", "pob", "parkobj"].includes(type(f.name))).length;
+  if (n && path !== OWN) out.push({ id: path || ".", title: `${path.replace(/^RCTSpace\//, "RCTSpace: ") || "Your object folder"} (${n})` });
+  if (deep < 3) for (const f of list) if (f.dir) out.push(...(await findFolders(path ? `${path}/${f.name}` : f.name, deep + 1)));
+  return out;
+}
+
+async function loadFolder() {
+  const path = mk.folder === "." ? "" : mk.folder, all = (await call("fs.list", { root: "objects", path })).filter((f) => !f.dir && ["dat", "pob", "parkobj"].includes(type(f.name)));
+  const found = [];
+  // A few at a time: that's much faster than one by one, and doesn't ask for hundreds at once.
+  for (let i = 0; i < all.length; i += 12) {
+    mk.step = { label: `Reading scenery: ${i} of ${all.length}`, value: i / all.length }; draw();
+    found.push(...(await Promise.all(all.slice(i, i + 12).map((f) => readObject("objects", path ? `${path}/${f.name}` : f.name).catch(() => null)))));
+  }
+  mk.inFolder = found.filter((o) => o && SCENERY[o.kind]).map(({ id, kind, title }) => ({ id, kind, title })).sort((a, b) => a.title.localeCompare(b.title));
+  if (!mk.inFolder.length) s.note = "There is no scenery in this folder that can go in a group.";
+}
+
+// ---- palettes
+
+const fill = (list, n) => Array.from({ length: n }, (_, i) => (/^#[0-9a-f]{6}$/i.test(list?.[i] ?? "") ? list[i].toLowerCase() : "#000000"));
+/** From the "palettes" of an object to our lists of colors. What it doesn't have stays as it was. */
+function useColors(palettes) {
+  if (!palettes?.general?.colours) throw new Error("There is no palette in this file.");
+  const now = mk.colors ?? {};
+  mk.colors = Object.fromEntries(Object.keys(PALETTES).map((k) => [k, palettes[k]?.colours ? fill(palettes[k].colours, k === "general" ? 236 : 15) : now[k] ?? fill([], k === "general" ? 236 : 15)]));
+}
+async function defaultColors() { useColors(JSON.parse(await call("net.fetch", { url: DEFAULT_WATER })).properties.palettes); }
+
+async function openPalette(path) {
+  const hex = (r, g, b) => `#${[r, g, b].map((x) => x.toString(16).padStart(2, "0")).join("")}`;
+  if (type(path) === "bmp") {
+    const b = await readBytes("workshop", path), v = new DataView(b.buffer), at = 14 + v.getUint32(14, true);
+    if (b[0] !== 0x42 || b[1] !== 0x4d || v.getUint16(28, true) !== 8 || b.length < at + 1024) throw new Error("This .bmp has no palette with 256 colors.");
+    if (!mk.colors) await defaultColors(); // a .bmp doesn't have the colors of the moving water
+    return useColors({ general: { colours: Array.from({ length: 236 }, (_, i) => { const p = at + (i + 10) * 4; return hex(b[p + 2], b[p + 1], b[p]); }) } });
+  }
+  const o = await readObject("workshop", path);
+  if (o?.kind !== "water") throw new Error("There is no palette in this file.");
+  if (o.json) return useColors(o.json.properties?.palettes);
+  // The original game keeps the colors as "pictures": first a list of them, then blue, green and red for each color.
+  const b = o.inside, v = new DataView(b.buffer, b.byteOffset, b.byteLength), n = v.getUint32(o.end, true), list = o.end + 8, data = list + n * 16, out = {};
+  Object.keys(PALETTES).forEach((k, i) => {
+    if (i >= n) return;
+    const from = data + v.getUint32(list + i * 16, true), many = v.getInt16(list + i * 16 + 4, true);
+    out[k] = { colours: Array.from({ length: Math.max(0, many) }, (_, j) => hex(b[from + j * 3 + 2], b[from + j * 3 + 1], b[from + j * 3])) };
+  });
+  useColors(out);
+}
+
+/** The general colors in rows of 12, and the moving water in rows of its own. */
+function rows() {
+  const out = [];
+  for (let i = 0; i < 236; i += 12) out.push({ id: `general:${i}`, key: "general", from: i, label: `${i + 10} to ${Math.min(i + 21, 245)}`, colors: mk.colors.general.slice(i, i + 12) });
+  for (const k of Object.keys(PALETTES).slice(1)) out.push({ id: `${k}:0`, key: k, from: 0, label: `${k.startsWith("waves") ? "Waves" : "Sparkles"} ${Number(k.at(-1)) + 1}`, colors: mk.colors[k] });
+  return out;
+}
+
+/** Turns the color (in degrees) and makes it lighter or darker. */
+function shift(color, turn, light) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16) / 255), max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+  const h = ((!d ? 0 : max === r ? (g - b) / d + 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60 + turn + 360) % 360, l0 = (max + min) / 2, sat = d ? d / (1 - Math.abs(2 * l0 - 1)) : 0;
+  const l = Math.min(1, Math.max(0, l0 + light)), a = sat * Math.min(l, 1 - l), f = (n) => { const k = (n + h / 30) % 12; return Math.round((l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))) * 255).toString(16).padStart(2, "0"); };
+  return `#${f(0)}${f(8)}${f(4)}`;
+}
+
+/** The checksum that every part of a PNG ends with. */
+function crc(b) { let c = -1; for (const x of b) { c ^= x; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (c & 1 ? 0xedb88320 : 0); } return ~c >>> 0; }
+
+/** A screenshot of OpenRCT2 has a list of its 256 colors in it. Replace that list, and you see your palette in a real park. */
+function preview() {
+  if (!mk.shotBytes || !mk.colors) return null;
+  const b = mk.shotBytes.slice(), v = new DataView(b.buffer);
+  if (v.getUint32(0) !== 0x89504e47 || b[24] !== 8 || b[25] !== 3) return null;
+  for (let at = 8; at + 12 <= b.length; at += 12 + v.getUint32(at)) {
+    if (v.getUint32(at + 4) !== 0x504c5445) continue; // "PLTE"
+    const n = v.getUint32(at);
+    mk.colors.general.forEach((c, i) => { const p = (i + 10) * 3; if (p + 3 <= n) [1, 3, 5].forEach((j, k) => { b[at + 8 + p + k] = parseInt(c.slice(j, j + 2), 16); }); });
+    v.setUint32(at + 8 + n, crc(b.subarray(at + 4, at + 8 + n)));
+    return toBase64(b);
+  }
+  return null;
+}
+
+async function loadShots() {
+  const list = (await call("fs.list", { root: "screenshots", path: "" }).catch(() => null)) ?? [];
+  mk.shots = list.filter((f) => !f.dir && type(f.name) === "png" && f.size < 5 << 20).sort((a, b) => b.time - a.time).slice(0, 100).map((f) => f.name);
+  if (!mk.shots.includes(mk.shot)) { mk.shot = mk.shots[0] ?? ""; mk.shotBytes = null; }
+  if (mk.shot && !mk.shotBytes) mk.shotBytes = await readBytes("screenshots", mk.shot);
+}
+
+// ---- putting it together
+
+async function create() {
+  const kind = KINDS[mk.what], by = mk.by.split(",").map((x) => x.trim()).filter(Boolean), user = slug(by[0] ?? ""), code = slug(mk.name);
+  if (!user) throw new Error("Fill in your name first, with at least one letter from a to z or a number.");
+  if (!code) throw new Error("Give it a name first, with at least one letter from a to z or a number.");
+  if (mk.what === "music" && !mk.tracks.length) throw new Error("Add at least one song.");
+  if (mk.what === "group" && !mk.entries.length) throw new Error("Add some scenery to the group first.");
+  if (mk.what === "palette" && !mk.colors) throw new Error("Choose the colors to start with first.");
+  const id = `${user}.${kind.id}.${code}`, files = [];
+  const o = { id, authors: by, version: "1.0", sourceGame: "custom", objectType: kind.id, properties: {}, strings: { name: { "en-GB": mk.name.trim(), ...Object.fromEntries(Object.entries(mk.names).filter(([, t]) => t.trim())) } } };
+  if (mk.what === "music") {
+    o.properties.tracks = mk.tracks.map((t, i) => ({ source: `music/${i + 1}.ogg`, name: t.title, composer: t.composer }));
+    // A merry-go-round only takes music that names it, and guests then like it more.
+    if (mk.merry) Object.assign(o.properties, { rideTypes: ["merry_go_round"], niceFactor: 1 });
+    mk.tracks.forEach((t, i) => files.push({ name: `music/${i + 1}.ogg`, root: "workshop", path: t.path }));
+    if (mk.picture) { o.images = [{ path: "images/preview.png", x: 0, y: 0 }]; files.push({ name: "images/preview.png", data: mk.picture }); }
+  } else if (mk.what === "group") {
+    o.properties = { entries: mk.entries.map((e) => e.id), priority: 40 };
+    // The same picture twice: one for the tab, and one for when you choose objects.
+    o.images = [0, 1].map(() => ({ path: "images/tab.png", x: 0, y: 0 }));
+    files.push({ name: "images/tab.png", data: mk.picture ?? tree() });
+  } else {
+    o.properties = { allowDucks: mk.ducks, palettes: Object.fromEntries(Object.entries(PALETTES).map(([k, index]) => [k, { index, colours: mk.colors[k].map((c) => c.toUpperCase()) }])) };
+  }
+  await call("fs.pack", { root: "objects", path: `${OWN}/${id}.parkobj`, files: [{ name: "object.json", text: JSON.stringify(o, null, 2) }, ...files] });
+  await call("fs.writeText", { root: "workshop", path: "maker.json", text: JSON.stringify({ by: mk.by }) });
+  await dropTracks(mk.tracks);
+  const where = { music: "in the music list of a ride", group: "as a tab in the scenery window", palette: "as the water of a park" }[mk.what];
+  s.note = `${mk.name.trim()} is ready. Start OpenRCT2 again, turn it on under Object Selection, and you find it ${where}. The same name again replaces it.`;
+  Object.assign(mk, fresh());
+  await loadOwn();
+}
+const dropTracks = (list) => (list.length ? call("fs.remove", { root: "workshop", paths: list.map((t) => t.path) }).catch(() => {}) : null);
+
+function makeTab(status) {
+  const blocks = [{ type: "select", id: "m:what", label: "What do you want to make?", value: mk.what, options: Object.entries(KINDS).map(([id, k]) => ({ id, title: k.title })) }];
+  const btn = (id, label, main) => ({ type: "button", id: `m:${id}`, label, main }), say = (t) => ({ type: "text", text: t }), head = (t) => ({ type: "heading", text: t });
+  if (!mk.can) return [say("To make your own objects you first need the newest version of OpenClient.")];
+  blocks.push(...status, ...(mk.step ? [{ type: "progress", ...mk.step }] : []));
+  blocks.push({ type: "input", id: "m:by", label: "Your name (more names? put commas between them)", value: mk.by }, { type: "input", id: "m:name", label: `Name of the ${KINDS[mk.what].title.toLowerCase()}, in English`, value: mk.name });
+  const image = (about) => [
+    ...(mk.picture ? [{ type: "images", id: "m:picture", items: [{ id: "p", title: "Your picture", image: { data: mk.picture }, full: { data: mk.picture } }] }] : []),
+    btn("image", mk.picture ? "Another picture" : "Choose a picture"), ...(mk.picture ? [btn("noimage", "Without a picture")] : []), say(about),
+  ];
+  if (mk.what === "music") {
+    blocks.push(head("Songs"), say("MP3, FLAC, WAV, M4A and more. OpenClient converts them for the game. Only use music that you're allowed to use, above all if you share it."));
+    mk.tracks.forEach((t, i) => blocks.push({ type: "input", id: `m:title:${i}`, label: `Song ${i + 1}`, value: t.title }, { type: "input", id: `m:composer:${i}`, label: `Composer of song ${i + 1}`, value: t.composer }, btn(`drop:${i}`, `Remove song ${i + 1}`)));
+    if (mk.tracks.length < 30) blocks.push(btn("songs", mk.tracks.length ? "Add more songs" : "Choose songs"));
+    blocks.push({ type: "toggle", id: "m:merry", label: "For the merry-go-round (then only that ride can play it)", value: mk.merry }, head("Picture"), ...image("Not needed. OpenClient makes it 112 by 112 pixels."));
+  }
+  if (mk.what === "group") {
+    blocks.push(head("Scenery"), ...(mk.folders.length
+      ? [{ type: "select", id: "m:folder", label: "Look in", value: mk.folder, options: mk.folders }]
+      : [btn("folders", "Look for scenery"), say("It looks in OpenRCT2's object folder, also at what you installed from RCTSpace.")]), btn("file", "Add an object file"));
+    if (mk.inFolder.length) {
+      const words = mk.find.toLowerCase(), shown = mk.inFolder.filter((o) => o.title.toLowerCase().includes(words)), chosen = new Set(mk.entries.map((e) => e.id));
+      blocks.push({ type: "input", id: "m:find", label: "Search", value: mk.find }, btn("all", `Add all ${shown.length}`),
+        { type: "list", id: "m:pick", items: shown.slice(0, 500).map((o) => ({ id: o.id, title: o.title, subtitle: SCENERY[o.kind], on: chosen.has(o.id), onLabel: "In the group" })) });
+    }
+    if (mk.entries.length) blocks.push(head(`In the group: ${mk.entries.length}`), btn("none", "Take everything out"), { type: "list", id: "m:entry", items: mk.entries.slice(0, 500).map((o) => ({ id: o.id, title: o.title, subtitle: SCENERY[o.kind], more: [{ id: "up", label: "Up" }, { id: "down", label: "Down" }, { id: "out", label: "Remove" }] })) });
+    blocks.push(head("Picture on the tab"), ...image("Without one you get a small tree. OpenClient makes it the right size."));
+  }
+  if (mk.what === "palette") {
+    blocks.push(say("A palette changes all colors of a park, like the grass, the water and the rides."), btn("default", mk.colors ? "Back to the game's colors" : "Start with the game's colors"), btn("open", "Open a palette"));
+    if (mk.colors) {
+      const seen = preview(), all = rows();
+      blocks.push(...(mk.shots.length ? [{ type: "select", id: "m:shot", label: "Screenshot for the example", value: mk.shot, options: mk.shots.map((f) => ({ id: f, title: f })) }] : []),
+        ...(seen ? [{ type: "images", id: "m:preview", items: [{ id: "p", title: "Your palette. Choose it to see it large", image: { data: seen }, full: { data: seen } }] }]
+          : [say(mk.shots.length ? "This screenshot can't show the palette. Choose one that OpenRCT2 made." : "Do you want to see your palette in a park? Make a screenshot in OpenRCT2 first, then come back.")]),
+        { type: "select", id: "m:row", label: "Change a whole row", value: mk.row, options: [{ id: "all", title: "All colors" }, ...all.map((r) => ({ id: r.id, title: r.label }))] },
+        btn("turn:-15", "Hue −"), btn("turn:15", "Hue +"), btn("light:-0.04", "Darker"), btn("light:0.04", "Lighter"),
+        head("Colors"), ...all.slice(0, 20).map((r) => ({ type: "colors", id: `m:color:${r.id}`, label: r.label, items: r.colors })),
+        head("Moving water"), ...all.slice(20).map((r) => ({ type: "colors", id: `m:color:${r.id}`, label: r.label, items: r.colors })),
+        { type: "toggle", id: "m:ducks", label: "Ducks on the water", value: mk.ducks });
+    }
+  }
+  blocks.push(head("Name in another language"), { type: "select", id: "m:lang", label: "Language", value: mk.lang, options: LANGUAGES.map((l) => ({ ...l, title: mk.names[l.id] ? `${l.title}: ${mk.names[l.id]}` : l.title })) },
+    { type: "input", id: "m:translate", label: "Name (not needed)", value: mk.names[mk.lang] ?? "" }, btn("create", "Make it", true));
+  if (mk.own.length) blocks.push(head("Made by you"), { type: "list", id: "m:own", items: mk.own.map((o) => ({ id: o.file, title: o.title, subtitle: Object.values(KINDS).find((k) => k.id === o.kind)?.title ?? "", more: [{ id: "delete", label: "Delete" }] })) });
+  return blocks;
+}
+
+/** Something was used on the tab "Make your own". `rest` is what comes after the first word, like "turn:15". */
+async function make(what, rest, { item, value, action }) {
+  const set = (k) => { mk[k] = value; draw(); };
+  if (["by", "name", "merry", "ducks", "row", "lang", "find"].includes(what)) return set(what);
+  if (what === "what") { s.note = ""; s.error = ""; const old = mk.tracks; Object.assign(mk, fresh(), { what: value, name: mk.name }); draw(); return dropTracks(old); }
+  if (what === "translate") { mk.names[mk.lang] = value; return draw(); }
+  if (what === "title" || what === "composer") { mk.tracks[Number(rest[0])][what] = value; return draw(); }
+  if (what === "drop") { const [t] = mk.tracks.splice(Number(rest[0]), 1); draw(); return dropTracks([t]); }
+  if (what === "songs") return work("Choose your music. After that it gets converted, and the bar at the top shows how far it is.", async () => {
+    const got = await call("audio.import", { root: "workshop", path: "music" });
+    if (got) mk.tracks = [...mk.tracks, ...got.map((x) => ({ path: x.path, title: x.title, composer: "" }))].slice(0, 30);
+  });
+  if (what === "image") return work("Choose a picture...", () => picked(["png", "jpg", "jpeg", "webp", "gif", "bmp"], async (p) => { const b = await readBytes("workshop", p); mk.picture = mk.what === "music" ? await shrink(b, 112, 112) : await shrink(b, 31, 27, 1); }));
+  if (what === "noimage") { mk.picture = null; return draw(); }
+  if (what === "folders") return work("Looking for scenery...", async () => { mk.folders = await findFolders(); if (!mk.folders.length) s.note = "There is no extra scenery yet. Install some on the RCTSpace tab, or add an object file."; });
+  if (what === "folder") { mk.folder = value; mk.find = ""; mk.inFolder = []; return work("Reading the scenery...", () => loadFolder().finally(() => { mk.step = null; })); }
+  const add = (list) => { const have = new Set(mk.entries.map((e) => e.id)); mk.entries.push(...list.filter((o) => !have.has(o.id))); };
+  if (what === "file") return work("Choose an object...", () => picked(["dat", "pob", "parkobj", "json"], async (p) => { const o = await readObject("workshop", p); if (!SCENERY[o?.kind]) throw new Error("That object can't go in a scenery group. Small and large scenery, walls, banners and path items can."); add([{ id: o.id, kind: o.kind, title: o.title }]); s.note = `Added ${o.title}. The game also needs that file itself in its object folder.`; }));
+  if (what === "all") { add(mk.inFolder.filter((o) => o.title.toLowerCase().includes(mk.find.toLowerCase()))); return draw(); }
+  if (what === "none") { mk.entries = []; return draw(); }
+  if (what === "pick") { if (value) add(mk.inFolder.filter((o) => o.id === item)); else mk.entries = mk.entries.filter((e) => e.id !== item); return draw(); }
+  if (what === "entry") {
+    const i = mk.entries.findIndex((e) => e.id === item), [e] = mk.entries.splice(i, 1);
+    if (action !== "out") mk.entries.splice(Math.max(0, action === "up" ? i - 1 : i + 1), 0, e);
+    return draw();
+  }
+  if (what === "default") return work("Getting the colors...", async () => { await defaultColors(); await loadShots(); });
+  if (what === "open") return work("Choose a palette (.parkobj, .json, .dat or .bmp)...", async () => { await picked(["parkobj", "json", "dat", "bmp"], openPalette); if (mk.colors) await loadShots(); });
+  if (what === "shot") { mk.shot = value; mk.shotBytes = null; return work("", loadShots); }
+  if (what === "color") { mk.colors[rest[0]][Number(rest[1]) + Number(item)] = value; return draw(); }
+  if (what === "turn" || what === "light") {
+    const by = Number(rest[0]);
+    for (const r of rows()) if (mk.row === "all" || mk.row === r.id) r.colors.forEach((c, i) => { mk.colors[r.key][r.from + i] = what === "turn" ? shift(c, by, 0) : shift(c, 0, by); });
+    return draw();
+  }
+  if (what === "create") return work("Making it...", create);
+  if (what === "own") return work("", async () => { if (await call("fs.delete", { root: "objects", paths: [`${OWN}/${item}`] })) await loadOwn(); });
+}
+
 // ------------------------------------------------------------------ screen
 
 function draw() {
@@ -268,6 +605,7 @@ function draw() {
         ...(x.list ? pages("x", x.page, 1, x.more) : []),
         { type: "button", id: "x:site", label: "Open the website" },
       ] },
+      { id: "make", title: "Make your own", blocks: makeTab(status) },
       { id: "mine", title: "My downloads", blocks: [
         ...status,
         ...(missing.length ? [{ type: "text", text: `${missing.length} aren't on this computer yet, for example because you restored a backup.` }, { type: "button", id: "missing", label: "Download them again" }] : []),
@@ -293,6 +631,7 @@ openclient.on("action", async ({ id, item, value, action, open: on }) => {
   const part = { p: ["plugins", loadPlugins, 0], n: ["ne", loadNe, 1], r: ["rctgo", loadRctgo, 1], x: ["space", loadSpace, 1] }[tab];
   if (id === "r:add") return work("Choose a park file...", async () => { const f = await call("fs.import", { root: "parks", path: "RCTgo", types: PARK_TYPES }); if (f) s.note = `Added ${f.map((x) => x.split("/").pop()).join(", ")}. You find it in OpenRCT2 under Load Game > RCTgo.`; });
   if (id === "r:site") return work("", () => open(`${RCTGO}/downloads/parks/openrct2`));
+  if (tab === "m") return make(what, id.split(":").slice(2), { item, value, action });
   if (id === "x:site") return work("", () => open(`${SPACE}/downloads/index.html`));
   if (part && what) {
     const [name, load, first] = part, x = s[name];
@@ -325,4 +664,13 @@ openclient.on("action", async ({ id, item, value, action, open: on }) => {
   }
 });
 openclient.on("refresh", () => { if (!s.busy) loadFiles().then(draw); });
-work("", async () => { s.spread = !!(await call("system.info")).roots; await loadFiles(); });
+work("", async () => { 
+  const info = await call("system.info");
+  s.spread = !!info.roots; mk.can = !!info.make;
+  await loadFiles();
+  if (!mk.can) return;
+  // Songs of something that you never finished.
+  const left = (await call("files.list")).filter((f) => f.root === "workshop");
+  if (left.length) await remove(left).catch(() => {});
+  await loadMaker();
+});
