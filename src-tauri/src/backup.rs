@@ -30,6 +30,15 @@ fn save_root(p: PathBuf) -> Option<PathBuf> {
     (p.components().count() > 2 && home.as_deref() != Some(&p) && !home.is_some_and(|h| h.starts_with(&p))).then_some(p)
 }
 
+/// When everything got a look for the last time.
+const FULL: &str = "last_full_sync";
+const DAY: i64 = 24 * 3600;
+const WARM: i64 = 12 * 3600;
+
+/// How an app was when we last looked at its files.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Looked { there: String, rules: String, skipped: Vec<String> }
+
 impl Core {
     pub fn backup_folder(&self) -> Option<PathBuf> {
         if self.on_drive() { return Some(self.drive.local()) }
@@ -152,12 +161,48 @@ impl Core {
         let _ = self.app.emit("syncing", now);
     }
 
+    /// Something of this app may have changed on this computer, so the next sync looks at it.
+    pub fn may_have_changed(&self, id: &str) { let _ = self.db.set_setting(&format!("unsynced:{id}"), &crate::sync::new_id()); }
+    /// You play this now, or just did. Some launchers close while their game goes on, so this one gets a look for a while.
+    pub fn played_now(&self, id: &str) { self.may_have_changed(id); let _ = self.db.set_setting(&format!("ran:{id}"), &now().to_string()); }
+
+    /// Everything on this computer that decides which files count. Another answer than last time? Then look again.
+    fn rules_of(&self, b: &AppBox) -> String {
+        let all = json!([b.installed.as_ref().map(|i| &i.version), b.library, b.backup, b.save_dirs, b.folders, b.fetched, b.backup_items, self.backup_limit(), self.db.setting(SETTING), option_env!("OPENCLIENT_BUILD"), self.db.setting(&format!("unsynced:{}", b.id))]);
+        installer::sha256(all.to_string().as_bytes())
+    }
+    /// A sync also adds to the rules itself, when it notices a new item. That's no reason to look again. Anything else that
+    /// changed while we looked is, so this only counts on what we really used.
+    fn rules_after(&self, b: &AppBox, before: String, items: &crate::sync::Items) -> String {
+        if self.rules_of(b) != before { return before }
+        let mut b = b.clone();
+        for (k, i) in items { b.backup_items.entry(k.clone()).and_modify(|x| x.merge(i)).or_insert(i.clone()); }
+        self.rules_of(&b)
+    }
+    fn last_look(&self, id: &str) -> Option<Looked> { self.db.setting(&format!("looked:{id}")).and_then(|s| serde_json::from_str(&s).ok()) }
+
+    /// Do we have to look at the files of this app? `there`: what the lists in the backup say about it.
+    fn due(&self, b: &AppBox, there: &str) -> bool {
+        self.full.load(Ordering::SeqCst)
+            || self.db.setting(&format!("deleted:{}", b.id)).is_some_and(|d| !matches!(d.as_str(), "" | "[]"))
+            || self.db.setting(&format!("ran:{}", b.id)).and_then(|t| t.parse::<i64>().ok()).is_some_and(|t| (now() - t).abs() < WARM)
+            || self.last_look(&b.id).is_none_or(|l| l.there != there || l.rules != self.rules_of(b))
+    }
+
+    /// Looks through the folders of all apps, also of those where nothing seems to have changed.
+    pub async fn sync_everything(self: &Arc<Self>) -> R<Total> { let _ = self.db.set_setting(FULL, ""); self.sync(None).await }
+
     /// Syncs everything, or the saves of one app. Does nothing if no backup folder was chosen.
     pub async fn sync(self: &Arc<Self>, only: Option<&str>) -> R<Total> {
         let Some(folder) = self.backup_folder() else { return Ok(Total::default()) };
         let _one_at_a_time = self.syncing.lock().await;
         self.sync_note(json!({ "step": "look" }));
+        // Once a day everything gets a look, for apps that you also start without OpenClient.
+        let full = only.is_none() && self.db.setting(FULL).and_then(|t| t.parse::<i64>().ok()).is_none_or(|t| (now() - t).abs() > DAY);
+        self.full.store(full, Ordering::SeqCst);
         let result = self.sync_all(&folder, only).await;
+        self.full.store(false, Ordering::SeqCst);
+        if full && result.is_ok() { let _ = self.db.set_setting(FULL, &now().to_string()); }
         self.sync_note(json!(false));
         let mut status = match &result {
             Ok(r) => json!({ "time": now(), "up": r.up, "down": r.down, "conflicts": r.conflicts, "waiting": r.waiting, "lost": r.lost, "skipped": r.skipped, "ask": r.ask.iter().map(|(id, name, i)| json!({ "box": id, "name": name, "item": i })).collect::<Vec<_>>() }),
@@ -198,6 +243,7 @@ impl Core {
         for b in self.db.boxes()? {
             if b.no_backup || only.is_some_and(|o| o != b.id) || self.running.lock().unwrap().contains(&b.id) { continue }
             let Some(there) = m.boxes.get(&b.id) else { continue };
+            if only.is_none() && !self.due(&b, &crate::sync::print(Some(there))) { continue }
             let known: Known = self.db.setting(&format!("saves:{}", b.id)).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
             for f in self.save_folders(&b) {
                 let prefix = format!("{}/", f.key);
@@ -342,6 +388,7 @@ impl Core {
         // would think that a deletion or a changed setting was already passed on.
         let mut handled: Vec<(String, Vec<PathBuf>)> = vec![];
         let mut later: Vec<(String, String)> = vec![];
+        let mut arrived = vec![];
         let names: HashMap<String, String> = all.iter().map(|d| (d.device.id.clone(), d.device.name.clone())).collect();
         if only.is_none() { self.take_keys(&all)?; }
         let forget = only.is_none() && self.db.setting(FORGET).as_deref() == Some("1");
@@ -349,6 +396,7 @@ impl Core {
         let mut olds: Vec<PathBuf> = self.db.setting(OLD_PLACE).filter(|s| !s.is_empty()).map(PathBuf::from).into_iter().collect();
         olds.extend(cloud_folders().into_iter().map(|c| c.path.into()));
         for b in self.db.boxes()? {
+            let there = crate::sync::print(m.boxes.get(&b.id));
             let e = m.boxes.entry(b.id.clone()).or_default();
             e.name = b.name.clone();
             // Settings. Compare with what they were after the last sync, to see who changed something.
@@ -408,6 +456,15 @@ impl Core {
             if b.no_backup || only.is_some_and(|o| o != b.id) || self.busy.lock().unwrap().contains(&b.id) { continue }
             let stop = || self.running.lock().unwrap().contains(&b.id);
             if stop() { continue }
+            if only.is_none() && !self.due(&b, &there) {
+                // Nothing new here, and nothing new in the lists. What we left out last time still counts.
+                total.skipped.extend(self.last_look(&b.id).map(|l| l.skipped).unwrap_or_default());
+                let save = e.show_save(who).to_string();
+                if self.db.setting(&shown).as_ref() != Some(&save) { arrived.push(b.clone()); }
+                continue
+            }
+            // Before we look: what changes in the meantime is for the next time.
+            let rules = self.rules_of(&b);
             self.sync_note(json!({ "step": "check", "name": b.name }));
             let ignore = self.downloads(&b);
             let setting = format!("saves:{}", b.id);
@@ -421,7 +478,10 @@ impl Core {
             let r = sync_saves(&folders, &mut known, &mut e.files, &mut e.items, &Job { store, backups: &backups, ignore: &ignore, limit, deleted: &deleted, stop: &stop, search: &|key, e| self.find_lost(&b, &olds, key, e) });
             // Only a save from this computer can make it newer.
             if let Some(t) = latest_save(&e.files).filter(|t| newest.is_none_or(|n| *t > n)) { e.saved = Timed { time: t, value: self.device.clone() }; }
-            later.push((shown, e.show_save(who).to_string()));
+            let save = e.show_save(who).to_string();
+            // Also when it's only now known which computer made it.
+            if r.as_ref().is_ok_and(|r| r.down > 0) || self.db.setting(&shown).as_ref() != Some(&save) { arrived.push(b.clone()); }
+            later.push((shown, save));
             // Somebody can throw away files in Google Drive. If this computer still has that save, put it back.
             if r.is_ok() && store.1.is_some() {
                 for f in &folders {
@@ -438,6 +498,7 @@ impl Core {
             let _ = self.db.edit(&b.id, |b| for (k, i) in chosen { b.backup_items.entry(k).and_modify(|x| x.merge(&i)).or_insert(i); });
             // Also remember what did work if something failed halfway.
             later.push((setting, serde_json::to_string(&known).map_err(|e| e.to_string())?));
+            let done = r.as_ref().ok().filter(|r| r.waiting == 0 && r.ask.is_empty() && r.lost.is_empty() && !forget).map(|r| r.skipped.iter().map(|c| format!("{}: {c}", b.name)).collect::<Vec<_>>());
             match r {
                 Ok(r) => {
                     if r.up + r.down > 0 { self.log(&b.id, format!("Saves synced: {} to the backup, {} from it", r.up, r.down)); }
@@ -457,14 +518,23 @@ impl Core {
                 }
                 Err(x) => total.skipped.push(format!("{}: {x}", b.name)),
             }
+            // Is anything still open, like a question for you or a file that hasn't arrived? Then look again next time.
+            let look = done.filter(|_| !stop()).map(|skipped| Looked { there: crate::sync::print(Some(e)), rules: self.rules_after(&b, rules, &e.items), skipped });
+            later.push((format!("looked:{}", b.id), look.and_then(|l| serde_json::to_string(&l).ok()).unwrap_or_default()));
         }
 
         m.version = 1;
         m.device = Device { id: self.device.clone(), name: device_name(), os: OS.into() };
-        m.saved_at = now();
         m.keys = self.keys_for_backup()?;
-        store.write(&m)?;
+        // The same as last time? Then don't send it again: your other computers would all get it, for nothing.
+        let old = all.iter().find(|d| d.device.id == self.device);
+        m.saved_at = old.map_or(0, |d| d.saved_at);
+        if m.saved_at < now() - DAY / 2 || old.and_then(|d| serde_json::to_string(d).ok()) != serde_json::to_string(&m).ok() {
+            m.saved_at = now();
+            store.write(&m)?;
+        }
         for (k, v) in later { self.db.set_setting(&k, &v)?; }
+        for b in arrived { self.save_arrived(&b); }
         for (k, done) in handled {
             let left: Vec<PathBuf> = self.db.setting(&k).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
             self.db.set_setting(&k, &serde_json::to_string(&left.into_iter().filter(|p| !done.contains(p)).collect::<Vec<_>>()).unwrap_or_default())?;

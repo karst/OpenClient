@@ -107,6 +107,12 @@ Google wants every app to have its own ID, and doesn't allow that ID in open-sou
 
 No answer means nobody knows, and then the main page asks you. (`SortShelves` in `Shelf.tsx`)
 
+## Which apps a sync looks at
+
+Every computer has its own list in the backup (`devices/<computer>.json`), with all files of all apps. Together those lists are the index. One list for all computers would lose changes: two computers can write at the same moment.
+
+After looking at an app, OpenClient remembers what the lists said about it (`print` in `sync.rs`) and the rules that decide which files count (`rules_of` in `backup.rs`). Both the same as last time? Then its folders stay closed. An app also gets a look when you played it in the last 12 hours, when a module changed a file, when something is still open (a question, or a file that hasn't arrived), once a day, and with *Scan everything*. Syncing one app, like before and after you play, always looks.
+
 ## Controller layouts through Steam
 
 Steam ties a controller layout to an entry in its library. Start everything from OpenClient, and it all shares OpenClient's layout. Press *Controller* next to *Launch*, and an app gets its own entry (it turns on *Own controller layout* in its settings). Then Steam opens its button screen (`steam://controllerconfig/<number>`). The button is there if you have Steam and a controller. OpenClient asks Steam to add it (`steam://addnonsteamgame`, what SteamOS's own "Add to Steam" does), reads which number it got, and asks for that layout while you play (`steam://forceinputappid/<number>`, and `0` afterwards). For this it only reads Steam's files. The entry also works by itself: it starts OpenClient with `--play <app>`, which closes again when you're done. (`layouts.rs`)

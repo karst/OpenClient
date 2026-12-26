@@ -44,6 +44,9 @@ function BackupSettings({ data, onSetup }: { data: State; onSetup: () => void })
           : <Btn kind="main" disabled={!!syncing} onClick={() => attempt(api.backupNow())}>{syncing ? "Syncing..." : "Sync now"}</Btn>}
         <Btn onClick={() => setStop(true)}>Stop</Btn>
       </Row>
+      <Row title="Scan everything" hint="Looks through the folders of all your apps. For when you changed or added saves yourself, outside OpenClient">
+        <Btn disabled={!!syncing} onClick={() => attempt(api.backupScan())}>Scan now</Btn>
+      </Row>
       <Row title="In your cloud" hint="Apps, games and ROMs in your backup. Choose which ones you want on this computer">
         <Btn onClick={() => setBrowse(true)}>Browse your cloud</Btn>
       </Row>
@@ -68,7 +71,7 @@ function BackupSettings({ data, onSetup }: { data: State; onSetup: () => void })
         </Row>
       ))}
       {chosen && <BackupChoice box={chosen} onClose={() => setChoose(null)} />}
-      <p className="mt-3 text-sm text-dim">OpenClient syncs when it starts, before and after you play, and every 15 minutes.{drive ? " In your Drive it's the folder OpenClient Cloud Backup. Leave the files in it as they are." : " Your cloud app then uploads the folder."}</p>
+      <p className="mt-3 text-sm text-dim">OpenClient syncs when it starts, before and after you play, and every 15 minutes. It only checks apps with something new, and once a day all of them.{drive ? " In your Drive it's the folder OpenClient Cloud Backup. Leave the files in it as they are." : " Your cloud app then uploads the folder."}</p>
       {!drive && google.ready && (
         <Row title="Switch to Google Drive" hint="For when one of your computers can't have a cloud app, like a Steam Deck. OpenClient then uploads by itself. What's in this backup comes along">
           <Btn onClick={onSetup}>Switch</Btn>

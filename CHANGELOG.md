@@ -5,6 +5,9 @@ Changed something that people notice? Add a line under today's date (year-month-
 
 ## 2026-12-26
 
+- The backup only checks apps with something new, instead of all of them every 15 minutes. Once a day it still looks at everything.
+- New: Settings > Backup > Scan everything, for when you changed or added saves yourself, outside OpenClient.
+- A module's page updates by itself when a save comes in from another computer.
 - Modules can show small pictures like a team, and a row of numbers. Long lists have a search box.
 - Modules can use the helper programs that come with an app, like one that changes saves. You see that when you turn the module on.
 - "Last played" is the moment you stopped playing. Before, it was the moment you started, so after midnight it said "Yesterday".

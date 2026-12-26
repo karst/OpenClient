@@ -171,6 +171,12 @@ fn is_save(key: &str) -> bool {
         && ![".ini", ".cfg", ".conf", ".toml", ".png", ".jpg", ".log"].iter().any(|e| file.ends_with(e))
 }
 
+/// Short text that changes when anything about the files of an app changes, on any computer. The lists of your computers
+/// are the index of the backup: with this, one look at them tells which apps have something new.
+pub fn print(e: Option<&BoxEntry>) -> String {
+    e.filter(|e| !e.files.is_empty() || !e.items.is_empty()).map_or(String::new(), |e| crate::installer::sha256(serde_json::to_string(&(&e.files, &e.items)).unwrap_or_default().as_bytes()))
+}
+
 /// When the latest save was made.
 pub fn latest_save(files: &Files) -> Option<i64> { files.iter().filter(|(k, f)| f.value.sha.is_some() && is_save(k)).map(|(_, f)| f.time).max() }
 
@@ -467,14 +473,27 @@ pub struct Report {
 
 struct Found { rel: String, path: PathBuf, size: u64, time: i64 }
 
+/// The part of a pattern before the first star: "saves/a*" -> "saves/a".
+fn starts(re: &Regex) -> String {
+    let s = re.as_str().trim_start_matches("(?i)^").trim_end_matches('$');
+    let end = ["(.*/)?", ".*", "[^/]*"].iter().filter_map(|w| s.find(w)).min().unwrap_or(s.len());
+    s[..end].replace('\\', "").to_lowercase()
+}
+
 /// Every file in the folder that could be a save.
 fn walk(f: &Folder) -> R<Vec<Found>> {
-    fn deeper(root: &Path, dir: &Path, depth: u32, out: &mut Vec<Found>) -> io::Result<()> {
+    // A folder where nothing can count isn't opened at all. Some have thousands of files, like a game that was unpacked.
+    let first: Vec<String> = f.include.iter().map(starts).collect();
+    let skip = |rel: &str| {
+        let (dir, any) = (format!("{}/", rel.to_lowercase()), format!("{rel}/\u{1}"));
+        is_clutter(&any) || f.exclude.iter().any(|r| r.as_str().ends_with(".*$") && r.is_match(&any)) || (!first.is_empty() && !first.iter().any(|p| p.starts_with(&dir) || dir.starts_with(p.as_str())))
+    };
+    fn deeper(root: &Path, dir: &Path, depth: u32, skip: &dyn Fn(&str) -> bool, out: &mut Vec<Found>) -> io::Result<()> {
         if depth > 24 { return Ok(()) }
         for e in fs::read_dir(dir)? {
             let e = e?;
             let (t, path) = (e.file_type()?, e.path());
-            if t.is_dir() { deeper(root, &path, depth + 1, out)?; }
+            if t.is_dir() { if !path.strip_prefix(root).is_ok_and(|r| skip(&r.to_string_lossy().replace('\\', "/"))) { deeper(root, &path, depth + 1, skip, out)?; } }
             else if t.is_file() {
                 let m = e.metadata()?;
                 if let Ok(rel) = path.strip_prefix(root) { out.push(Found { rel: rel.to_string_lossy().replace('\\', "/"), size: m.len(), time: mtime(&m), path }); }
@@ -485,7 +504,7 @@ fn walk(f: &Folder) -> R<Vec<Found>> {
     let mut all = vec![];
     if !f.root.is_dir() { return Ok(all) }
     // An unreadable folder must stop us: otherwise its files would look deleted.
-    deeper(&f.root, &f.root, 0, &mut all).map_err(|e| format!("Can't read {}: {e}", f.root.display()))?;
+    deeper(&f.root, &f.root, 0, &skip, &mut all).map_err(|e| format!("Can't read {}: {e}", f.root.display()))?;
     let mut read = HashMap::new();
     all.retain(|x| f.wants(&x.rel) && !f.is_listed(&x.rel, &mut read) && f.only.as_ref().is_none_or(|o| o.contains(&x.rel)));
     Ok(all)
@@ -814,6 +833,21 @@ mod tests {
         a.sync();
         assert_eq!(a.read("saves/1.sav").unwrap(), "level 2");
         for p in [&mut a, &mut b] { let r = p.sync(); assert_eq!((r.up, r.down), (0, 0), "nothing left to do"); }
+    }
+
+    #[test]
+    fn does_not_open_folders_where_nothing_counts() {
+        let t = tempfile::tempdir().unwrap();
+        for p in ["screenshots/a.png", "screenshots/deep/b.png", "extracted/x/big", "cache/c", "Saves/one/main", "saves-old/x", "mods/m/f", "loose"] { let p = t.path().join(p); fs::create_dir_all(p.parent().unwrap()).unwrap(); fs::write(p, "x").unwrap(); }
+        let go = |inc: &[&str], exc: &[&str]| { let f = Folder { key: "d".into(), root: t.path().into(), include: inc.iter().map(|p| glob(p)).collect(), exclude: exc.iter().map(|p| glob(p)).collect(), only: None, items: vec![], by_hand: vec![], depth: 1 }; let mut v: Vec<_> = walk(&f).unwrap().into_iter().map(|x| x.rel).collect(); v.sort(); v };
+        // The same answer as looking everywhere and then choosing.
+        assert_eq!(go(&["screenshots/**"], &[]), ["screenshots/a.png", "screenshots/deep/b.png"]);
+        assert_eq!(go(&["saves/*/main", "loose"], &[]), ["Saves/one/main", "loose"]);
+        assert_eq!(go(&["**/main"], &[]), ["Saves/one/main"]);
+        assert_eq!(go(&[], &["extracted/**", "mods/*/f", "screenshots/deep/**"]), ["Saves/one/main", "loose", "saves-old/x", "screenshots/a.png"]);
+        assert_eq!(starts(&glob("my.saves/a*/b")), "my.saves/a");
+        #[cfg(unix)]
+        { use std::os::unix::fs::PermissionsExt; fs::set_permissions(t.path().join("extracted"), fs::Permissions::from_mode(0o000)).unwrap(); assert_eq!(go(&["loose"], &[]), ["loose"]); fs::set_permissions(t.path().join("extracted"), fs::Permissions::from_mode(0o755)).unwrap(); }
     }
 
     #[test]

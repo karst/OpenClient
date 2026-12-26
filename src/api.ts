@@ -173,6 +173,7 @@ export const api = {
   backupKeys: (on: boolean) => invoke<void>("backup_keys", { on }),
   modulesLikeElsewhere: (ids: [string, string][], on: boolean) => invoke<void>("modules_like_elsewhere", { ids, on }),
   backupNow: () => invoke<void>("backup_now"),
+  backupScan: () => invoke<void>("backup_scan"),
   googleSignIn: () => invoke<string>("google_sign_in"),
   googleCancel: () => invoke<void>("google_cancel"),
   googleSignOut: () => invoke<void>("google_sign_out"),

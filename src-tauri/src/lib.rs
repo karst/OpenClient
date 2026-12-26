@@ -114,6 +114,8 @@ struct Core {
     /// Apps that a module starts to do a job, and not to play. They tell how far they are, see `how_far`.
     /// The file is where the app writes that, if it isn't to us.
     jobs: Mutex<HashMap<String, Option<PathBuf>>>,
+    /// This sync looks at every app. See backup.rs.
+    full: std::sync::atomic::AtomicBool,
     /// Your Google Drive, if you signed in.
     drive: Arc<drive::Drive>,
     sounds: sounds::Sounds,
@@ -173,12 +175,24 @@ impl Core {
         rpc::Place { app: b.own_folder().unwrap_or_else(|| d.current()), data: b.is_contained().then(|| d.data()), folders: b.folders.clone(), others }
     }
 
+    /// The apps with a module that uses the folder of this one.
+    fn users_of(&self, b: &AppBox) -> Vec<String> {
+        self.db.boxes().unwrap_or_default().into_iter().filter(|o| o.id != b.id && o.repo_id == b.repo_id && o.module.as_ref().is_some_and(|m| m.enabled && rpc::partners(&m.def, false).iter().any(|n| format!("{}--{}", b.repo_id, repos::slug(n)) == b.id))).map(|o| o.id).collect()
+    }
+
+    /// A save of this app came in from another computer. Its module looks again, and so do the ones that share it.
+    fn save_arrived(&self, b: &AppBox) {
+        let mut all = self.users_of(b);
+        all.push(b.id.clone());
+        let mut t = self.touched.lock().unwrap();
+        for o in all { *t.entry(o).or_default() += 1; }
+    }
+
     /// This app changed something. Modules that share a folder with it look again, and that folder goes in the backup.
     fn tell_partners(self: &Arc<Self>, b: &AppBox, wrote: bool) {
         let id = |n: &str| format!("{}--{}", b.repo_id, repos::slug(n));
         let mine: Vec<String> = b.module.iter().flat_map(|m| rpc::partners(&m.def, true)).map(|n| id(&n)).filter(|o| self.db.get(o).is_ok()).collect();
-        let using = self.db.boxes().unwrap_or_default().into_iter().filter(|o| o.id != b.id && o.repo_id == b.repo_id && o.module.as_ref().is_some_and(|m| m.enabled && rpc::partners(&m.def, false).iter().any(|n| id(n) == b.id))).map(|o| o.id);
-        let all: std::collections::BTreeSet<String> = using.chain(mine.iter().filter(|_| wrote).cloned()).collect();
+        let all: std::collections::BTreeSet<String> = self.users_of(b).into_iter().chain(mine.iter().filter(|_| wrote).cloned()).collect();
         if all.is_empty() { return }
         { let mut t = self.touched.lock().unwrap(); for o in all { *t.entry(o).or_default() += 1; } }
         self.changed();
@@ -619,6 +633,7 @@ impl Core {
         });
         let (b, mut child, fill) = started.inspect_err(|_| { self.running.lock().unwrap().remove(id); if layout { self.free_layout(); } overlay::game(!self.running.lock().unwrap().is_empty()); self.changed(); })?;
         self.db.edit(id, |b| b.last_played = Some(now()))?;
+        self.played_now(id);
         // On a Mac the system starts the app, so there we know it by its place.
         let place = if OS == "macos" { b.own_program().unwrap_or_else(|| self.dir(id).current()).to_string_lossy().into_owned() } else { mark };
         let family = Arc::new(Mutex::new(family::Family::new(child.id(), &place)));
@@ -717,6 +732,7 @@ impl Core {
             }
             // Steam likes to jump in after a game. You came from OpenClient, so go back there.
             if overlay::by_steam() && !gaming_mode() { if let Some(w) = me.app.get_webview_window("main") { overlay::in_front(&w, 6); } }
+            me.played_now(&id);
             me.sync_later(Some(id));
             me.tell_partners(&b, false);
         });
@@ -1462,7 +1478,12 @@ async fn backup_keys(c: St<'_>, on: bool) -> R<()> {
 async fn module_rpc(c: St<'_>, id: String, method: String, params: Value) -> R<Value> {
     let b = c.db.get(&id)?;
     let m = b.module.as_ref().ok_or("This box has no module.")?;
-    match rpc::handle(m, &c.place(&b), &method, &params)? {
+    let reply = rpc::handle(m, &c.place(&b), &method, &params)?;
+    if (method.starts_with("fs.") && !["fs.list", "fs.readText", "fs.readBytes", "fs.hash", "fs.size"].contains(&method.as_str())) || method == "process.tool" {
+        c.may_have_changed(&id);
+        for n in rpc::partners(&m.def, true) { c.may_have_changed(&format!("{}--{}", b.repo_id, repos::slug(&n))); }
+    }
+    match reply {
         rpc::Reply::Value(v) => Ok(v),
         rpc::Reply::Fetch(url, body) => c.module_fetch(&b, m, &url, body.as_ref()).await,
         rpc::Reply::ImageUrl(url) => c.module_image(m, &url).await,
@@ -1930,6 +1951,8 @@ async fn screen_keyboard(place: [i32; 4], lines: bool, pad: bool) {
 
 #[tauri::command]
 async fn backup_now(c: St<'_>) -> R<()> { c.sync(None).await.map(|_| ()) }
+#[tauri::command]
+async fn backup_scan(c: St<'_>) -> R<()> { c.sync_everything().await.map(|_| ()) }
 
 // ---------------------------------------------------------------- commands: sound, OpenClient itself
 
@@ -2039,7 +2062,7 @@ pub fn run() {
             let core = Arc::new(Core {
                 drive: Arc::new(drive::Drive::new(http.clone(), &data)), http,
                 app: h.clone(), db, device,
-                sounds: sounds::Sounds::start(), custom_sounds: Default::default(), app_update: Default::default(), syncing: Default::default(), sync_step: Mutex::new(json!(false)), quit_after: Default::default(), ends: Default::default(), touched: Default::default(), jobs: Default::default(),
+                sounds: sounds::Sounds::start(), custom_sounds: Default::default(), app_update: Default::default(), syncing: Default::default(), sync_step: Mutex::new(json!(false)), quit_after: Default::default(), full: Default::default(), ends: Default::default(), touched: Default::default(), jobs: Default::default(),
                 data, usual, keys: Default::default(), module_keys: Default::default(), old: Default::default(), copying: Default::default(), copy_turn: Default::default(), changes: Default::default(), busy: Default::default(), running: Default::default(), starting: Default::default(), games_open: Default::default(),
                 offers: Default::default(), checking: Default::default(), wake: Default::default(),
             });
@@ -2132,7 +2155,7 @@ pub fn run() {
             get_state, battery, screen_keyboard, edit_box, own_layout, open_layout, steam_has, add_to_steam, set_check_on_start, set_key, preview_repo, search_sites, open_search, open_page, add_repo, remove_repo, pick_module, unpick_module, check_updates,
             install_box, update_all, rollback_box, uninstall_box, launch_box, resume_box, force_close, folders, open_folder, own_add, own_locate, program_info, program_folder, program_keep, program_save, program_get, choose_file, launch_options,
             art_auto, art_search, art_images, art_set, module_enable, module_rpc, run_script,
-            set_develop, before_look, before_scan, before_later, before_rules, before_move, before_settings, before_redo, before_reset, missing_home, missing_home_solve, move_home, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, cloud_want, cloud_game, cloud_games_folder, backup_set, backup_now, backup_forget_lost, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,
+            set_develop, before_look, before_scan, before_later, before_rules, before_move, before_settings, before_redo, before_reset, missing_home, missing_home_solve, move_home, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, cloud_want, cloud_game, cloud_games_folder, backup_set, backup_scan, backup_now, backup_forget_lost, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,
             play_sound, set_sound, remove_shortcut, set_test_builds, set_in_steam, set_steam_layer, trust_box, module_delete, set_module_key, agree_own_games, app_check, app_update
         ])
         .run(tauri::generate_context!())
