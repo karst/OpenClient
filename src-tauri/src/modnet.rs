@@ -55,6 +55,24 @@ async fn read(mut r: Response, max: usize) -> R<Vec<u8>> {
     Ok(out)
 }
 
+/// The file's name, from the link. Some links only have a number, and the site then sends you on to the real file.
+fn name_of(asked: &str, got: &reqwest::Url) -> String {
+    let last = |u: &reqwest::Url| {
+        let raw = u.path().rsplit('/').next().unwrap_or("").as_bytes().to_vec();
+        let (mut out, mut i) = (vec![], 0);
+        while i < raw.len() {
+            // "%20" is a space
+            match raw.get(i + 1..i + 3).filter(|_| raw[i] == b'%').and_then(|h| u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok()) {
+                Some(b) => { out.push(b); i += 3; }
+                None => { out.push(raw[i]); i += 1; }
+            }
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    };
+    let first = reqwest::Url::parse(asked).map(|u| last(&u)).unwrap_or_default();
+    if first.contains('.') { first } else { last(got) }
+}
+
 /// Keeps only characters that work in file names on every system.
 fn clean_name(n: &str) -> String {
     let n = n.rsplit(['/', '\\']).next().unwrap_or("");
@@ -169,7 +187,7 @@ impl Core {
         let r = get(m, &d.url, &self.keys_for(b, m)).await?;
         let sent = r.headers().get("content-disposition").and_then(|h| h.to_str().ok())
             .and_then(|h| h.split("filename=").nth(1)).map(|s| s.split(';').next().unwrap_or("").trim_matches(['"', ' ']).to_string());
-        let name = sent.unwrap_or_else(|| d.url.split(['?', '#']).next().unwrap_or("").rsplit('/').next().unwrap_or("").replace("%20", " "));
+        let name = sent.unwrap_or_else(|| name_of(&d.url, r.url()));
         let data = read(r, MAX_FILE).await?;
         if d.sha256.as_ref().is_some_and(|h| !h.eq_ignore_ascii_case(&crate::installer::sha256(&data))) { return Err("The download is damaged or was changed: its SHA-256 doesn't match.".into()) }
         if d.sha512.as_ref().is_some_and(|h| !h.eq_ignore_ascii_case(&Sha512::digest(&data).iter().map(|x| format!("{x:02x}")).collect::<String>())) {
@@ -300,6 +318,15 @@ mod tests {
         assert_eq!(names, ["My_ Park.PARK", "evil.park"], "folders are dropped, so nothing can escape");
         assert!(unpack(data, "x.zip", &["td6".into()]).is_err());
         assert_eq!(unpack(vec![1], "a.sv6", &types).unwrap()[0].0, "a.sv6");
+    }
+
+    #[test]
+    fn finds_the_name_after_a_redirect() {
+        let u = |t: &str| reqwest::Url::parse(t).unwrap();
+        assert_eq!(name_of("https://a.com/downloads/download/26891", &u("https://dl.a.com/parks/26891/Christmas%202026.park")), "Christmas 2026.park");
+        assert_eq!(name_of("https://a.com/x/Red%20Baron.zip?y=1", &u("https://cdn.a.com/8f3a")), "Red Baron.zip");
+        assert_eq!(name_of("https://a.com/x/50%25%zz.park", &u("https://a.com/")), "50%%zz.park");
+        assert_eq!(name_of("https://a.com/caf%C3%A9.park", &u("https://a.com/")), "café.park");
     }
 
     #[test]
