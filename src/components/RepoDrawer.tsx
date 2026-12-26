@@ -9,6 +9,7 @@ import { StorageTab } from "./Folders";
 import { AddOwn } from "./OwnApp";
 import { RemoveRepo } from "./RemoveRepo";
 import { PickShelf } from "./Shelf";
+import { StartMenuTab } from "./StartMenu";
 import { ModuleBrowser, ModulesTab } from "./Modules";
 import { Bar, Btn, Choice, fileName, Row, size, TextField, Toggle } from "./ui";
 
@@ -80,7 +81,7 @@ function Key({ which, title, hint, has }: { which: "sgdb" | "github"; title: str
   );
 }
 
-const TABS = { repos: "Repositories", modules: "Modules", storage: "Storage", backup: "Backup", sound: "Sound", app: "OpenClient", changelog: "Changelog" };
+const TABS = { repos: "Repositories", modules: "Modules", storage: "Storage", backup: "Backup", sound: "Sound", start: "Start menu", app: "OpenClient", changelog: "Changelog" };
 export type GearTab = keyof typeof TABS;
 
 function SoundTab({ data }: { data: State }) {
@@ -129,7 +130,7 @@ function AppTab({ data }: { data: State }) {
 export function RepoDrawer({ onClose, start }: { onClose: () => void; start: GearTab }) {
   const data = useStore().data!;
   const [tab, setTab] = useState(start);
-  const names = Object.keys(TABS) as GearTab[];
+  const names = (Object.keys(TABS) as GearTab[]).filter((t) => t !== "start" || data.steam.startMenu);
   const step = (n: number) => setTab(names[(names.indexOf(tab) + n + names.length) % names.length]);
   const [job, setJob] = useState(""), [remove, setRemove] = useState<Repo | null>(null);
   const updates = data.boxes.filter((b) => b.has_update);
@@ -148,7 +149,7 @@ export function RepoDrawer({ onClose, start }: { onClose: () => void; start: Gea
         <div role="tablist" className="mt-4 -ml-2 flex flex-wrap gap-0.5 border-b border-line pb-2">
           {names.map((t) => <button key={t} data-f type="button" role="tab" aria-selected={t === tab} onClick={() => setTab(t)} className={`rounded px-2 py-1.5 font-semibold ${t === tab ? "text-accent" : "text-dim focus:text-ink"}`}>{TABS[t]}{(t === "app" && data.app.update) || (t === "modules" && data.boxes.some((b) => b.module?.changed)) ? " •" : ""}</button>)}
         </div>
-        {tab !== "repos" && <div className="pt-5">{tab === "modules" ? <ModulesTab data={data} /> : tab === "storage" ? <StorageTab data={data} /> : tab === "backup" ? <BackupTab data={data} /> : tab === "sound" ? <SoundTab data={data} /> : tab === "changelog" ? <ChangelogTab data={data} /> : <AppTab data={data} />}</div>}
+        {tab !== "repos" && <div className="pt-5">{tab === "modules" ? <ModulesTab data={data} /> : tab === "storage" ? <StorageTab data={data} /> : tab === "backup" ? <BackupTab data={data} /> : tab === "sound" ? <SoundTab data={data} /> : tab === "start" ? <StartMenuTab found={data.steam.found} /> : tab === "changelog" ? <ChangelogTab data={data} /> : <AppTab data={data} />}</div>}
         {tab === "repos" && <>
         <Section title="Add from a Git site"><AddRepo browse={setBrowse} /><Btn className="mt-3" onClick={() => setBrowse("")}>Search for apps and games</Btn></Section>
         <Section title="Your own apps">

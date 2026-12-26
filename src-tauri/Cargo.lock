@@ -3037,6 +3037,7 @@ dependencies = [
  "keyring",
  "liblzma",
  "open",
+ "png",
  "regex",
  "reqwest 0.12.28",
  "rodio",

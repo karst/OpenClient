@@ -5,6 +5,7 @@ Changed something that people notice? Add a line under today's date (year-month-
 
 ## 2026-12-26
 
+- New, on Windows: Settings > Start menu. Put OpenClient and the games in your Steam library in the Windows Start menu, one by one or all at once. They start through Steam.
 - Modules can play music, and have tabs inside a tab. OpenRCT2 uses it for its new file browser.
 - Modules can show pictures from inside a packed file. OpenRCT2 uses it for scenery.
 - Modules can turn your own music into the right kind of file, with a progress bar. If the program FFmpeg isn't there, OpenClient offers to download it.

@@ -35,6 +35,7 @@ mod overlay;
 mod ended;
 mod family;
 mod handoff;
+mod startmenu;
 mod steam;
 mod swap;
 mod tools;
@@ -1035,7 +1036,7 @@ fn get_state(c: St) -> R<Value> {
         "syncing": *c.sync_step.lock().unwrap(), "backupLimit": c.backup_limit(), "backupKeys": c.backs_up_keys(), "canResume": cfg!(windows), "containedChoice": c.db.setting("contained_choice").as_deref() == Some("ask"),
         "oldRules": { "same": c.old_rule("old_same"), "folder": c.old_rule("old_folder") },
         "sound": { "on": c.sound_on(), "volume": c.volume(), "set": c.db.setting("sound_set").unwrap_or_default() },
-        "steam": { "on": c.in_steam(), "found": steam::found(), "names": (OS == "windows").then(|| c.steam_names()), "layer": (OS == "windows").then(|| c.steam_layer()) }, "controller": gamepad::there(),
+        "steam": { "on": c.in_steam(), "found": steam::found(), "names": (OS == "windows").then(|| c.steam_names()), "layer": (OS == "windows").then(|| c.steam_layer()), "startMenu": startmenu::there() }, "controller": gamepad::there(),
         "backup": { "folder": c.backup_folder().map(|f| if c.on_drive() { drive::PLACE.into() } else { f.to_string_lossy().to_string() }), "google": { "ready": drive::app_id().is_some(), "account": c.db.setting("google_account").filter(|a| !a.is_empty()) }, "last": c.db.setting("last_sync").and_then(|s| serde_json::from_str::<Value>(&s).ok()) },
         "app": {
             "version": version(),
@@ -2078,6 +2079,8 @@ async fn set_test_builds(c: St<'_>, on: bool) -> R<()> {
 #[tauri::command]
 fn set_in_steam(c: St, on: bool) -> R<()> {
     steam::apply(on)?;
+    // The one in the Start menu starts that entry, so it wouldn't work anymore.
+    if !on && startmenu::there() && layouts::my_entry().is_none() { let _ = c.set_start_menu(&["me".into()], false); }
     c.db.set_setting("in_steam", if on { "1" } else { "0" })?;
     c.changed();
     Ok(())
@@ -2091,6 +2094,13 @@ fn set_discord(c: St, on: bool) -> R<()> {
     c.changed();
     Ok(())
 }
+
+// async, because looking through a big Steam library can take a moment, and the window shouldn't freeze.
+#[tauri::command]
+async fn start_menu(c: St<'_>) -> R<serde_json::Value> { c.start_menu() }
+
+#[tauri::command]
+async fn set_start_menu(c: St<'_>, ids: Vec<String>, on: bool) -> R<()> { c.set_start_menu(&ids, on) }
 
 #[tauri::command]
 fn set_steam_names(c: St, on: bool) -> R<()> {
@@ -2209,7 +2219,10 @@ pub fn run() {
             }
             // You may have moved OpenClient, or switched to another Steam account.
             // A source build stays out of it, or Steam would start that one from then on.
-            if core.in_steam() && !cfg!(debug_assertions) { std::thread::spawn(|| steam::apply(true)); }
+            if !cfg!(debug_assertions) {
+                let c = core.clone();
+                std::thread::spawn(move || { if c.in_steam() { let _ = steam::apply(true); } c.refresh_start_menu(); });
+            }
             core.join_twins();
             app.manage(core.clone());
 
@@ -2266,7 +2279,7 @@ pub fn run() {
             install_box, update_all, rollback_box, uninstall_box, launch_box, resume_box, force_close, folders, open_folder, own_add, own_locate, program_info, program_folder, program_keep, program_save, program_get, choose_file, launch_options,
             art_auto, art_search, art_images, art_set, module_enable, module_rpc, get_ffmpeg, stop_music, run_script,
             set_develop, before_look, before_scan, before_later, before_rules, before_move, before_settings, before_redo, before_reset, missing_home, missing_home_solve, move_home, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, cloud_want, cloud_game, cloud_games_folder, backup_set, backup_scan, backup_now, backup_forget_lost, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,
-            play_sound, set_sound, remove_shortcut, set_test_builds, set_in_steam, set_steam_layer, set_steam_names, set_discord, trust_box, module_delete, set_module_key, agree_own_games, app_check, app_update
+            play_sound, set_sound, remove_shortcut, set_test_builds, set_in_steam, set_steam_layer, start_menu, set_start_menu, set_steam_names, set_discord, trust_box, module_delete, set_module_key, agree_own_games, app_check, app_update
         ])
         .run(tauri::generate_context!())
         .expect("OpenClient couldn't start");

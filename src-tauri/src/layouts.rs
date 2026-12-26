@@ -16,12 +16,12 @@ const BEHIND: &str = "steam_behind";
 
 /// One entry of yours in Steam's library.
 #[derive(Clone, Debug, Default, PartialEq)]
-struct Entry { id: u32, name: String, exe: String, options: String }
+pub struct Entry { pub id: u32, pub name: String, pub exe: String, pub options: String, pub icon: String }
 
 /// The games in one shortcuts.vdf.
 fn parse(data: &[u8]) -> Vec<Entry> {
     let text = |g: &steam::Map, key: &str| match steam::get(g, key) { Some(steam::Val::Text(t)) => String::from_utf8_lossy(t).into_owned(), _ => String::new() };
-    steam::read(data).unwrap_or_default().iter().map(|g| Entry { id: steam::id_of(g).unwrap_or(0), name: text(g, "appname"), exe: text(g, "exe"), options: text(g, "launchoptions") }).collect()
+    steam::read(data).unwrap_or_default().iter().map(|g| Entry { id: steam::id_of(g).unwrap_or(0), name: text(g, "appname"), exe: text(g, "exe"), options: text(g, "launchoptions"), icon: text(g, "icon") }).collect()
 }
 
 /// Does this entry start OpenClient for exactly this app?
@@ -31,7 +31,7 @@ fn plays(e: &Entry, id: &str) -> bool { format!("{} {}", e.exe, e.options).split
 fn ours(all: &[Entry], exe: &Path) -> Option<u32> { all.iter().find(|e| e.id != 0 && !e.options.contains("--") && e.exe.trim_matches('"').eq_ignore_ascii_case(&exe.to_string_lossy())).map(|e| e.id) }
 
 /// The link that starts an entry. For a game that you added yourself, Steam uses a longer number there.
-fn start_link(id: u32) -> String { format!("steam://rungameid/{}", (id as u64) << 32 | 0x0200_0000) }
+pub fn start_link(id: u32) -> String { format!("steam://rungameid/{}", (id as u64) << 32 | 0x0200_0000) }
 
 /// The entry for this app: the one we asked for, one you made for its program, or one with the same name.
 fn pick(all: &[Entry], id: &str, program: Option<&Path>, name: &str) -> Option<u32> {
@@ -47,6 +47,10 @@ fn entries() -> Vec<Entry> {
         .filter_map(|u| fs::read(u.path().join("config/shortcuts.vdf")).ok()).flat_map(|d| parse(&d)).collect()
 }
 
+/// OpenClient's own entry, and everything else that you added to Steam yourself. For startmenu.rs.
+pub fn my_entry() -> Option<u32> { ours(&entries(), &steam::program().ok()?) }
+pub fn others() -> Vec<Entry> { let me = my_entry(); entries().into_iter().filter(|e| e.id != 0 && Some(e.id) != me).collect() }
+
 /// Do we write the entry in Steam's list ourselves? The test setting lets us try that without Windows.
 pub fn by_file() -> bool { OS == "windows" || (cfg!(debug_assertions) && std::env::var_os("OPENCLIENT_TEST_STEAM_FILE").is_some()) }
 
@@ -60,7 +64,7 @@ fn logged_in() -> bool { process().is_some() }
 #[cfg(target_os = "linux")]
 fn playing() -> bool { false }
 #[cfg(target_os = "linux")]
-fn program() -> Option<std::path::PathBuf> { Some("steam".into()) }
+pub fn program() -> Option<std::path::PathBuf> { Some("steam".into()) }
 #[cfg(windows)]
 fn registry(key: &str, name: &str) -> Option<u32> {
     use winreg::{enums::HKEY_CURRENT_USER, RegKey};
@@ -74,7 +78,7 @@ fn logged_in() -> bool { registry("Software\\Valve\\Steam\\ActiveProcess", "Acti
 #[cfg(windows)]
 fn playing() -> bool { registry("Software\\Valve\\Steam", "RunningAppID").is_some() }
 #[cfg(windows)]
-fn program() -> Option<std::path::PathBuf> {
+pub fn program() -> Option<std::path::PathBuf> {
     use winreg::{enums::HKEY_CURRENT_USER, RegKey};
     RegKey::predef(HKEY_CURRENT_USER).open_subkey("Software\\Valve\\Steam").ok()?.get_value::<String, _>("SteamExe").ok().map(Into::into).filter(|p: &std::path::PathBuf| p.is_file())
 }
@@ -85,7 +89,7 @@ fn logged_in() -> bool { false }
 #[cfg(not(any(windows, target_os = "linux")))]
 fn playing() -> bool { false }
 #[cfg(not(any(windows, target_os = "linux")))]
-fn program() -> Option<std::path::PathBuf> { None }
+pub fn program() -> Option<std::path::PathBuf> { None }
 
 /// Asking Steam something while it's closed would start it, so check first.
 fn running() -> bool { process().is_some() }
@@ -170,7 +174,10 @@ impl Core {
 
     /// Is it in Steam's list, and does the Steam that's running now know that?
     pub fn in_steam_list(&self, b: &AppBox) -> bool { self.steam_entry(b).is_some() && !self.steam_is_behind() }
-    fn steam_is_behind(&self) -> bool { process().is_some_and(|p| self.db.setting(BEHIND) == Some(p.to_string())) }
+    pub fn steam_is_behind(&self) -> bool { process().is_some_and(|p| self.db.setting(BEHIND) == Some(p.to_string())) }
+
+    /// We changed Steam's list. If Steam is open now, it only sees that after a restart.
+    pub fn steam_must_restart(&self) -> R<()> { process().map_or(Ok(()), |p| self.db.set_setting(BEHIND, &p.to_string())) }
 
     /// Puts an app in Steam's library by writing its list. `restart`: close Steam for a moment, so it reads the new list.
     pub async fn add_to_steam(&self, id: &str, restart: bool) -> R<()> {
@@ -199,7 +206,7 @@ impl Core {
             tokio::time::sleep(Duration::from_secs(4)).await; // its windows come a moment later
         } else {
             added?;
-            if let Some(p) = process() { self.db.set_setting(BEHIND, &p.to_string())?; }
+            self.steam_must_restart()?;
         }
         say("");
         self.log(id, "Added to Steam");
@@ -292,7 +299,7 @@ mod tests {
     fn finds_an_app_in_steams_list() {
         let all = parse(&file(&[(4_000_000_001, "Dolphin", "\"/x/dolphin\"", ""), (4_000_000_002, "Mine", "\"/home/deck/OpenClient.AppImage\"", "--play a--b"), (4_000_000_003, "Other", "\"/home/deck/OpenClient.AppImage\"", "--play a--b--c")]));
         assert_eq!(all.len(), 3);
-        assert_eq!(all[1], Entry { id: 4_000_000_002, name: "Mine".into(), exe: "\"/home/deck/OpenClient.AppImage\"".into(), options: "--play a--b".into() });
+        assert_eq!(all[1], Entry { id: 4_000_000_002, name: "Mine".into(), exe: "\"/home/deck/OpenClient.AppImage\"".into(), options: "--play a--b".into(), ..Default::default() });
         assert_eq!(pick(&all, "a--b", None, "Dolphin"), Some(4_000_000_002), "the one we asked for");
         assert_eq!(pick(&all, "a--b--c", None, ""), Some(4_000_000_003), "not one that only starts the same");
         assert_eq!(pick(&all, "z", Some(Path::new("/x/dolphin")), "?"), Some(4_000_000_001));

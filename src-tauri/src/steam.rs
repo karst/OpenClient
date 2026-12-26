@@ -19,13 +19,15 @@ const NAME: &str = "OpenClient";
 /// so the entry is still ours after you move OpenClient. The highest bit is what marks a non-Steam game.
 const ID: u32 = 0x8000_0000 | 0x4f43_4c54; // "OCLT"
 
+pub const ICON: &[u8] = include_bytes!("../steam/icon.png");
+
 /// What comes after the number in the file name, and the picture itself. They're built into the program.
 const ART: [(&str, &str, &[u8]); 5] = [
     ("p", "jpg", include_bytes!("../steam/grid.jpg")),
     ("", "jpg", include_bytes!("../steam/wide.jpg")),
     ("_hero", "jpg", include_bytes!("../steam/hero.jpg")),
     ("_logo", "png", include_bytes!("../steam/logo.png")),
-    ("_icon", "png", include_bytes!("../steam/icon.png")),
+    ("_icon", "png", ICON),
 ];
 
 // ---------------------------------------------------------------- the file format

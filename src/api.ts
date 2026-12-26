@@ -80,7 +80,7 @@ export type State = { boxes: Box[]; repos: Repo[]; os: string; keys: { sgdb: boo
   home: { path: string; usual: boolean };
   libraries: { id: string; path: string }[]; libraryDefault: string;
   sound: { on: boolean; volume: number; set: string };
-  steam: { on: boolean; found: boolean; /** Room for Steam's menu over OpenClient. Only on Windows. */ layer: boolean | null; /** Steam starts games with their own entry, so friends see the name. Only on Windows. */ names: boolean | null };
+  steam: { on: boolean; found: boolean; /** Room for Steam's menu over OpenClient. Only on Windows. */ layer: boolean | null; /** Steam starts games with their own entry, so friends see the name. Only on Windows. */ names: boolean | null; /** Is there a Windows Start menu here? */ startMenu: boolean };
   /** Is there a controller, or is this a Steam Deck? */
   controller: boolean;
   /** folder is DRIVE when it goes to your Google account. */
@@ -106,6 +106,9 @@ export type SyncStep = false | { step: "look" } | { step: "check"; name: string 
 export type Battery = { percent: number; charging: boolean };
 
 export const DRIVE = "gdrive:";
+
+/** `behind`: Steam has to restart before it knows the newest games. `added`: you added it to Steam yourself. `gone`: not in Steam anymore. */
+export interface StartMenu { me: boolean; behind: boolean; games: { id: string; name: string; added: boolean; on: boolean; gone: boolean }[] }
 
 export const api = {
   state: () => invoke<State>("get_state"),
@@ -187,6 +190,9 @@ export const api = {
   setTestBuilds: (on: boolean) => invoke<void>("set_test_builds", { on }),
   setDiscord: (on: boolean) => invoke<void>("set_discord", { on }),
   setSteamNames: (on: boolean) => invoke<void>("set_steam_names", { on }),
+  startMenu: () => invoke<StartMenu>("start_menu"),
+  /** "me" is OpenClient itself. */
+  setStartMenu: (ids: string[], on: boolean) => invoke<void>("set_start_menu", { ids, on }),
   setSteamLayer: (on: boolean) => invoke<void>("set_steam_layer", { on }),
   setInSteam: (on: boolean) => invoke<void>("set_in_steam", { on }),
   appCheck: () => invoke<void>("app_check"),

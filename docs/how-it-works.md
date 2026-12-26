@@ -154,6 +154,7 @@ When you change something that people notice, add a line under today's date. If 
 | `src-tauri/src/drive.rs` | The backup in Google Drive, without Google's app |
 | `src-tauri/src/updater.rs` | Updating OpenClient itself |
 | `src-tauri/src/steam.rs` | Adds OpenClient to your Steam library |
+| `src-tauri/src/startmenu.rs` | Puts OpenClient and your Steam games in the Windows Start menu |
 | `src-tauri/src/layouts.rs` | Adds one app to Steam, and uses its own controller layout while you play |
 | `src-tauri/src/discord.rs` | Shows in Discord what you play |
 | `src-tauri/src/battery.rs` | Battery percentage |
@@ -186,6 +187,10 @@ On Windows, Steam draws its menu into the picture of a game. OpenClient's pictur
 `src-tauri/src/screen.rs` does the same for the games you start, on Windows. Many games open in a window. OpenClient waits for that window, takes off its title bar and edges, and makes it as big as the screen: "borderless". It also brings it in front of Big Picture. It only does this in the first 25 seconds of a window, so you can still change it yourself. The emulator or game may also have its own option for this. A side repo can name it in `data.fullscreen`, and then OpenClient adds it when you play from Steam. Per app you choose what happens in Settings > Window in Big Picture.
 
 A game with its own entry in Steam's library isn't started by OpenClient but by Steam, on Windows, if OpenClient itself runs from Steam too (`src-tauri/src/handoff.rs`). OpenClient leaves a small file that says how to start the game, and asks Steam for that entry. The entry starts a second OpenClient without a window, which reads the file and starts the game. So Steam's menu shows the game's own name and buttons. If Steam doesn't do it within 20 seconds, OpenClient starts the game itself.
+
+## The Windows Start menu
+
+`src-tauri/src/startmenu.rs`. Windows makes the Start menu from the files in one folder. For every game that you switch on, OpenClient puts a small text file there with a link, like `steam://rungameid/440`. Windows gives that link to Steam, and Steam starts the game. Steam makes the same kind of file itself. The list of games comes from Steam's own files: `appmanifest_<number>.acf` for what Steam installed, and `shortcuts.vdf` for what you added yourself. OpenClient only removes files with such a link, in its own folder. It can't pin things to Start: Windows leaves that to you.
 
 ## Showing friends what you play
 

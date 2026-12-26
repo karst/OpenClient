@@ -53,7 +53,7 @@ fn ini_set(text: &str, section: &str, key: &str, value: &str) -> String {
 }
 
 /// Steam can have game folders on several drives. This file lists them.
-fn libraries(steam: &Path) -> Vec<PathBuf> {
+pub fn libraries(steam: &Path) -> Vec<PathBuf> {
     let text = fs::read_to_string(steam.join("steamapps/libraryfolders.vdf")).unwrap_or_default();
     let mut out = vec![steam.to_path_buf()];
     out.extend(text.lines().filter_map(|l| Some(PathBuf::from(unquote(l.trim().strip_prefix("\"path\"")?)))));

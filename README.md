@@ -47,6 +47,7 @@ These are test builds and they aren't signed, so Windows and macOS show a warnin
 - **Backup and sync**: sign in with your Google account, or choose a folder that your cloud app syncs or one on your NAS. Signing in also works on a Steam Deck: do it once in Desktop Mode. It holds your saves, play time, settings and list of repos, and normally nothing you can download again. You choose per app what goes in. On a new computer, choose *Restore a backup* on the first screen, and pick which apps and games you want there. The rest waits in *Settings > Backup > Browse your cloud*.
 - **Typing on a Steam Deck**: choose a text box with A or by tapping it, or press Y to search, and Steam's keyboard opens by itself.
 - **Show friends what you play**: Discord shows the name, picture and time of what's open, and nothing while you only look around. You can turn it off, also for one app.
+- **Windows Start menu**: put OpenClient and the games in your Steam library in the Start menu, and start them through Steam from there.
 - **Show in Steam**: a switch in the gear menu, under OpenClient, that adds OpenClient to your Steam library with its own artwork. Handy for Gaming Mode on a Steam Deck. It doesn't work with the Flatpak version of Steam.
 - **Moves in what you already had**: if an app was on your computer before, OpenClient offers to bring over its saves and settings, and to uninstall the old one. This works for apps from a side repo that says where to look.
 
