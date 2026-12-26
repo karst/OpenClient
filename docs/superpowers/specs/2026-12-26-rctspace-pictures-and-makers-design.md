@@ -26,6 +26,13 @@ Karst asked for this on 26 December 2026, for the OpenRCT2 module. The choices b
 - A palette shows in one of your own screenshots: those are PNGs with a list of 256 colors, and the module replaces that list.
 - FFmpeg: first the one on the computer, else a download from `BtbN/FFmpeg-Builds` after a yes, checked with its SHA-256. Considered: only pointing to a website (a dead end on a Steam Deck) and shipping FFmpeg with OpenClient (makes every update 150 MB bigger). On a Mac there is no such build, so there the question explains Homebrew.
 
+## Pictures of scenery (asked later the same day)
+
+- The module unpacks the sprites itself: from `.dat`, and from PNG or `$LGX` files in a `.parkobj` (`fs.readInside` with `bytes`).
+- Colors that you choose while building show in red, yellow and brown, like in the game's own object list.
+- Objects that borrow pictures from the original game's files (`$RCT2:`, `$G1`, `$CSG`) show only their name.
+- The game's colors come from OpenRCT2's objects on GitHub once, and are kept in `OpenClient/colors.json`.
+
 ## Not done
 
 - Exporting a palette to `.bmp`, a priority or version number for objects, and editing an object that you made before (making it again with the same name replaces it).

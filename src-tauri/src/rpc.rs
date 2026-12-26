@@ -403,9 +403,11 @@ pub fn handle(m: &Module, at: &Place, method: &str, params: &Value) -> R<Reply> 
             let mut zip = zip::ZipArchive::new(f).map_err(|_| "That isn't a zip.")?;
             let f = zip.by_name(arg(params, "name")?).map_err(|_| "That isn't in there.")?;
             let mut d = vec![];
-            f.take(1_000_001).read_to_end(&mut d).map_err(|e| e.to_string())?;
-            if d.len() > 1_000_000 { return Err("That file is too large.".into()) }
-            json!(String::from_utf8_lossy(&d))
+            // A picture comes back as base64, a text as it is.
+            let (bytes, most) = if params["bytes"] == true { (true, 5 << 20) } else { (false, 1_000_000) };
+            f.take(most + 1).read_to_end(&mut d).map_err(|e| e.to_string())?;
+            if d.len() as u64 > most { return Err("That file is too large.".into()) }
+            if bytes { json!(STANDARD.encode(d)) } else { json!(String::from_utf8_lossy(&d)) }
         }
         "audio.import" => {
             let (root, path) = (arg(params, "root")?, arg(params, "path")?);
@@ -706,6 +708,7 @@ mod tests {
         assert_eq!(inside("object.json").unwrap(), Reply::Value(json!("{}")));
         assert_eq!(inside("music/1.ogg").unwrap(), Reply::Value(json!("OggS")));
         assert!(inside("gone").is_err());
+        assert_eq!(handle(&m, &root(), "fs.readInside", &json!({ "root": "data", "path": "Own/a.parkobj", "name": "images/a.png", "bytes": true })).unwrap(), Reply::Value(json!("AAE=")));
         for bad in ["../x", "a.exe"] { assert!(ask(&m, json!([{ "name": bad, "text": "" }])).is_err()); }
         assert!(ask(&m, json!([{ "name": "x", "root": "data", "path": "../../etc/passwd" }])).is_err());
         assert!(ask(&m, json!([])).is_err());
