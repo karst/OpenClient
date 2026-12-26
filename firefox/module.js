@@ -95,6 +95,9 @@ async function prepare() {
   const now = Date.now(), version = `1.${Math.floor(now / 86400000)}.${Math.floor(now / 1000) % 86400}`;
   const manifest = JSON.stringify({ ...JSON.parse(FILES["manifest.json"]), version }, null, 2);
   await call("fs.pack", { root: "user", path: `profile/extensions/${ID}.xpi`, files: [...files.filter((f) => f.name !== "manifest.json"), { name: "manifest.json", text: manifest }, { name: "config.json", text: config }] });
+  // Firefox's own memory of its extensions. If it still knows the old one, Firefox can close itself on the next start.
+  // It makes a new one by itself.
+  await call("fs.rename", { root: "user", from: "profile/addonStartup.json.lz4", to: `profile/addonStartup-${now}.old` }).catch(() => {});
   await write("profile/user.js", settings);
   await write("OpenClient/ready.txt", print);
 }
