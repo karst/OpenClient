@@ -1,0 +1,15 @@
+[
+  {
+    "namespace": "pad",
+    "description": "Real input for the page, as if you used a mouse and keyboard.",
+    "functions": [
+      { "name": "mouse", "type": "function", "async": true, "parameters": [
+        { "name": "type", "type": "string", "enum": ["move", "click"] }, { "name": "x", "type": "number" }, { "name": "y", "type": "number" }] },
+      { "name": "wheel", "type": "function", "async": true, "parameters": [
+        { "name": "x", "type": "number" }, { "name": "y", "type": "number" }, { "name": "dx", "type": "number" }, { "name": "dy", "type": "number" }] },
+      { "name": "key", "type": "function", "async": true, "parameters": [{ "name": "key", "type": "string" }] },
+      { "name": "lock", "type": "function", "async": true, "parameters": [] },
+      { "name": "quit", "type": "function", "async": true, "parameters": [] }
+    ]
+  }
+]

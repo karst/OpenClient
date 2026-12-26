@@ -1,0 +1,96 @@
+"use strict";
+// The part that is always there. The scripts in the page (page.js, pad.js) ask it for what a page itself can't do:
+// real clicks, other tabs, and closing Firefox.
+
+const HOME = browser.runtime.getURL("start.html"), OPEN = browser.runtime.getURL("open.html"), WRONG = browser.runtime.getURL("wrong.html");
+const real = browser.pad ?? null; // see api/api.js
+/** Opened from a tile with one website? Then { home, name }. */
+let locked = null;
+const was = new Map();
+
+const config = fetch(browser.runtime.getURL("config.json")).then((r) => r.json()).catch(() => ({ sites: [], mine: [] }));
+
+/** "*.netflix.com" also counts for netflix.com itself. */
+const fits = (host, pattern) => (pattern.startsWith("*.") ? host === pattern.slice(2) || host.endsWith(pattern.slice(1)) : host === pattern);
+async function siteFor(url) {
+  let u; try { u = new URL(url); } catch { return null; }
+  return (await config).sites.find((s) => (s.match ?? []).some((m) => fits(u.hostname, m) || fits(u.host, m))) ?? null;
+}
+
+/** What you typed: an address, or something to search for? */
+function address(text) {
+  text = text.trim();
+  if (/^(https?|file|moz-extension):/i.test(text)) return text;
+  if (/^(localhost|\d{1,3}(\.\d{1,3}){3}|[^\s/]+\.local)(:\d+)?(\/\S*)?$/i.test(text)) return `http://${text}`; // something in your own network
+  if (/^[^\s/]+\.[a-z]{2,}(:\d+)?(\/\S*)?$/i.test(text)) return `https://${text}`;
+  return null;
+}
+
+const jobs = {
+  async hello(_, from) { return { locked, site: await siteFor(from.url ?? from.tab?.url ?? ""), real: !!real, home: HOME, frame: from.frameId }; },
+  async lock({ home, name }) { locked = { home, name }; try { await real?.lock(); } catch (e) { console.error(e); } },
+  /** From one frame of a page to another one. */
+  tell: ({ frame, message }, from) => browser.tabs.sendMessage(from.tab.id, message, { frameId: frame }),
+  mouse: ({ kind, x, y }) => real.mouse(kind, x, y),
+  wheel: ({ x, y, dx, dy }) => real.wheel(x, y, dx, dy),
+  key: ({ key }) => real.key(key),
+  async quit() {
+    if (real) return real.quit();
+    for (const w of await browser.windows.getAll()) await browser.windows.remove(w.id);
+  },
+  async go({ text }, from) {
+    if (locked) return;
+    const url = address(text);
+    if (url) await browser.tabs.update(from.tab.id, { url }); else if (text.trim()) await browser.search.query({ text: text.trim(), tabId: from.tab.id });
+  },
+  home: (_, from) => browser.tabs.update(from.tab.id, { url: locked?.home ?? HOME }),
+  reload: (_, from) => browser.tabs.reload(from.tab.id),
+  async zoom({ by }, from) {
+    const now = await browser.tabs.getZoom(from.tab.id), next = by ? Math.min(3, Math.max(0.5, Math.round((now + by) * 10) / 10)) : 1;
+    await browser.tabs.setZoom(from.tab.id, next);
+    return next;
+  },
+  async tab({ step, id, close, fresh }, from) {
+    const all = await browser.tabs.query({ windowId: from.tab.windowId });
+    if (fresh && !locked) return void (await browser.tabs.create({}));
+    if (close) { if (all.length === 1) await jobs.home({}, from); else await browser.tabs.remove(from.tab.id); return; }
+    const at = all.findIndex((t) => t.id === from.tab.id), next = id ? all.find((t) => t.id === id) : all[(at + step + all.length) % all.length];
+    if (next && next.id !== from.tab.id) await browser.tabs.update(next.id, { active: true });
+  },
+  /** Where you were on a page, so you're back at the same tile after a video. */
+  async remember({ url, link }, from) { if (link) was.set(`${from.tab.id} ${url}`, link); },
+  recall: async ({ url }, from) => was.get(`${from.tab.id} ${url}`) ?? null,
+  /** Can this tab close, because a page opened it? Like a window to sign in. */
+  child: async (_, from) => from.tab.openerTabId !== undefined && (await browser.tabs.query({ windowId: from.tab.windowId })).length > 1,
+  async places(_, from) {
+    const tabs = (await browser.tabs.query({ windowId: from.tab.windowId })).map((t) => ({ id: t.id, title: t.title || t.url, here: t.id === from.tab.id }));
+    const marks = locked ? [] : (await browser.bookmarks.search({})).filter((b) => /^https?:/.test(b.url ?? "")).slice(0, 60).map((b) => ({ id: b.id, title: b.title || b.url, url: b.url }));
+    return { tabs, marks, mine: locked ? [] : (await config).mine };
+  },
+  async mark(_, from) {
+    const old = await browser.bookmarks.search({ url: from.tab.url });
+    if (old.length) { for (const b of old) await browser.bookmarks.remove(b.id); return false; }
+    await browser.bookmarks.create({ title: from.tab.title, url: from.tab.url });
+    return true;
+  },
+};
+
+
+browser.runtime.onMessage.addListener((m, from) => {
+  const job = Object.hasOwn(jobs, m?.job) ? jobs[m.job] : null;
+  // open.html is the only page that may choose the website of a tile.
+  if (!job || (m.job === "lock" && !from.url?.startsWith(OPEN))) return undefined;
+  return Promise.resolve(job(m, from));
+});
+
+// Firefox's own error page doesn't listen to a controller, so show ours. "Stopped" isn't an error: you just went on.
+browser.webNavigation.onErrorOccurred.addListener(async ({ tabId, frameId, url, error }) => {
+  if (frameId !== 0 || !/^https?:/.test(url) || /2152398850|aborted/i.test(error ?? "")) return;
+  await new Promise((ok) => setTimeout(ok, 400));
+  const here = await browser.tabs.sendMessage(tabId, { ask: "there" }, { frameId: 0 }).catch(() => null);
+  if (!here) browser.tabs.update(tabId, { url: `${WRONG}?u=${encodeURIComponent(url)}`, loadReplace: true });
+});
+
+// In a tile with one website there are no new empty tabs. Windows that the website itself opens, like to sign in, are fine.
+browser.tabs.onCreated.addListener((t) => { if (locked && t.openerTabId === undefined && /^(about:(newtab|home|privatebrowsing)|moz-extension:.*start\.html)/.test(t.url ?? "")) browser.tabs.remove(t.id); });
+browser.tabs.onUpdated.addListener((id, change) => { if (locked && (/^about:(?!blank|reader)/.test(change.url ?? "") || change.url === HOME)) browser.tabs.update(id, { url: locked.home }); }, { properties: ["url"] });

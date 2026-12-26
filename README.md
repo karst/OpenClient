@@ -1,6 +1,6 @@
 # OpenClient modules
 
-Five modules for [OpenClient](https://github.com/karst/OpenClient). In OpenClient, open the gear menu and add `karst/OpenClient@modules`.
+Modules for [OpenClient](https://github.com/karst/OpenClient). In OpenClient, open the gear menu and add `karst/OpenClient@modules`.
 Then pick the ones you want. OpenClient first shows what each module wants to do.
 
 | Module | What it does |
@@ -10,11 +10,12 @@ Then pick the ones you want. OpenClient first shows what each module wants to do
 | **Dolphin** | Shows the GameCube and Wii games in a folder that you choose, and starts them. Every game has a page for its saves, save states, settings, textures, cheats, screenshots and notes. Mods with Riivolution patches are in the list too: put the `.json` that Dolphin makes (*Start with Riivolution Patches > Save as Preset*) in your games folder, and the files of the mod in Dolphin's `Load/Riivolution`. |
 | **Ryubing** | Shows the Switch games in folders that you choose, starts them, and puts them on the main page. Keeps a copy of every save and mod in your backup, per game. Brings saves, mods, some settings and game folders over from Ryujinx, Yuzu, Suyu, Eden, Citron and Sudachi, which are only read. |
 | **PokeV-Recomp** | Turns your own copy of Pokémon Scarlet or Violet into a PC program. Finds your game, update, DLC and mods in the Ryubing module, and uses the same save, with one backup for both. Needs OpenClient build 73 or newer. |
+| **Firefox** | A browser that works completely with a controller, and tiles that open one website on the whole screen, like Netflix or your own Jellyfin server. Needs OpenClient build 91 or newer. |
 | **Retro sounds** | Replaces the menu sounds. An example of a module without code. |
 
 ## No code from other projects
 
-These modules contain no code from PrismLauncher, OpenRCT2, Dolphin, Ryubing or another emulator. OpenClient downloads these programs from their official releases (Dolphin from dolphin-emu.org, Ryubing from git.ryujinx.app) and runs them as separate programs.
+These modules contain no code from PrismLauncher, OpenRCT2, Dolphin, Ryubing or another emulator. OpenClient downloads these programs from their official releases (Dolphin from dolphin-emu.org, Firefox from mozilla.org, Ryubing from git.ryujinx.app) and runs them as separate programs.
 They keep their files in their own folder inside `OpenClientApps`, through an option they officially have (`--dir`, `--user-data-path`, `--user` and `--root-data-dir`).
 The PrismLauncher module uses its documented command line options (`--launch`, `--show`, `--import`, `--dir`) and reads its settings files.
 
@@ -35,6 +36,19 @@ The PrismLauncher module uses its documented command line options (`--launch`, `
 - **RCTgo** asks programs not to use its download links. So you download in your browser, and *Add a downloaded file* puts the park in the game.
 - **RCTSpace** keeps the old downloads of RCT*Mart. Files for RollerCoaster Tycoon 3 and Windows programs, like trainers, can't be installed. This tab and *Make your own* need the newest OpenClient test build.
 
+- **Firefox** is Mozilla's own long-term version (ESR), downloaded from mozilla.org into a folder of its own. The controls are an extension in there, see `firefox/extension`. It isn't in Mozilla's store, and only this version of Firefox accepts that. You sign in to websites once per computer: sign-ins and history are never in a backup, only your list of websites is.
+- **Buttons for one website**: put a `.json` file in the folder *Your websites* > `sites` (Folders tab). The controls also work without one. [netflix.json](firefox/extension/sites/netflix.json) is an example:
+
+  | Name | What it does |
+  |---|---|
+  | `match` | The websites it's for, like `["*.example.com"]` |
+  | `tiles` | Links that A plays right away and X shows info of. `selector` finds the link, `id` takes the number out of it, and `$1` in `play` and `info` becomes that number |
+  | `row`, `next`, `prev` | A row of tiles, and its arrows |
+  | `also` | More things that you can choose |
+  | `close`, `skip` | The buttons to close a window, and to skip an intro |
+  | `seek` | `"keys"`: only use the arrow keys to skip 10 seconds, for a player that stops otherwise |
+  | `player` | The start of the address of a video, like `"/watch/"`. B then also leaves the page |
+
 Each module has its own `CHANGELOG.md`, which OpenClient shows in *Settings > Changelog > Modules*. Changed something that people notice? Add a line there under today's date.
 
-MIT licensed. Not affiliated with PrismLauncher, OpenRCT2, Dolphin, Ryubing, Nintendo, Modrinth, New Element, RCTgo, RCTSpace or openrct2plugins.org.
+MIT licensed. Not affiliated with Mozilla, PrismLauncher, OpenRCT2, Dolphin, Ryubing, Nintendo, Modrinth, New Element, RCTgo, RCTSpace or openrct2plugins.org.

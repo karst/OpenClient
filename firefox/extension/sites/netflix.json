@@ -1,0 +1,12 @@
+{
+  "name": "Netflix",
+  "match": ["*.netflix.com"],
+  "tiles": [{ "selector": "a[href*='/watch/']", "id": "/watch/(\\d+)", "play": "/watch/$1", "info": "/title/$1" }],
+  "row": ".lolomoRow, .slider",
+  "next": ".handleNext",
+  "prev": ".handlePrev",
+  "close": "[data-uia='previewModal-closebtn'], .previewModal-close",
+  "skip": "[data-uia='player-skip-intro'], [data-uia='player-skip-recap'], [data-uia^='next-episode-seamless']",
+  "seek": "keys",
+  "player": "/watch/"
+}

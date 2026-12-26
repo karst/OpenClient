@@ -1,0 +1,59 @@
+{
+  "manifest_version": 2,
+  "name": "OpenClient controls",
+  "description": "Use every website with a controller. Made for the Firefox that OpenClient opens.",
+  "version": "1.0.0",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "controls@openclient",
+      "strict_min_version": "153.0"
+    }
+  },
+  "permissions": [
+    "<all_urls>",
+    "tabs",
+    "webNavigation",
+    "bookmarks",
+    "search",
+    "storage"
+  ],
+  "background": {
+    "scripts": [
+      "background.js"
+    ]
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "keyboard.js",
+        "page.js",
+        "pad.js"
+      ],
+      "all_frames": true,
+      "match_about_blank": true,
+      "run_at": "document_start"
+    }
+  ],
+  "chrome_url_overrides": {
+    "newtab": "start.html"
+  },
+  "experiment_apis": {
+    "pad": {
+      "schema": "api/schema.json",
+      "parent": {
+        "scopes": [
+          "addon_parent"
+        ],
+        "script": "api/api.js",
+        "paths": [
+          [
+            "pad"
+          ]
+        ]
+      }
+    }
+  }
+}
