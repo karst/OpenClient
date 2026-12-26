@@ -2,7 +2,8 @@
 // what we know how to draw and drops the rest.
 export type Block =
   | { type: "heading" | "text"; text: string }
-  | { type: "button"; id: string; label: string; main: boolean; confirm: string }
+  /** `back`: the B button and Esc press this one, instead of closing the window. */
+  | { type: "button"; back: boolean; id: string; label: string; main: boolean; confirm: string }
   | { type: "toggle"; id: string; label: string; value: boolean }
   | { type: "progress"; label: string; value: number }
   /** `total`: a long list, with only the lines close to your screen in `items`, starting at line `from`. null = these are all of them. */
@@ -56,7 +57,7 @@ function block(b: Record<string, unknown>): Block | null {
   const id = text(b.id), label = text(b.label);
   switch (b.type) {
     case "heading": case "text": return { type: b.type, text: text(b.text, 2000) };
-    case "button": return id ? { type: "button", id, label, main: b.main === true, confirm: text(b.confirm, 400) } : null;
+    case "button": return id ? { type: "button", id, label, main: b.main === true, back: b.back === true, confirm: text(b.confirm, 400) } : null;
     case "toggle": return id ? { type: "toggle", id, label, value: b.value === true } : null;
     case "progress": return { type: "progress", label, value: Math.min(1, Math.max(0, Number(b.value) || 0)) };
     case "list": return id ? {
@@ -92,6 +93,19 @@ export function cleanUi(raw: unknown): ModuleUi {
     // Screens for the module's own tiles on the main page
     tiles: Object.fromEntries(Object.entries((u.tiles && typeof u.tiles === "object" ? u.tiles : {}) as object).slice(0, 20).map(([k, v]) => [k, tabs(v)])),
   };
+}
+
+/**
+ * What the B button presses in a module's screens, or null to close the window.
+ * First the back button on the tab that you see. Is one thing open, like an instance? Then the one on its first tab.
+ */
+export function backFrom(tabs: Tab[], here: string, inside: boolean): { id: string; tab: string } | null {
+  const seen = tabs.find((t) => `m:${t.id}` === here);
+  for (const t of [seen, inside ? tabs[0] : undefined]) {
+    const b = t?.blocks.find((x) => x.type === "button" && x.back);
+    if (t && b?.type === "button") return { id: b.id, tab: `m:${t.id}` };
+  }
+  return null;
 }
 
 /** One field of a settings_schema (a small part of the JSON Schema standard). */

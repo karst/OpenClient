@@ -3,6 +3,7 @@ import { api, isOwn, origin, fileUrl, type Box } from "../api";
 import { Layer, type Action } from "../input/input";
 import { Blocks } from "../modules/Blocks";
 import { tell } from "../modules/ModuleHost";
+import { backFrom } from "../modules/ui";
 import { attempt, set, toast, useStore } from "../state/store";
 import { latestSave, playtime, when } from "../format";
 import { play } from "../sound";
@@ -100,7 +101,15 @@ export function BoxModal({ box, start, onClose }: { box: Box; start: string; onC
     const step = a === "filter" ? 1 : a === "filterBack" ? -1 : 0;
     if (step) setTab(tabs[(tabs.findIndex((t) => t[0] === here) + step + tabs.length) % tabs.length][0]);
     else if (a === "art") setTab("appearance");
-    else if (a === "back") onClose();
+    else if (a === "back") {
+      // One step back inside the module, like from a list of mods to browse to the mods you have.
+      const back = backFrom(extra, here, !!inside);
+      if (!back) return onClose();
+      setTab(back.tab);
+      // A fixed place to go on from. Otherwise it's whatever is closest, which can be a Delete button.
+      document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+      tell(owner, "action", { id: back.id, tile });
+    }
   };
   return (
     <div className="fixed inset-0 z-10 bg-black/60 p-[4vh_5vw]" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>

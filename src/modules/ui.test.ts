@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { cleanUi, fields } from "./ui";
+import { backFrom, cleanUi, fields } from "./ui";
 
 test("keeps known blocks and drops the rest", () => {
   const ui = cleanUi({ badge: 5, tabs: [{ id: "a", title: "A", blocks: [{ type: "text", text: "hi" }, { type: "html", text: "<img>" }, null, { type: "button" }] }, { title: "no id" }] });
@@ -37,4 +37,14 @@ test("survives nonsense", () => {
 test("reads a settings schema", () => {
   expect(fields({ properties: { a: { type: "integer", default: 3 }, b: { type: "object" } } }).map((f) => [f.key, f.type, f.fallback])).toEqual([["a", "number", 3]]);
   expect(fields(null)).toEqual([]);
+});
+
+test("B presses the back button that you see, and otherwise the one on the first tab", () => {
+  const back = (id: string) => ({ type: "button", id, label: "Back", back: true }), other = { type: "button", id: "x", label: "X" };
+  const { tabs } = cleanUi({ tabs: [{ id: "info", title: "Info", blocks: [back("home")] }, { id: "mods", title: "Mods", blocks: [other, back("close")] }, { id: "logs", title: "Logs", blocks: [other] }] });
+  expect(backFrom(tabs, "m:mods", true)).toEqual({ id: "close", tab: "m:mods" });
+  expect(backFrom(tabs, "m:logs", true)).toEqual({ id: "home", tab: "m:info" }); // one instance is open: go back to all of them
+  expect(backFrom(tabs, "m:logs", false)).toBeNull(); // close the window
+  expect(backFrom(tabs, "settings", false)).toBeNull();
+  expect(backFrom([], "overview", true)).toBeNull();
 });

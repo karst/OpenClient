@@ -23,6 +23,8 @@ const ask = (question: Question) => new Promise<boolean>((answer) => set({ quest
 /** Most requests go straight to Rust. The ones that need your approval stop here first. */
 async function request(box: Box, method: string, params: Record<string, unknown>): Promise<unknown> {
   if (method === "ui.show") return void set({ show: { box: box.id, tile: String(params.tile ?? ""), tab: String(params.tab ?? "") } });
+  // The name goes first, so a module can't pretend that OpenClient says it.
+  if (method === "ui.notify") return toast(`${box.name}: ${String(params.text ?? "").slice(0, 500)}`, false, 8000);
   // Only for the app this module belongs to. You always get to confirm it.
   if (method === "ui.install") {
     if (box.installed) throw `${box.name} is already installed.`;

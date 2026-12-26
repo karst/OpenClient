@@ -35,11 +35,11 @@ export const current = () => store;
 export const useStore = () => useSyncExternalStore((w) => (watchers.add(w), () => watchers.delete(w)), () => store);
 
 let n = 0;
-export function toast(text: string, bad = false) {
+export function toast(text: string, bad = false, ms = bad ? 9000 : 4000) {
   const mine = ++n;
   if (bad) play("error");
   set({ toast: { text, bad, n: mine } });
-  setTimeout(() => store.toast?.n === mine && set({ toast: null }), bad ? 9000 : 4000);
+  setTimeout(() => store.toast?.n === mine && set({ toast: null }), ms);
 }
 
 /** Runs something that may fail and shows the message if it does. Returns undefined after an error. */

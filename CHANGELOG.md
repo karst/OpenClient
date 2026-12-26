@@ -5,6 +5,8 @@ Changed something that people notice? Add a line under today's date (year-month-
 
 ## 2026-12-27
 
+- The B button (and Esc) goes one step back inside a module's page, instead of closing the whole window. PrismLauncher uses it: from browsing mods you go back to the mods you have.
+- Modules can show a short message. PrismLauncher uses it to tell which other mods were installed along.
 - Apps that can only be open once, like the Firefox module: a tile now closes the open one first, and then starts it again with that tile.
 - Windows: *Resume* and *Force close* also work for a browser that you opened from OpenClient.
 

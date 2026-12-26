@@ -167,6 +167,7 @@ A module without one, like a tool or a sound set, isn't in the library. Its tabs
 | `secrets.list` | none | Which keys are filled in: `{ curseforge: true }`. Never the key itself |
 | `ui.openFolder { root, path }` | `fs:<root>_read` | Opens it in the file manager |
 | `ui.show { tab }` | none | Switches to one of your tabs |
+| `ui.notify { text }` | none | Shows a short message at the bottom of the screen for 8 seconds, with your app's name in front. Older versions of OpenClient give an error, so catch it |
 | `ui.install` | none | Offers to install the app that your module belongs to. The user confirms it |
 | `fs.rename { root, from, to }` | `fs:<root>_write` | A file or a folder. Never overwrites |
 | `fs.copy { root, path, to: { root, path }, keep, title }` | `fs:<root>_read` and `fs:<to>_write` | Copies a file or folder over another one, with its dates. A big copy shows a progress bar at the top, with the text "Copying" and your `title`. What it replaces goes to `save-backups`, unless `keep` is `false`. Only while the app is closed. Check `system.info` for `copy: true` first |
@@ -276,6 +277,10 @@ After the app closed, `system.info` tells how: `ended: { how, code, signal, secs
 ## One thing at a time
 
 Add `title: "My world"` to `openclient.render` while the user is looking at one thing inside the app. Your tabs then fill the window under that title. Leave it out again to go back.
+
+## Going back
+
+Give a button `back: true` and the B button of a controller (and Esc) presses it, instead of closing the window. Only the tab that the user sees counts. With `title` set, the back button on your first tab also works from your other tabs. Older versions of OpenClient ignore it.
 
 ## Tiles with their own page
 
