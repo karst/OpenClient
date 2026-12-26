@@ -2,6 +2,7 @@
 
 ## 2026-12-26
 
+- Discord shows the name of the game you play, and not only PokeV-Recomp. This needs build 85 or newer.
 - "Latest save" and your team update by themselves when a save comes in from another computer. This needs build 83 or newer. "Look again" now also gets the newest save first.
 - Launch starts the game right away, without PokeV-Recomp's own menu. Only when a mod still needs something, that menu opens by itself.
 - Your team, as sprites from your own game.

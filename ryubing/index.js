@@ -254,7 +254,7 @@ async function loadGame(ref) {
 }
 
 const canStart = () => { if (!s.info.installed) throw new Error("Install Ryubing first."); };
-async function start(g) { canStart(); await call("process.launch", { args: g ? [`{${g.root}}/${g.path}`] : [] }); }
+async function start(g) { canStart(); await call("process.launch", { args: g ? [`{${g.root}}/${g.path}`] : [], ...(g ? { title: g.name } : {}) }); }
 async function togglePin(g) {
   if (s.pinned.includes(g.ref)) await call("library.unpin", { id: g.ref });
   else await call("library.pin", { id: g.ref, title: g.name, subtitle: "In Ryubing", artwork: g.name, args: [`{${g.root}}/${g.path}`] });

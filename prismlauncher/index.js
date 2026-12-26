@@ -230,7 +230,7 @@ function startArgs(i, ...more) {
   // Instances of another PrismLauncher on this computer need to be told where they live.
   return [...(i.root === "other" ? ["--dir", "{other}/.."] : []), "--launch", i.id, ...more];
 }
-const start = (i, ...more) => call("process.launch", { args: startArgs(i, ...more) });
+const start = (i, ...more) => call("process.launch", { args: startArgs(i, ...more), title: i.name, artwork: "Minecraft" });
 
 async function togglePin(key) {
   const i = s.instances.find((x) => x.key === key);

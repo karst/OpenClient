@@ -432,7 +432,7 @@ async function play() {
     if (g?.update && s.info.version && s.local.version && s.local.version !== s.info.version) { await setUp(g.id); s.info = await call("system.info"); return; }
     s.local.playing = true; await saveLocal();
     // Straight into the game. Does a mod need something first? Then PokeV-Recomp opens its own screen by itself.
-    return void await call("process.launch", { args: ["--play", ...(s.local.game ? ["--game-slot", GAMES.find((x) => x.id === s.local.game).slot] : [])] });
+    return void await call("process.launch", { args: ["--play", ...(s.local.game ? ["--game-slot", GAMES.find((x) => x.id === s.local.game).slot] : [])], ...(g ? { title: g.name } : {}) });
   }
   await show();
   // Two games? Then you choose. Is something missing? Then the screen says what.

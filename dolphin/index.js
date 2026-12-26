@@ -693,7 +693,7 @@ async function start(path, state) {
   await writeMod(g, true);
   if (hasPad(g)) await setPad(g).catch(() => {});
   await tellDolphin().catch(() => {});
-  await call("process.launch", { args: startArgs(g, state) });
+  await call("process.launch", { args: startArgs(g, state), title: g.name, artwork: g.name.replace(/ \(disc \d+\)$/, "") });
 }
 async function togglePin(g) {
   if (s.pinned.includes(g.path)) await call("library.unpin", { id: g.path });
