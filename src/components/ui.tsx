@@ -65,15 +65,19 @@ export function TextField({ value, onSave, label, placeholder, multiline, secret
 
 /** A drop-down that also works with a controller. */
 export function Choice({ title, value, options, onPick }: { title: string; value: string; options: { id: string; name: string }[]; onPick: (id: string) => void }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(false), [find, setFind] = useState("");
+  const long = options.length > 40, words = find.trim().toLowerCase();
+  const shown = long ? options.filter((o) => o.name.toLowerCase().includes(words)).slice(0, words ? 200 : undefined) : options;
   return (
     <>
-      <Btn onClick={() => setOpen(true)} className="max-w-full" aria-label={title}><span className="truncate">{options.find((o) => o.id === value)?.name ?? (value || "Choose")}</span> ▾</Btn>
+      <Btn onClick={() => { setFind(""); setOpen(true); }} className="max-w-full" aria-label={title}><span className="truncate">{options.find((o) => o.id === value)?.name ?? (value || "Choose")}</span> ▾</Btn>
       {open && (
         <Dialog title={title} onClose={() => setOpen(false)}>
           {options.length === 0 && <p className="text-dim">Nothing to choose from.</p>}
+          {long && <input data-f className="field mb-2" type="text" aria-label="Search" placeholder="Search" spellCheck={false} value={find} onChange={(e) => setFind(e.target.value)} />}
+          {long && shown.length === 0 && <p className="text-dim">Nothing found.</p>}
           <div className="flex flex-col gap-1">
-            {options.map((o) => (
+            {shown.map((o) => (
               <button key={o.id} data-f data-first={o.id === value || undefined} type="button" onClick={() => { setOpen(false); onPick(o.id); }}
                 className={`rounded px-3 py-2 text-left break-all focus:bg-raised ${o.id === value ? "font-bold text-accent" : ""}`}>{o.name}</button>
             ))}

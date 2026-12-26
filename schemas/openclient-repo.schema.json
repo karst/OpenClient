@@ -453,6 +453,20 @@
             "properties": { "title": { "type": "string" }, "root": { "type": "string" }, "path": { "type": "string" } }
           }
         },
+        "tools": {
+          "type": "object",
+          "description": "Helper programs that come with the app, for process.tool",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["title", "paths"],
+            "properties": {
+              "title": { "type": "string", "description": "What it does, for the screen where you allow it" },
+              "args": { "type": "array", "items": { "type": "string" }, "description": "Always go first" },
+              "env": { "type": "object", "additionalProperties": { "type": "string" } },
+              "paths": { "type": "object", "additionalProperties": { "type": "string" }, "description": "windows, linux or macos -> next to the program of the app, or inside its AppImage" }
+            }
+          }
+        },
         "launch": {
           "type": "string",
           "description": "The Launch button sends this action to the module, which starts the app itself with process.launch. For an app that first needs something from the module."

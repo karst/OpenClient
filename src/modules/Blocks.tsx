@@ -8,7 +8,7 @@ import type { Block, Picture as Src } from "./ui";
 /** Pictures we already have, so scrolling back doesn't load them again. */
 const seen = new Map<string, string>();
 
-function Picture({ box, src, className, alt = "" }: { box: string; src: Src; className: string; alt?: string }) {
+function Picture({ box, src, className, alt = "", whole }: { box: string; src: Src; className: string; alt?: string; /** Show all of it, without a background. For sprites. */ whole?: boolean }) {
   const key = box + JSON.stringify(src), ref = useRef<HTMLDivElement>(null), [data, setData] = useState(seen.get(key));
   useEffect(() => {
     setData(seen.get(key));
@@ -26,7 +26,7 @@ function Picture({ box, src, className, alt = "" }: { box: string; src: Src; cla
     watch.observe(ref.current!);
     return () => watch.disconnect();
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
-  return <div ref={ref} className={`shrink-0 overflow-hidden bg-raised ${className}`}>{data && <img src={data} alt={alt} className="size-full object-cover" />}</div>;
+  return <div ref={ref} className={`shrink-0 overflow-hidden ${whole ? "" : "bg-raised"} ${className}`}>{data && <img src={data} alt={alt} className={`size-full ${whole ? "object-contain" : "object-cover"}`} />}</div>;
 }
 
 function Editor({ label, value, save, onSave }: { label: string; value: string; save: string; onSave: (v: string) => void }) {
@@ -36,6 +36,15 @@ function Editor({ label, value, save, onSave }: { label: string; value: string; 
       <textarea data-f className="field w-full" rows={14} aria-label={label} placeholder={label} value={draft ?? value} onChange={(e) => setDraft(e.target.value)} />
       <Btn kind="main" disabled={save ? !(draft ?? value).trim() : !changed} onClick={() => { onSave(draft ?? value); setDraft(null); }}>{save || (changed || !value ? "Save" : "Saved")}</Btn>
     </div>
+  );
+}
+
+function Numbers({ label, min, max, items, onSave }: { label: string; min: number; max: number; items: { label: string; value: number }[]; onSave: (v: string) => void }) {
+  const now = items.map((x) => x.value), put = (i: number, v: string) => { const n = Math.round(Number(v)); if (v.trim() && Number.isFinite(n)) onSave(now.map((x, j) => (j === i ? Math.min(max, Math.max(min, n)) : x)).join(",")); };
+  return (
+    <Row title={label}>
+      {items.map((x, i) => <label key={i} className="flex w-16 flex-col items-center gap-1 text-xs text-dim [&>input]:text-center">{x.label}<TextField label={`${label}: ${x.label}`} value={String(x.value)} onSave={(v) => put(i, v)} /></label>)}
+    </Row>
   );
 }
 
@@ -62,11 +71,15 @@ export function Blocks({ box, tile, blocks }: { box: string; tile?: string; bloc
   const [sure, setSure] = useState<{ text: string; label: string; go: () => void } | null>(null), [big, setBig] = useState<string | null>(null);
   const act = (action: string, extra?: object) => tell(box, "action", { id: action, tile, ...extra });
   const press = (b: { label: string; confirm: string }, go: () => void) => (b.confirm ? setSure({ text: b.confirm, label: b.label, go }) : go());
+  const times = new Map<string, number>();
   return (
     <>
       {blocks.map((b, i) => {
         // Keys that stay the same when other lines appear above. Otherwise React makes a new button, and you lose your place.
-        const id = "id" in b ? `${b.type}:${b.id}` : `${b.type}${i}`;
+        const name = "id" in b ? `${b.type}:${b.id}` : `${b.type}${i}`, before = times.get(name) ?? 0;
+        // The same button twice on one screen? Then they still need different keys, or React leaves old ones behind.
+        times.set(name, before + 1);
+        const id = before ? `${name}#${before}` : name;
         switch (b.type) {
           case "heading": return <h3 key={i} className="mt-4 text-lg font-bold">{b.text}</h3>;
           case "text": return <p key={i} className="py-1 whitespace-pre-wrap text-dim">{b.text}</p>;
@@ -76,6 +89,20 @@ export function Blocks({ box, tile, blocks }: { box: string; tile?: string; bloc
           case "input": return <Row key={id} title={b.label}><TextField label={b.label} value={b.value} onSave={(value) => act(b.id, { value })} /></Row>;
           case "select": return <Row key={id} title={b.label}><Choice title={b.label} value={b.value} options={b.options.map((o) => ({ id: o.id, name: o.title }))} onPick={(value) => act(b.id, { value })} /></Row>;
           case "editor": return <Editor key={id} label={b.label} value={b.value} save={b.save} onSave={(value) => act(b.id, { value })} />;
+          case "tiles": return (
+            <div key={id} className={`my-3 grid gap-3 ${b.columns ? "" : "grid-cols-[repeat(auto-fill,minmax(7rem,1fr))]"}`} style={b.columns ? { gridTemplateColumns: `repeat(${b.columns}, minmax(0, 1fr))` } : undefined}>
+              {b.items.map((x, j) => (x.id
+                ? <button key={x.id} data-f type="button" aria-label={[x.title, x.subtitle].filter(Boolean).join(", ")} onClick={() => act(b.id, { item: x.id })} className={`relative flex min-w-0 flex-col items-center rounded bg-raised p-2 text-center ${x.on ? "ring-2 ring-accent" : ""}`}>
+                    {x.image && <Picture box={box} src={x.image} whole className="size-16" />}
+                    {x.badge && <span className="absolute top-1 right-2">{x.badge}</span>}
+                    {x.bad && <span className="absolute top-2 left-2 size-2 rounded-full bg-bad" />}
+                    <span className="w-full truncate text-sm font-semibold">{x.title}</span>
+                    {x.subtitle && <span className="w-full truncate text-xs text-dim">{x.subtitle}</span>}
+                  </button>
+                : <div key={j} className="min-h-28 rounded bg-raised/30" />))}
+            </div>
+          );
+          case "numbers": return <Numbers key={id} label={b.label} min={b.min} max={b.max} items={b.items} onSave={(value) => act(b.id, { value })} />;
           case "log": return <Log key={id} text={b.text} />;
           case "secret": return <Secret key={id} box={box} name={b.id} />;
           case "images": return (

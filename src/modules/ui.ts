@@ -9,6 +9,10 @@ export type Block =
   | { type: "images"; id: string; items: { id: string; title: string; image: Picture; more: More[] }[] }
   | { type: "editor"; id: string; label: string; value: string; save: string }
   | { type: "log"; text: string }
+  /** Small pictures next to each other, like a team. `columns` 0: as many as fit. Without an id a place is empty. */
+  | { type: "tiles"; id: string; columns: number; items: { id: string; title: string; subtitle: string; badge: string; bad: boolean; on: boolean; image: Picture }[] }
+  /** A few numbers in one row. All of them come back at once. */
+  | { type: "numbers"; id: string; label: string; min: number; max: number; items: { label: string; value: number }[] }
   | { type: "secret"; id: string }
   | { type: "input"; id: string; label: string; value: string }
   | { type: "select"; id: string; label: string; value: string; options: { id: string; title: string }[] };
@@ -45,9 +49,11 @@ function block(b: Record<string, unknown>): Block | null {
         image: picture(x.image), on: typeof x.on === "boolean" ? x.on : null, onLabel: text(x.onLabel, 40) })),
     } : null;
     case "input": return id ? { type: "input", id, label, value: text(b.value) } : null;
-    case "select": return id ? { type: "select", id, label, value: text(b.value, 500), options: list(b.options, 1000).map((o) => ({ id: text(o.id, 500), title: text(o.title) })) } : null;
+    case "select": return id ? { type: "select", id, label, value: text(b.value, 500), options: list(b.options, 4000).map((o) => ({ id: text(o.id, 500), title: text(o.title) })) } : null;
     case "images": return id ? { type: "images", id, items: list(b.items, 200).map((x) => ({ id: text(x.id, 500), title: text(x.title), image: picture(x.image), more: more(x.more) })) } : null;
     case "editor": return id ? { type: "editor", id, label, value: text(b.value, 100_000), save: text(b.save, 30) } : null;
+    case "tiles": return id ? { type: "tiles", id, columns: Math.min(12, Math.max(0, Math.round(Number(b.columns)) || 0)), items: list(b.items, 100).map((x) => ({ id: text(x.id), title: text(x.title), subtitle: text(x.subtitle), badge: text(x.badge, 4), bad: x.bad === true, on: x.on === true, image: picture(x.image) })) } : null;
+    case "numbers": return id ? { type: "numbers", id, label, min: Number(b.min) || 0, max: Number(b.max) || 0, items: list(b.items, 8).map((x) => ({ label: text(x.label, 20), value: Number(x.value) || 0 })) } : null;
     case "log": return { type: "log", text: text(b.text, 1_000_000) };
     case "secret": return id ? { type: "secret", id } : null;
     default: return null;

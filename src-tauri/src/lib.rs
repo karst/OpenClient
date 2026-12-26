@@ -35,6 +35,7 @@ mod family;
 mod handoff;
 mod steam;
 mod swap;
+mod tools;
 mod steamgriddb;
 mod sync;
 mod twins;
@@ -1465,7 +1466,7 @@ async fn module_rpc(c: St<'_>, id: String, method: String, params: Value) -> R<V
         rpc::Reply::Value(v) => Ok(v),
         rpc::Reply::Fetch(url, body) => c.module_fetch(&b, m, &url, body.as_ref()).await,
         rpc::Reply::ImageUrl(url) => c.module_image(m, &url).await,
-        rpc::Reply::Info => Ok(json!({ "os": OS, "running": c.running.lock().unwrap().contains(&id), "installed": b.installed.is_some(), "installing": b.installed.is_none() && c.busy.lock().unwrap().contains(&id), "backup": c.backup_folder().is_some() && !b.no_backup, "packs": true, "copy": true, "progress": true, "osEnv": true, "left": c.left_running(&id).map(|f| f.open()), "partners": b.module.iter().flat_map(|m| rpc::partners(&m.def, false)).map(|n| {
+        rpc::Reply::Info => Ok(json!({ "os": OS, "running": c.running.lock().unwrap().contains(&id), "installed": b.installed.is_some(), "installing": b.installed.is_none() && c.busy.lock().unwrap().contains(&id), "backup": c.backup_folder().is_some() && !b.no_backup, "packs": true, "copy": true, "progress": true, "osEnv": true, "tools": !m.def.tools.is_empty(), "version": b.installed.as_ref().map(|i| i.version.clone()), "left": c.left_running(&id).map(|f| f.open()), "partners": b.module.iter().flat_map(|m| rpc::partners(&m.def, false)).map(|n| {
             let o = c.db.get(&format!("{}--{}", b.repo_id, repos::slug(&n))).ok();
             let running = o.as_ref().is_some_and(|o| c.running.lock().unwrap().contains(&o.id));
             let save = o.as_ref().and_then(|o| c.db.setting(&format!("latest_save:{}", o.id))).and_then(|s| serde_json::from_str::<Value>(&s).ok());
@@ -1479,7 +1480,16 @@ async fn module_rpc(c: St<'_>, id: String, method: String, params: Value) -> R<V
             c.pick_folder(&id, name, title, start).await.map(|x| json!(x))
         }
         rpc::Reply::Games => { let c = c.inner().clone(); tokio::task::spawn_blocking(move || c.games(&b)).await.map_err(|e| e.to_string())? }
-        rpc::Reply::Copy { from, to, keep, title } => {
+        rpc::Reply::Tool { name, args } => {
+            if !b.trusted { return Err("untrusted".into()) }
+            if c.running.lock().unwrap().contains(&id) || c.left_running(&id).is_some_and(|f| f.open()) { return Err(format!("Close {} first.", b.name)) }
+            // Not while a sync reads the same files.
+            let _one_at_a_time = c.syncing.lock().await;
+            let (def, dir, cache) = (m.def.tools[&name].clone(), c.dir(&id).current(), c.data.join("tools").join(&id));
+            let (code, out, err) = tokio::task::spawn_blocking(move || tools::find(&b, &dir, &def, &cache).and_then(|p| tools::run(&p, &def, &args, Duration::from_secs(120)))).await.map_err(|e| e.to_string())??;
+            Ok(json!({ "code": code, "out": out, "err": err }))
+        }
+        rpc::Reply::Copy { from, to, keep, title, fresh } => {
             if c.running.lock().unwrap().contains(&id) { return Err(format!("Close {} first.", b.name)) }
             // Not while a sync reads the same files.
             let _one_at_a_time = c.syncing.lock().await;
@@ -1488,6 +1498,7 @@ async fn module_rpc(c: St<'_>, id: String, method: String, params: Value) -> R<V
             let n = tokio::task::spawn_blocking(move || {
                 // A small save is there right away. A bar would only flash.
                 let n = swap::swap(&from, &to, old.as_deref(), &|done, all| if all > 4 << 20 { step(done, all) });
+                if fresh && n.is_ok() { swap::touch(&to); }
                 let _ = app.emit("progress", json!({ "id": bid, "stage": "", "done": 0, "total": 0 }));
                 n
             }).await.map_err(|e| e.to_string())??;

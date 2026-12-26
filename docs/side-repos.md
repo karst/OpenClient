@@ -158,6 +158,7 @@ A module without one, like a tool or a sound set, isn't in the library. Its tabs
 | `ui.install` | none | Offers to install the app that your module belongs to. The user confirms it |
 | `fs.rename { root, from, to }` | `fs:<root>_write` | A file or a folder. Never overwrites |
 | `fs.copy { root, path, to: { root, path }, keep, title }` | `fs:<root>_read` and `fs:<to>_write` | Copies a file or folder over another one, with its dates. A big copy shows a progress bar at the top, with the text "Copying" and your `title`. What it replaces goes to `save-backups`, unless `keep` is `false`. Only while the app is closed. Check `system.info` for `copy: true` first |
+| `fs.copy` with `fresh: true` | | Gives the copy the date of now, like for a save that you put back |
 | `fs.remove { root, path }` | `fs:<root>_write` | Only for files this module downloaded |
 | `fs.import { root, path, types }` | `fs:<root>_write` | Lets the user pick a file, and copies it into the folder `path` |
 | `library.pin { id, title, subtitle, args, artwork }` | `library:shortcuts` and `process:spawn` | Adds a tile to the main page. It starts this box's app with these `args`. The same `id` again changes the tile. `artwork` is what to look for on SteamGridDB, if that isn't the app itself |
@@ -167,6 +168,7 @@ A module without one, like a tool or a sound set, isn't in the library. Its tabs
 | `net.fetch { url, json }` | `net:<host>` | The page's text, up to 5 MB. Only https. With `json` it sends that along (POST) |
 | `fs.hash { root, path }` | `fs:<root>_read` | `{ sha1, sha512, murmur2 }`: fingerprints to look a file up with |
 | `ui.openUrl { url }` | `net:<host>` | Opens the page in the user's browser |
+| `process.tool { tool, args }` | the helper is in `module.tools` | Runs a helper program that comes with the app, and gives `{ code, out, err }`. `"tools": { "saves": { "title": "Change your saves", "args": ["--saves"], "paths": { "windows": "tools/help.exe", "linux": "usr/bin/help" } } }`. The path is next to the app's program, or inside its AppImage. `args` in the manifest always go first. Not while the app runs. `system.info` has `tools: true` if this version of OpenClient can do it |
 | `process.stopLeft` | `process:spawn` | Stops this box's own app if it still runs from before OpenClient closed. `system.info` has `left: true` then. Only on Linux |
 | `process.launch { args, progress, log }` | `process:spawn` | Starts this box's own app. `{name}` in an argument becomes the full path of that folder. Does the app do a job without a window, and write lines like `progress 0.25 Building...`? With `progress: true` those become a progress bar, and the time doesn't count as play time. Does it write them to a file instead? Then add `log: { root, path }`. |
 | `steamos.deckyStatus` | `steamos:decky:status` | `{ supported, installed, version }` |

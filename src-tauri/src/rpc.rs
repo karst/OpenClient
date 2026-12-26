@@ -130,6 +130,7 @@ pub fn explain(def: &ModuleDef, at: &Place) -> Vec<Value> {
         json!({ "id": p, "title": title, "details": details })
     }).chain((!hosts.is_empty()).then(|| json!({ "id": "net", "title": "Use the internet, but only these sites", "details": [hosts.join(", ")] })))
       .chain(def.secrets.values().map(|s| json!({ "id": s.title, "title": format!("Use your {}, if you fill one in", s.title), "details": [format!("Only for {}. The module itself can't read it", s.hosts.join(", "))] })))
+      .chain((!def.tools.is_empty()).then(|| json!({ "id": "tools", "title": "Use the helper programs of this app", "details": def.tools.values().map(|t| t.title.clone()).collect::<Vec<_>>() })))
       .chain((!def.sounds.is_empty()).then(|| json!({ "id": "sounds", "title": "Replace menu sounds", "details": [def.sounds.keys().cloned().collect::<Vec<_>>().join(", ")] }))).collect()
 }
 
@@ -149,7 +150,7 @@ pub enum Reply {
     Info, Secrets, BackupItems, /** Get the newest saves of this app, and of the ones it shares a folder with. */ BackupNewest, BackupChoose { item: String, on: bool }, OpenFolder(PathBuf), ImageUrl(String),
     PickFolder { name: String, title: String, /** Where the window opens, if that folder exists. */ start: String },
     /// From, to, and a short name for the place of what it replaces. None = don't keep that.
-    Copy { from: PathBuf, to: PathBuf, keep: Option<String>, title: String }, Games, Game { how: String, path: String, pack: Option<Pack> },
+    Copy { from: PathBuf, to: PathBuf, keep: Option<String>, title: String, /** Give the copy the date of now. */ fresh: bool }, Tool { name: String, args: Vec<String> }, Games, Game { how: String, path: String, pack: Option<Pack> },
     /// None = take the tile away again
     Pin { id: String, shortcut: Option<Shortcut> }, Pins,
 }
@@ -409,6 +410,14 @@ pub fn handle(m: &Module, at: &Place, method: &str, params: &Value) -> R<Reply> 
             fill_args(m, at, &mut args);
             return Ok(Reply::Spawn(args));
         }
+        "process.tool" => {
+            // No permission with a name of its own: older versions refuse a whole side repo when they see one they don't know.
+            let name = arg(params, "tool")?;
+            if !m.def.tools.contains_key(name) { return Err("That helper wasn't declared.".into()) }
+            let mut args: Vec<String> = serde_json::from_value(params.get("args").cloned().unwrap_or(json!([]))).map_err(|_| "\"args\" must be a list of texts.")?;
+            fill_args(m, at, &mut args);
+            return Ok(Reply::Tool { name: name.into(), args });
+        }
         "process.stopLeft" => { need(m, "process:spawn")?; return Ok(Reply::StopLeft) }
         "steamos.deckyStatus" => {
             need(m, "steamos:decky:status")?;
@@ -437,7 +446,7 @@ pub fn handle(m: &Module, at: &Place, method: &str, params: &Value) -> R<Reply> 
             let to = &params["to"];
             let (root, path) = (arg(to, "root")?, arg(to, "path")?);
             let (from, to) = (readable(m, at, params)?, target(m, at, root, path)?);
-            return Ok(Reply::Copy { from, to, keep: (params["keep"] != false).then(|| format!("{root}/{path}")), title: params["title"].as_str().unwrap_or("").chars().take(80).collect() });
+            return Ok(Reply::Copy { from, to, keep: (params["keep"] != false).then(|| format!("{root}/{path}")), title: params["title"].as_str().unwrap_or("").chars().take(80).collect(), fresh: params["fresh"] == true });
         }
         "fs.remove" => {
             let (root, path) = (arg(params, "root")?, arg(params, "path")?);

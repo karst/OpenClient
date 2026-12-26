@@ -5,6 +5,8 @@ Changed something that people notice? Add a line under today's date (year-month-
 
 ## 2026-12-26
 
+- Modules can show small pictures like a team, and a row of numbers. Long lists have a search box.
+- Modules can use the helper programs that come with an app, like one that changes saves. You see that when you turn the module on.
 - "Last played" is the moment you stopped playing. Before, it was the moment you started, so after midnight it said "Yesterday".
 - PokeV-Recomp gets your newest save from your other computers when you press Launch.
 

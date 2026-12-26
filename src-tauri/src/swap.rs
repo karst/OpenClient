@@ -81,6 +81,11 @@ pub fn swap(from: &Path, to: &Path, old: Option<&Path>, step: &dyn Fn(u64, u64))
     Ok(list.len())
 }
 
+/// Everything in it was changed just now. A save that you put back is the newest one again, also for your other computers.
+pub fn touch(p: &Path) {
+    for (rel, _) in files(p).unwrap_or_default() { let _ = fs::File::options().write(true).open(inside(p, &rel)).and_then(|f| f.set_modified(std::time::SystemTime::now())); }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -46,7 +46,7 @@ async function request(box: Box, method: string, params: Record<string, unknown>
       await api.agreeOwnGames();
       return api.moduleRpc(box.id, method, params);
     }
-    if (String(e) !== "untrusted") throw e;
+    if (String(e) !== "untrusted" || method === "process.tool") throw e; // a helper can wait until you started the app once
     const yes = await ask({ title: `Run ${box.name}?`, yes: "Run it", lines: [], text: `This program was downloaded from ${origin(box)}. It can do anything on this computer that you can. Only run it if you trust that project. OpenClient asks this once per app.` });
     if (!yes) return false;
     await api.trust(box.id);

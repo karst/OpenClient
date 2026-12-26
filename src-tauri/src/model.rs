@@ -92,7 +92,7 @@ pub struct Release {
 }
 
 /// What is unpacked on disk for a box.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Default, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Installed {
     pub version: String,
     pub asset: String,
@@ -460,6 +460,21 @@ pub struct ModuleDef {
     /// Folders for the Folders tab, with a name that people understand. `root` is one of `paths`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub folders: Vec<FolderDef>,
+    /// Helper programs that come with the app. See tools.rs.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub tools: BTreeMap<String, ToolDef>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ToolDef {
+    /// What it does, for the screen where you allow it: "Change your saves".
+    pub title: String,
+    /// These always go first, so the module can't use it for anything else.
+    pub args: Vec<String>,
+    pub env: BTreeMap<String, String>,
+    /// system -> where it is, next to the app's program or inside its AppImage
+    pub paths: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
