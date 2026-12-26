@@ -47,6 +47,8 @@ Does it take that from an environment variable? Use `"env": { "MY_DATA": "{data}
 
 Without it, OpenClient tries the ways many apps listen to: `XDG_DATA_HOME` and friends on Linux, `APPDATA` and `LOCALAPPDATA` on Windows. The user can switch this off per app, so also list the usual folder after `{data}` in `paths` and `backup`.
 
+Does the app read a settings file that must be next to the program itself? Then `"files": { "settings/policies.json": "{}" }` puts it there before every start. Programs aren't allowed.
+
 Does the app take a file to open, with options only after it? Then add `"args_last": true` to `data`.
 
 Does it have an option to fill the screen? Put it in `"fullscreen"`, like `"fullscreen": ["-f"]`. It's only used when you play from Steam's Big Picture or on a Steam Deck in Gaming Mode.
@@ -210,6 +212,18 @@ Some projects publish on their own website. If that has a JSON page about the ne
 ```
 
 `version`, `date`, `files` and `file_url` are the names that the page uses. OpenClient only downloads from `hosts`, over https.
+
+Does the page only tell the version? Then give the address per system yourself. `{version}` becomes the newest version:
+
+```json
+"feed": { "url": "https://game.org/versions.json", "hosts": ["dl.game.org"], "page": "https://game.org/download", "version": "LATEST", "files": "none", "file_url": "none",
+          "links": { "windows_x86_64": { "url": "https://dl.game.org/{version}/Setup.exe", "name": "game-{version}-windows-x86_64.7z" } },
+          "sums": "https://dl.game.org/{version}/SHA256SUMS" }
+```
+
+- Some installers are a small program with a 7z behind it. End `name` with `.7z`, and OpenClient unpacks it without running it
+- With `sums`, OpenClient checks the download with that list, and installs nothing if it doesn't match
+- Older versions of OpenClient need `files` and `file_url`, and can't install such an app yet
 
 ## A folder that the user chooses, and their own games
 

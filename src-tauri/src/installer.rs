@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs::{self, File, OpenOptions},
-    io::{self, Read, Write},
+    io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     time::{Duration, UNIX_EPOCH},
 };
@@ -132,10 +132,31 @@ pub fn extract(file: &Path, name: &str, dest: &Path) -> R<()> {
     }
 }
 
+/// Some installers, like Firefox's, are a small program with a 7z behind it. This finds where the 7z starts.
+fn start_of_7z(f: &mut File) -> io::Result<u64> {
+    let mut head = vec![];
+    Read::by_ref(f).take(4 << 20).read_to_end(&mut head)?;
+    // The mark of a 7z, and the first number of its version. The small program can have the mark in its own code.
+    let start = head.windows(7).position(|w| w == b"7z\xBC\xAF\x27\x1C\x00").unwrap_or(0) as u64;
+    f.seek(SeekFrom::Start(start))
+}
+
+/// A file that seems to begin somewhere further on.
+struct Later { file: File, start: u64 }
+impl Read for Later { fn read(&mut self, b: &mut [u8]) -> io::Result<usize> { self.file.read(b) } }
+impl Seek for Later {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        let at = self.file.seek(match to { SeekFrom::Start(n) => SeekFrom::Start(n + self.start), other => other })?;
+        at.checked_sub(self.start).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "before the start"))
+    }
+}
+
 /// Like the others, but this library leaves checking the names to us.
 fn un7z(file: &Path, dest: &Path) -> R<()> {
     let mut escaped = None;
-    sevenz_rust2::decompress_file_with_extract_fn(file, dest, |entry, reader, _| {
+    let mut f = File::open(file).map_err(|e| e.to_string())?;
+    let start = start_of_7z(&mut f).map_err(|e| e.to_string())?;
+    sevenz_rust2::decompress_with_extract_fn(Later { file: f, start }, dest, |entry, reader, _| {
         let rel = entry.name().replace('\\', "/");
         let rel = rel.trim_end_matches('/');
         if !crate::sync::safe(rel) { escaped = Some(rel.to_string()); return Ok(false) }
@@ -364,6 +385,12 @@ mod tests {
         let z = t.path().join("a.7z");
         sevenz_rust2::compress_to_path(t.path().join("in"), &z).unwrap();
         extract(&z, "App.7z", &t.path().join("out")).unwrap();
+        // The same with a program in front, like an installer.
+        let mut sfx = b"MZ some program".repeat(1000);
+        sfx.extend(fs::read(&z).unwrap());
+        fs::write(t.path().join("sfx"), sfx).unwrap();
+        extract(&t.path().join("sfx"), "App.7z", &t.path().join("out2")).unwrap();
+        assert_eq!(fs::read_to_string(t.path().join("out2/App-x64/Sys/a.ini")).unwrap(), "x");
         assert_eq!((fs::read(t.path().join("out/App-x64/App.exe")).unwrap().len(), fs::read_to_string(t.path().join("out/App-x64/Sys/a.ini")).unwrap().as_str()), (100_000, "x"));
     }
 

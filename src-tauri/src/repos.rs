@@ -224,6 +224,15 @@ impl GitHub<'_> {
         read_feed(f, &v, develop)
     }
 
+    /// The published hash of a file from a website, if that has a list of them. An error if the list can't be read:
+    /// then we don't install something without checking it.
+    pub async fn feed_sum(&self, f: &Feed, version: &str) -> R<Option<String>> {
+        let Some(l) = f.links.get(&platform_key()).filter(|_| !f.sums.is_empty()) else { return Ok(None) };
+        let (u, file) = (allowed(f, &fill(&f.sums, version)).ok_or("The address of the checksums is wrong.")?, fill(&l.url, version));
+        let r = self.http.get(crate::modnet::route(&u)).timeout(std::time::Duration::from_secs(30)).send().await.map_err(net)?.error_for_status().map_err(net)?;
+        sum_for(&r.text().await.map_err(net)?, &file).map(Some).ok_or_else(|| "The project's list of checksums doesn't have this file, so nothing was installed.".into())
+    }
+
     /// Finds out where a project publishes its develop versions: in the same repo (empty text),
     /// or in a sister repo such as OpenRCT2-binaries.
     pub async fn develop_repo(&self, src: &str) -> R<String> {
@@ -261,14 +270,31 @@ impl GitHub<'_> {
     }
 }
 
+fn fill(s: &str, version: &str) -> String { s.replace("{version}", version) }
+
+/// A changed or hacked website still can't send you to another one.
+fn allowed(f: &Feed, url: &str) -> Option<reqwest::Url> {
+    reqwest::Url::parse(url).ok().filter(|u| u.scheme() == "https" && f.hosts.iter().any(|h| u.host_str() == Some(h)))
+}
+
+/// Finds a file in a list with lines like "<hash>  win64/en-US/App Setup 1.0.exe". The path is the end of the address.
+fn sum_for(list: &str, url: &str) -> Option<String> {
+    let url = url.replace("%20", " ");
+    list.lines().filter_map(|l| l.split_once("  ")).find(|(h, p)| h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit()) && url.ends_with(&format!("/{}", p.trim()))).map(|(h, _)| h.to_lowercase())
+}
+
 fn read_feed(f: &Feed, v: &serde_json::Value, develop: bool) -> R<Release> {
     let text = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
     let tag = text(&f.version);
     if tag.is_empty() || tag.len() > 60 { return Err("The website doesn't say what the newest version is.".into()) }
+    if !f.links.is_empty() {
+        // The version becomes a part of an address, so it can only be a version.
+        if !tag.chars().all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c)) || tag.contains("..") { return Err("The website gives a strange version.".into()) }
+        let assets = f.links.get(&platform_key()).into_iter().filter_map(|l| Some(Asset { name: fill(&l.name, &tag), url: crate::modnet::route(&allowed(f, &fill(&l.url, &tag))?), size: 0, digest: None })).collect();
+        return Ok(Release { tag, page: f.page.clone(), assets, prerelease: develop, date: text(&f.date) });
+    }
     let assets = v.get(&f.files).and_then(|x| x.as_array()).into_iter().flatten().filter_map(|x| {
-        let u = reqwest::Url::parse(x.get(&f.file_url)?.as_str()?).ok()?;
-        // A changed or hacked website still can't send you to another one.
-        if u.scheme() != "https" || !f.hosts.iter().any(|h| u.host_str() == Some(h)) { return None }
+        let u = allowed(f, x.get(&f.file_url)?.as_str()?)?;
         let name = u.path_segments()?.next_back().filter(|n| !n.is_empty() && !n.contains('%'))?.to_string();
         Some(Asset { name, url: crate::modnet::route(&u), size: 0, digest: None })
     }).collect();
@@ -301,8 +327,8 @@ pub fn parse_manifest(text: &str) -> R<Manifest> {
                 ("github_release", None) => {}
                 ("web_release", Some(f)) => {
                     let https = |u: &str| reqwest::Url::parse(u).is_ok_and(|u| u.scheme() == "https" && u.host_str().is_some_and(|h| h.contains('.')));
-                    if !https(&f.url) || !(f.develop_url.is_empty() || https(&f.develop_url)) || !https(&f.page) || f.hosts.is_empty() || [&f.version, &f.files, &f.file_url].iter().any(|x| x.is_empty()) {
-                        return Err("openclient-repo.json: \"feed\" needs https addresses, hosts, version, files and file_url.".into());
+                    if !https(&f.url) || !(f.develop_url.is_empty() || https(&f.develop_url)) || !https(&f.page) || f.hosts.is_empty() || f.version.is_empty() || (f.links.is_empty() && (f.files.is_empty() || f.file_url.is_empty())) || f.links.values().any(|l| l.name.is_empty() || l.name.contains(['/', '\\']) || allowed(f, &fill(&l.url, "1")).is_none()) {
+                        return Err("openclient-repo.json: \"feed\" needs https addresses, hosts, version, and files with file_url or links.".into());
                     }
                 }
                 _ => return Err(format!("openclient-repo.json: unknown source type \"{}\".", s.kind)),
@@ -482,6 +508,40 @@ mod tests {
         let r = read_feed(&f, &v, false).unwrap();
         assert_eq!((r.tag.as_str(), r.assets.len(), r.assets[0].name.as_str()), ("2609b", 1, "game-x64.7z"));
         assert!(read_feed(&f, &serde_json::json!({}), false).is_err());
+    }
+
+    #[test]
+    fn makes_the_address_when_a_website_only_tells_the_version() {
+        let link = Link { url: "https://dl.game.org/{version}/App%20Setup%20{version}.exe".into(), name: "app-{version}.7z".into() };
+        let f = Feed { hosts: vec!["dl.game.org".into()], version: "LONG".into(), links: [(platform_key(), link)].into(), ..Default::default() };
+        let r = read_feed(&f, &serde_json::json!({ "LONG": "140.7.0esr" }), false).unwrap();
+        // Another test sends addresses to a pretend server, so only look at the end.
+        assert!(r.assets[0].name == "app-140.7.0esr.7z" && r.assets[0].url.ends_with("dl.game.org/140.7.0esr/App%20Setup%20140.7.0esr.exe"), "{:?}", r.assets[0]);
+        for bad in ["../x", "1/2", "1?x", "1..2"] { assert!(read_feed(&f, &serde_json::json!({ "LONG": bad }), false).is_err(), "{bad}"); }
+        let evil = Feed { hosts: vec!["other.org".into()], ..f };
+        assert!(read_feed(&evil, &serde_json::json!({ "LONG": "1" }), false).unwrap().assets.is_empty());
+        let (a, b) = ("a".repeat(64), "B".repeat(64));
+        let list = format!("{a}  win32/App Setup 1.0.exe\n{b}  win64/App Setup 1.0.exe\n");
+        assert_eq!(sum_for(&list, "https://x.org/1.0/win64/App%20Setup%201.0.exe"), Some("b".repeat(64)));
+        assert_eq!(sum_for(&list, "https://x.org/1.0/mac/App%20Setup%201.0.exe"), None);
+    }
+
+    /// Not part of the normal tests, because it needs the internet. OPENCLIENT_TEST_ENTRY: an entry of a side repo, as a file.
+    /// OPENCLIENT_TEST_TO: where to install it.
+    #[tokio::test]
+    #[ignore]
+    async fn installs_from_a_real_website() {
+        let text = std::fs::read_to_string(std::env::var("OPENCLIENT_TEST_ENTRY").unwrap()).unwrap();
+        let m = parse_manifest(&text).unwrap();
+        let f = m.entries.iter().find_map(|e| e.source.as_ref()?.feed.clone().filter(|f| !f.links.is_empty())).unwrap();
+        let http = Client::new();
+        let gh = GitHub { http: &http, token: None };
+        let r = gh.from_feed(&f, false).await.unwrap();
+        let sum = gh.feed_sum(&f, &r.tag).await.unwrap();
+        println!("{} {} {:?}", r.tag, r.assets[0].url, sum);
+        let to = std::path::PathBuf::from(std::env::var("OPENCLIENT_TEST_TO").unwrap());
+        crate::installer::install(&http, crate::installer::BoxDir(to.clone()), to.join("x.part"), &r.assets[0], sum, &|_, _, _| {}).await.unwrap();
+        println!("{:?}", &crate::runner::find_executables(&to.join("current"), "firefox")[..2]);
     }
 
     #[test]

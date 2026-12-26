@@ -171,6 +171,7 @@ pub fn command(b: &AppBox, dir: &Path, extra_args: &[String]) -> R<Command> {
         // No instructions from a side repo? Then try the ways that most apps listen to.
         if b.data == (DataDef { fullscreen: b.data.fullscreen.clone(), no_steam_layer: b.data.no_steam_layer, only_steam_pad: b.data.only_steam_pad, through_steam: b.data.through_steam, ..Default::default() }) { for (k, v) in own_folders(OS, runner, &data) { let _ = fs::create_dir_all(&v); cmd.env(k, v); } }
     }
+    if b.is_contained() { put_files(&b.data, exe.parent().unwrap_or(dir))?; }
     if OS == "linux" && b.data.no_steam_layer { cmd.env(STEAM_LAYER, "1"); }
     if only_steam_pad(b) { cmd.envs(pad_env(std::env::var("SDL_GAMECONTROLLER_IGNORE_DEVICES").ok())); }
     let args = shell_words::split(&b.settings.args).map_err(|_| "The launch arguments have an unclosed quote.".to_string())?;
@@ -187,6 +188,17 @@ pub fn command(b: &AppBox, dir: &Path, extra_args: &[String]) -> R<Command> {
     if !cwd.is_dir() { return Err(format!("The working folder {} doesn't exist.", cwd.display())) }
     cmd.current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     Ok(cmd)
+}
+
+/// Settings that an app only reads next to its own program, like the policies of Firefox.
+fn put_files(d: &DataDef, dir: &Path) -> R<()> {
+    for (path, text) in &d.files {
+        if !crate::sync::safe(path) || crate::rpc::is_program(path) || crate::sync::escapes(dir, &dir.join(path)) { return Err(format!("openclient-repo.json: \"{path}\" can't be put next to the program.")) }
+        let to = dir.join(path);
+        if fs::read_to_string(&to).is_ok_and(|t| t == *text) { continue }
+        fs::create_dir_all(to.parent().unwrap_or(dir)).and_then(|_| fs::write(&to, text)).map_err(|e| format!("Can't write {}: {e}", to.display()))?;
+    }
+    Ok(())
 }
 
 /// Environment variables that tell an app where its folders are. Not every app looks at them:
@@ -292,6 +304,15 @@ mod tests {
         assert!(run(&b).ends_with(&format!("|--dir={data} --big --last")) && !run(&b).starts_with(&data));
         b.contained = Some(false);
         assert!(run(&b).ends_with("|--big --last"));
+    }
+
+    #[test]
+    fn settings_next_to_the_program() {
+        let t = tempfile::tempdir().unwrap();
+        let d = |p: &str| DataDef { files: [(p.to_string(), "{}".to_string())].into(), ..Default::default() };
+        put_files(&d("distribution/policies.json"), t.path()).unwrap();
+        assert_eq!(fs::read_to_string(t.path().join("distribution/policies.json")).unwrap(), "{}");
+        for bad in ["../x.json", "run.sh", "/etc/x"] { assert!(put_files(&d(bad), t.path()).is_err(), "{bad}"); }
     }
 
     #[test]

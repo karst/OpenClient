@@ -413,7 +413,7 @@ impl Core {
 
         let hash = match asset.digest.as_deref().and_then(|d| d.strip_prefix("sha256:")) {
             Some(h) => Some(h.to_string()),
-            None => self.checksum_file(&rel, &asset.name).await,
+            None => match &b.feed { Some(f) if !f.sums.is_empty() => self.github().feed_sum(f, &rel.tag).await?, _ => self.checksum_file(&rel, &asset.name).await },
         };
         let last = Mutex::new(Instant::now() - Duration::from_secs(1));
         let stage = |s: &str, done: u64, total: u64| {

@@ -205,6 +205,22 @@
                 "file_url": {
                   "type": "string",
                   "description": "The name of the field with the address, in every file"
+                },
+                "links": {
+                  "type": "object",
+                  "description": "For a page that only tells the version: the address of the file per system, like \"windows_x86_64\". {version} becomes the newest version",
+                  "additionalProperties": {
+                    "type": "object",
+                    "required": ["url", "name"],
+                    "properties": {
+                      "url": { "type": "string" },
+                      "name": { "type": "string", "description": "What to call the file. End it with .7z to unpack an installer that is really a 7z" }
+                    }
+                  }
+                },
+                "sums": {
+                  "type": "string",
+                  "description": "The address of a list with the SHA-256 of every file"
                 }
               }
             }
@@ -352,6 +368,11 @@
           "type": "object",
           "description": "How to tell the app to keep its files in its own folder. {data} becomes the full path of that folder.",
           "properties": {
+            "files": {
+              "type": "object",
+              "description": "Small settings files that must be next to the program itself: path -> text",
+              "additionalProperties": { "type": "string" }
+            },
             "args": {
               "$ref": "#/$defs/list",
               "description": "Options for the program, like --user-data-path={data}"

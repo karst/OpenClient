@@ -302,6 +302,8 @@ pub struct DataDef {
     /// also when you opened OpenClient without Steam. That needs OpenClient or the app in Steam's library.
     pub through_steam: bool,
     pub find: Vec<FindDef>,
+    /// Small settings files that must be next to the program itself: path -> text.
+    pub files: BTreeMap<String, String>,
 }
 
 /// The "before" part of openclient-repo.json: where to find this app if it was already on the computer.
@@ -564,6 +566,19 @@ pub struct Feed {
     pub date: String,
     pub files: String,
     pub file_url: String,
+    /// For a page that only tells the version: the address of the file for each system, like "windows_x86_64".
+    pub links: BTreeMap<String, Link>,
+    /// A list with the SHA-256 of every file of that version.
+    pub sums: String,
+}
+
+/// "{version}" in here becomes the newest version.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Link {
+    pub url: String,
+    /// What to call the file. An installer that is really a 7z can be unpacked if its name here ends with .7z.
+    pub name: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
