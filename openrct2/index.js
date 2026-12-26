@@ -210,6 +210,7 @@ async function toggle(list, item, on) {
   let found;
   try {
     if (list === "spacepack") { const x = s.space.list.find((y) => y.id === item); found = { text: x.about, images: x.small || x.large ? [shot("1", x.title, x.large ?? x.small)] : [] }; }
+    else if (list === "m:pick") found = await aboutObject(mk.inFolder.find((o) => o.id === item));
     else found = await (list === "nepark" ? aboutNe : aboutRctgo)(item);
     if (!found.text && !found.images.length) found.text = "The site has no pictures or description of this one.";
   } catch (e) { found = { text: `⚠ ${e.message}`, images: [] }; }
@@ -242,7 +243,7 @@ const DAT = { 1: ["scenery_small", 28], 2: ["scenery_large", 22], 3: ["scenery_w
 const PALETTES = { general: 10, "waves-0": 16, "waves-1": 32, "waves-2": 48, "sparkles-0": 80, "sparkles-1": 96, "sparkles-2": 112 };
 
 const fresh = () => ({ name: "", names: {}, lang: "nl-NL", picture: null, tracks: [], merry: false, folder: "", inFolder: [], find: "", entries: [], colors: null, ducks: true, row: "all", shot: "", shotBytes: null });
-s.make = { can: false, what: "music", by: "", folders: [], shots: [], own: [], step: null, ...fresh() };
+s.make = { can: false, inside: false, what: "music", by: "", folders: [], shots: [], own: [], step: null, ...fresh() };
 const mk = s.make;
 
 const slug = (t) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40);
@@ -301,6 +302,168 @@ async function readObject(root, path) {
   return { id: `$DAT:${flags}|${code}`, kind: known[0], title: name || code.trim(), inside, end };
 }
 
+// ---- the pictures in an object
+//
+// The game keeps a picture as numbers from 0 to 255, and each number is a color in the palette. 0 = see-through.
+// Three groups of 12 numbers are special: those are the colors that you choose yourself when you build. Like in the
+// game's own list, we show them in red, yellow and brown.
+
+const REMAP = [[243, 58], [202, 46], [46, 106]]; // the number that the group starts with, and the color we show instead
+let ramp = null, asking = null;
+/** The game's own colors, as [red, green, blue]. We keep them, so this also works without internet the next time. */
+const gameColors = () => (asking ??= loadColors());
+async function loadColors() {
+  const read = (t) => { const c = JSON.parse(t); if (!Array.isArray(c) || c.length !== 236) throw new Error("no colors"); return c; };
+  let list = await call("fs.readText", { root: "workshop", path: "colors.json" }).then(read).catch(() => null);
+  if (!list) {
+    list = JSON.parse(await call("net.fetch", { url: DEFAULT_WATER })).properties.palettes.general.colours;
+    await call("fs.writeText", { root: "workshop", path: "colors.json", text: JSON.stringify(list) }).catch(() => {});
+  }
+  return (ramp = Array.from({ length: 256 }, (_, i) => { const c = list[i - 10] ?? "#000000"; return [1, 3, 5].map((j) => parseInt(c.slice(j, j + 2), 16)); }));
+}
+
+/** The number to show for number `n`, when you can choose the colors in `on` (first, second, third). */
+function shown(n, on) {
+  for (let k = 0; k < 3; k++) if (on[k] && n >= REMAP[k][0] && n < REMAP[k][0] + 12) return n - REMAP[k][0] + REMAP[k][1];
+  return n;
+}
+
+/** The list of pictures at `at`: how many, how long, 16 bytes about each one, and then the pictures themselves. */
+function sheet(b, at) {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength), n = v.getUint32(at, true), list = at + 8, data = list + n * 16;
+  if (n > 50000 || data > b.length) throw new Error("The pictures in this file are damaged.");
+  return { count: n, get(i, on) {
+    if (!(i >= 0 && i < n)) return null;
+    const h = list + i * 16, from = data + v.getUint32(h, true), w = v.getInt16(h + 4, true), height = v.getInt16(h + 6, true), packed = v.getUint16(h + 12, true) & 4;
+    if (w <= 0 || height <= 0 || w > 1024 || height > 1024) return null;
+    const px = new Uint8ClampedArray(w * height * 4);
+    const put = (x, y, c) => { if (!c || x >= w) return; const p = (y * w + x) * 4, [r, g, bl] = ramp[shown(c, on)]; px[p] = r; px[p + 1] = g; px[p + 2] = bl; px[p + 3] = 255; };
+    for (let y = 0; y < height; y++) {
+      if (!packed) { for (let x = 0; x < w; x++) put(x, y, b[from + y * w + x]); continue; }
+      // Packed: every line has pieces of "how many, from where, the colors". The last piece has 128 added to how many.
+      if (from + y * 2 + 1 >= b.length) break;
+      let p = from + v.getUint16(from + y * 2, true), last = false;
+      while (!last && p + 1 < b.length) { const many = b[p] & 127, x = b[p + 1]; last = b[p] > 127; for (let j = 0; j < many; j++) put(x + j, y, b[p + 2 + j]); p += 2 + many; }
+    }
+    return { w, h: height, x: v.getInt16(h + 8, true), y: v.getInt16(h + 10, true), px };
+  } };
+}
+
+/** Where the pictures start in an old object, and what the game does with them. The parts before it differ per kind. */
+function datPictures(o) {
+  const b = o.inside, v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  let at = o.end + 16, on = [false, false, false], extra = [], moves = false; // 16: the scenery group it was made for
+  if (o.kind === "scenery_small") {
+    const f = v.getUint32(6, true), has = (n) => !!((f >>> n) & 1);
+    on = [has(10), has(10) && has(19), false]; moves = has(4);
+    if (has(9)) extra.push([4, true]);
+    if (has(7)) extra.push([4, false]);
+    if (has(15)) { at++; while (at < b.length && b[at] !== 255) at++; at++; }
+  } else if (o.kind === "scenery_large") {
+    on = [true, true, false]; moves = !!(b[7] & 8);
+    if (b[7] & 4) at += 1038; // letters for a sign
+    while (at + 1 < b.length && v.getUint16(at, true) !== 0xffff) at += 9;
+    at += 2;
+  } else if (o.kind === "scenery_wall") {
+    on = [true, !!(b[7] & 64), !!(b[7] & 128)];
+    if (b[7] & 2) extra.push([6, true]); else if (b[7] & 16) extra.push([1, false]);
+  } else if (o.kind === "footpath_banner") { on = [true, false, false]; extra.push([1, false]); }
+  const all = sheet(b, at);
+  return { on, extra, moves, get: async (i) => all.get(i, on) };
+}
+
+/** The same for a .parkobj. Its pictures are PNG files, or one file in the game's own format. */
+function jsonPictures(o, root, path) {
+  const p = o.json.properties ?? {}, wall = o.kind === "scenery_wall", banner = o.kind === "footpath_banner";
+  const on = [!!p.hasPrimaryColour || banner, !!p.hasSecondaryColour, !!p.hasTertiaryColour], extra = [], files = new Map();
+  if (p.hasGlass) extra.push([wall ? 6 : 4, true]);
+  if (p.hasOverlayImage) extra.push([4, false]);
+  if ((wall && p.isDoor && !p.hasGlass) || banner) extra.push([1, false]);
+  const file = (name, use) => { if (!files.has(name)) files.set(name, call("fs.readInside", { root, path, name, bytes: true }).then((t) => use(toBytes(t)))); return files.get(name); };
+  // One text can stand for many pictures: "$LGX:images.dat[0..15]".
+  const list = (o.json.images ?? []).flatMap((x) => {
+    const t = typeof x === "string" ? x : x?.gx;
+    if (typeof t !== "string") return [x];
+    const r = t.match(/^(.*)\[(\d+)(?:\.\.(\d+))?\]$/);
+    if (!r) return [t.startsWith("$LGX:") ? { sheet: t.slice(5), whole: true } : { path: t }];
+    const a = Number(r[2]), z = Number(r[3] ?? r[2]), many = Math.min(Math.abs(z - a) + 1, 5000);
+    return Array.from({ length: many }, (_, i) => (r[1].startsWith("$LGX:") ? { sheet: r[1].slice(5), at: a + (z < a ? -i : i), x: x.x, y: x.y } : null));
+  });
+  return { on, extra, moves: !!p.isAnimated, get: async (i) => {
+    const whole = list[0]?.whole ? { ...list[0], at: i } : null, x = whole ?? list[i];
+    if (!x) return null;
+    if (x.sheet) { const got = (await file(x.sheet, (b) => sheet(b, 0))).get(x.at, on); return got && { ...got, x: x.x ?? got.x, y: x.y ?? got.y }; }
+    if (!x.path) return null;
+    const from = await file(x.path, (b) => createImageBitmap(new Blob([b])));
+    const w = x.srcWidth || from.width, h = x.srcHeight || from.height, c = document.createElement("canvas");
+    if (w > 1024 || h > 1024) return null;
+    c.width = w; c.height = h;
+    const g = c.getContext("2d", { willReadFrequently: true });
+    g.drawImage(from, -(x.srcX ?? 0), -(x.srcY ?? 0));
+    const px = g.getImageData(0, 0, w, h).data, special = new Map();
+    REMAP.forEach(([a, b], k) => { if (on[k]) for (let j = 0; j < 12; j++) special.set(ramp[a + j].join(), ramp[b + j]); });
+    if (special.size) for (let j = 0; j < px.length; j += 4) { const to = px[j + 3] && special.get(`${px[j]},${px[j + 1]},${px[j + 2]}`); if (to) [px[j], px[j + 1], px[j + 2]] = to; }
+    return { w, h, x: x.x ?? 0, y: x.y ?? 0, px };
+  } };
+}
+
+/** Puts the parts of side `side` on top of each other, like the game does. */
+async function sideOf(from, side) {
+  const parts = [];
+  for (const [add, glass] of [[0, false], ...from.extra]) { const x = await from.get(side + add); if (x && x.px.some((c, i) => i % 4 === 3 && c)) parts.push({ ...x, glass }); }
+  if (!parts.length) return null;
+  const left = Math.min(...parts.map((p) => p.x)), top = Math.min(...parts.map((p) => p.y)), w = Math.max(...parts.map((p) => p.x + p.w)) - left, h = Math.max(...parts.map((p) => p.y + p.h)) - top;
+  if (w > 2048 || h > 2048) return null;
+  const c = document.createElement("canvas"), g = c.getContext("2d");
+  c.width = w; c.height = h;
+  for (const p of parts) {
+    const one = document.createElement("canvas");
+    one.width = p.w; one.height = p.h;
+    one.getContext("2d").putImageData(new ImageData(p.px, p.w, p.h), 0, 0);
+    g.globalAlpha = p.glass ? 0.35 : 1;
+    g.drawImage(one, p.x - left, p.y - top);
+  }
+  return c;
+}
+
+/** Makes it fit in the middle of a picture of this size, as large as possible, with sharp pixels. */
+function framed(c, width, height) {
+  const fit = Math.min(width / c.width, height / c.height), k = fit >= 1 ? Math.floor(fit) : fit, out = document.createElement("canvas"), g = out.getContext("2d");
+  out.width = width; out.height = height;
+  g.imageSmoothingEnabled = k < 1;
+  g.drawImage(c, Math.round((width - c.width * k) / 2), Math.round((height - c.height * k) / 2), Math.round(c.width * k), Math.round(c.height * k));
+  return { data: out.toDataURL("image/png").split(",")[1] };
+}
+
+const pictures = (o, root, path) => (o.json ? (mk.inside ? jsonPictures(o, root, path) : null) : datPictures(o));
+/** The small picture for a list. null = it has none, or we can't read it. The name still shows then. */
+async function thumb(o, root, path) {
+  try { await gameColors(); const from = pictures(o, root, path), c = from && await sideOf(from, 0); return c ? framed(c, 80, 56) : null; } catch { return null; }
+}
+
+/** What shows under the chevron: every side, and what the file says about itself. */
+async function aboutObject(o) {
+  const full = await readObject("objects", o.path), out = [], seen = new Set();
+  let from = null, trouble = "";
+  try {
+    if (!ramp) asking = null;
+    await gameColors(); from = pictures(full, "objects", o.path);
+    for (let side = 0; from && side < (/^scenery_(small|large)$/.test(o.kind) ? 4 : 1); side++) {
+      const c = await sideOf(from, side);
+      if (!c) continue;
+      const image = framed(c, 640, 360);
+      if (!seen.has(image.data)) { seen.add(image.data); out.push({ id: String(side), title: `Side ${side + 1}`, image, full: image }); }
+    }
+  } catch (e) { trouble = e.message; }
+  if (out.length === 1) out[0].title = o.title;
+  const n = from?.on.filter(Boolean).length ?? 0, by = full.json?.authors;
+  return { images: out, text: [
+    [SCENERY[o.kind], n && `you can choose ${n === 1 ? "1 color" : `${n} colors`}`, from?.moves && "it moves"].filter(Boolean).join(", "),
+    by?.length && `Made by ${[by].flat().join(", ")}`, `File: ${o.path}`, `Name inside the game: ${full.json ? full.id : full.id.split("|")[1].trim()}`,
+    !out.length && (trouble ? `⚠ ${trouble}` : full.json && !mk.inside ? "Update OpenClient to see the pictures of this kind of file." : "This file has no picture of its own that OpenClient can show."),
+  ].filter(Boolean).join("\n") };
+}
+
 /** Any picture becomes a small PNG that fits. The game only knows see-through or not, nothing in between. */
 async function shrink(bytes, width, height, edge = 0) {
   const from = await createImageBitmap(new Blob([bytes])).catch(() => { throw new Error("That isn't a picture that OpenClient can read."); });
@@ -354,12 +517,17 @@ async function findFolders(path = "", deep = 0) {
 async function loadFolder() {
   const path = mk.folder === "." ? "" : mk.folder, all = (await call("fs.list", { root: "objects", path })).filter((f) => !f.dir && ["dat", "pob", "parkobj"].includes(type(f.name)));
   const found = [];
+  if (!ramp) asking = null; // it went wrong before, so ask again
+  if (!(await gameColors().catch(() => null))) s.note = "Couldn't get the game's colors from GitHub, so you only see names for now.";
   // A few at a time: that's much faster than one by one, and doesn't ask for hundreds at once.
   for (let i = 0; i < all.length; i += 12) {
     mk.step = { label: `Reading scenery: ${i} of ${all.length}`, value: i / all.length }; draw();
-    found.push(...(await Promise.all(all.slice(i, i + 12).map((f) => readObject("objects", path ? `${path}/${f.name}` : f.name).catch(() => null)))));
+    found.push(...(await Promise.all(all.slice(i, i + 12).map(async (f) => {
+      const at = path ? `${path}/${f.name}` : f.name, o = await readObject("objects", at).catch(() => null);
+      return o && SCENERY[o.kind] ? { id: o.id, kind: o.kind, title: o.title, path: at, image: await thumb(o, "objects", at) } : null;
+    }))));
   }
-  mk.inFolder = found.filter((o) => o && SCENERY[o.kind]).map(({ id, kind, title }) => ({ id, kind, title })).sort((a, b) => a.title.localeCompare(b.title));
+  mk.inFolder = found.filter(Boolean).sort((a, b) => a.title.localeCompare(b.title));
   if (!mk.inFolder.length) s.note = "There is no scenery in this folder that can go in a group.";
 }
 
@@ -494,9 +662,9 @@ function makeTab(status) {
     if (mk.inFolder.length) {
       const words = mk.find.toLowerCase(), shown = mk.inFolder.filter((o) => o.title.toLowerCase().includes(words)), chosen = new Set(mk.entries.map((e) => e.id));
       blocks.push({ type: "input", id: "m:find", label: "Search", value: mk.find }, btn("all", `Add all ${shown.length}`),
-        { type: "list", id: "m:pick", items: shown.slice(0, 500).map((o) => ({ id: o.id, title: o.title, subtitle: SCENERY[o.kind], on: chosen.has(o.id), onLabel: "In the group" })) });
+        { type: "list", id: "m:pick", items: shown.slice(0, 500).map((o) => ({ id: o.id, title: o.title, subtitle: SCENERY[o.kind], image: o.image, on: chosen.has(o.id), onLabel: "In the group", open: !!s.open[`m:pick|${o.id}`], details: s.open[`m:pick|${o.id}`] })) });
     }
-    if (mk.entries.length) blocks.push(head(`In the group: ${mk.entries.length}`), btn("none", "Take everything out"), { type: "list", id: "m:entry", items: mk.entries.slice(0, 500).map((o) => ({ id: o.id, title: o.title, subtitle: SCENERY[o.kind], more: [{ id: "up", label: "Up" }, { id: "down", label: "Down" }, { id: "out", label: "Remove" }] })) });
+    if (mk.entries.length) blocks.push(head(`In the group: ${mk.entries.length}`), btn("none", "Take everything out"), { type: "list", id: "m:entry", items: mk.entries.slice(0, 500).map((o) => ({ id: o.id, title: o.title, subtitle: SCENERY[o.kind], image: o.image, more: [{ id: "up", label: "Up" }, { id: "down", label: "Down" }, { id: "out", label: "Remove" }] })) });
     blocks.push(head("Picture on the tab"), ...image("Without one you get a small tree. OpenClient makes it the right size."));
   }
   if (mk.what === "palette") {
@@ -536,7 +704,7 @@ async function make(what, rest, { item, value, action }) {
   if (what === "folders") return work("Looking for scenery...", async () => { mk.folders = await findFolders(); if (!mk.folders.length) s.note = "There is no extra scenery yet. Install some on the RCTSpace tab, or add an object file."; });
   if (what === "folder") { mk.folder = value; mk.find = ""; mk.inFolder = []; return work("Reading the scenery...", () => loadFolder().finally(() => { mk.step = null; })); }
   const add = (list) => { const have = new Set(mk.entries.map((e) => e.id)); mk.entries.push(...list.filter((o) => !have.has(o.id))); };
-  if (what === "file") return work("Choose an object...", () => picked(["dat", "pob", "parkobj", "json"], async (p) => { const o = await readObject("workshop", p); if (!SCENERY[o?.kind]) throw new Error("That object can't go in a scenery group. Small and large scenery, walls, banners and path items can."); add([{ id: o.id, kind: o.kind, title: o.title }]); s.note = `Added ${o.title}. The game also needs that file itself in its object folder.`; }));
+  if (what === "file") return work("Choose an object...", () => picked(["dat", "pob", "parkobj", "json"], async (p) => { const o = await readObject("workshop", p); if (!SCENERY[o?.kind]) throw new Error("That object can't go in a scenery group. Small and large scenery, walls, banners and path items can."); add([{ id: o.id, kind: o.kind, title: o.title, image: await thumb(o, "workshop", p) }]); s.note = `Added ${o.title}. The game also needs that file itself in its object folder.`; }));
   if (what === "all") { add(mk.inFolder.filter((o) => o.title.toLowerCase().includes(mk.find.toLowerCase()))); return draw(); }
   if (what === "none") { mk.entries = []; return draw(); }
   if (what === "pick") { if (value) add(mk.inFolder.filter((o) => o.id === item)); else mk.entries = mk.entries.filter((e) => e.id !== item); return draw(); }
@@ -666,7 +834,7 @@ openclient.on("action", async ({ id, item, value, action, open: on }) => {
 openclient.on("refresh", () => { if (!s.busy) loadFiles().then(draw); });
 work("", async () => { 
   const info = await call("system.info");
-  s.spread = !!info.roots; mk.can = !!info.make;
+  s.spread = !!info.roots; mk.can = !!info.make; mk.inside = !!info.inside;
   await loadFiles();
   if (!mk.can) return;
   // Songs of something that you never finished.
