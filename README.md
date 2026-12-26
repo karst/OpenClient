@@ -6,7 +6,7 @@ Then pick the ones you want. OpenClient first shows what each module wants to do
 | Module | What it does |
 |---|---|
 | **PrismLauncher** | Makes and starts Minecraft instances, and puts them on the main page. Every instance has a page for its version, loader, mods, resource packs, shaders, worlds, servers, screenshots, notes, options and logs. |
-| **OpenRCT2** | Installs plugins from openrct2plugins.org and parks from New Element. Lists parks on RCTgo and opens their page. |
+| **OpenRCT2** | Installs plugins from openrct2plugins.org and parks from New Element, and scenery, scenarios, tracks and parks from RCTSpace. Lists parks on RCTgo and opens their page. Shows pictures and descriptions. |
 | **Dolphin** | Shows the GameCube and Wii games in a folder that you choose, and starts them. Every game has a page for its saves, save states, settings, textures, cheats, screenshots and notes. Mods with Riivolution patches are in the list too: put the `.json` that Dolphin makes (*Start with Riivolution Patches > Save as Preset*) in your games folder, and the files of the mod in Dolphin's `Load/Riivolution`. |
 | **Ryubing** | Shows the Switch games in folders that you choose, starts them, and puts them on the main page. Keeps a copy of every save and mod in your backup, per game. Brings saves, mods, some settings and game folders over from Ryujinx, Yuzu, Suyu, Eden, Citron and Sudachi, which are only read. |
 | **PokeV-Recomp** | Turns your own copy of Pokémon Scarlet or Violet into a PC program. Finds your game, update, DLC and mods in the Ryubing module, and uses the same save, with one backup for both. Needs OpenClient build 73 or newer. |
@@ -33,7 +33,8 @@ The PrismLauncher module uses its documented command line options (`--launch`, `
 - **Ryubing** comes without games, and this module can't download any. Use copies of games that you own. Console keys and firmware are never copied, downloaded or backed up: you add your own in Ryubing itself. Ryubing makes the place for a save when you first start a game, so for a new game: start it once, close it, and the save goes in. This one needs a recent OpenClient test build (59 or newer).
 - **PokeV-Recomp** comes without games too. For your own files it needs `prod.keys` of your own console. The module never touches that file, and has no access to Ryubing's folder with keys.
 - **RCTgo** asks programs not to use its download links. So you download in your browser, and *Add a downloaded file* puts the park in the game.
+- **RCTSpace** keeps the old downloads of RCT*Mart. Files for RollerCoaster Tycoon 3 and Windows programs, like trainers, can't be installed. This tab needs the newest OpenClient test build.
 
 Each module has its own `CHANGELOG.md`, which OpenClient shows in *Settings > Changelog > Modules*. Changed something that people notice? Add a line there under today's date.
 
-MIT licensed. Not affiliated with PrismLauncher, OpenRCT2, Dolphin, Ryubing, Nintendo, Modrinth, New Element, RCTgo or openrct2plugins.org.
+MIT licensed. Not affiliated with PrismLauncher, OpenRCT2, Dolphin, Ryubing, Nintendo, Modrinth, New Element, RCTgo, RCTSpace or openrct2plugins.org.

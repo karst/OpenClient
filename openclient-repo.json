@@ -252,9 +252,9 @@
       "shelf": "games",
       "name": "OpenRCT2",
       "author": "karst",
-      "summary": "Plugins and parks for RollerCoaster Tycoon 2",
+      "summary": "Plugins, parks and scenery for RollerCoaster Tycoon 2",
       "changelog": "openrct2/CHANGELOG.md",
-      "description": "RollerCoaster Tycoon 2, open source. Find plugins, and parks from New Element and RCTgo. You need the original game's files.",
+      "description": "RollerCoaster Tycoon 2, open source. Find plugins, parks from New Element and RCTgo, and scenery, scenarios and tracks from RCTSpace. You need the original game's files.",
       "steamgriddb": {
         "game_name": "OpenRCT2"
       },
@@ -366,7 +366,19 @@
         "entry": "openrct2/index.js",
         "folders": [
           {"title": "Plugins", "root": "plugins"},
-          {"title": "Parks", "root": "parks"}
+          {"title": "Parks", "root": "parks"},
+          {
+            "title": "Scenery and other objects",
+            "root": "objects"
+          },
+          {
+            "title": "Scenarios",
+            "root": "scenarios"
+          },
+          {
+            "title": "Tracks",
+            "root": "tracks"
+          }
         ],
         "permissions": [
           "process:spawn",
@@ -374,6 +386,12 @@
           "fs:plugins_write",
           "fs:parks_read",
           "fs:parks_write",
+          "fs:objects_read",
+          "fs:objects_write",
+          "fs:scenarios_read",
+          "fs:scenarios_write",
+          "fs:tracks_read",
+          "fs:tracks_write",
           "net:openrct2plugins.org",
           "net:github.com",
           "net:api.github.com",
@@ -382,7 +400,11 @@
           "net:api.nedesigns.com",
           "net:parks.nedesigns.com",
           "net:www.nedesigns.com",
-          "net:rctgo.com"
+          "net:rctgo.com",
+          "net:thumb.rctgo.com",
+          "net:img.rctgo.com",
+          "net:screenshots.nedesigns.com",
+          "net:rctmart.rctspace.com"
         ],
         "paths": {
           "plugins": {
@@ -411,6 +433,48 @@
             "macos": [
               "{data}/save",
               "~/Library/Application Support/OpenRCT2/save"
+            ]
+          },
+          "objects": {
+            "windows": [
+              "{data}/object",
+              "{documents}/OpenRCT2/object"
+            ],
+            "linux": [
+              "{data}/object",
+              "~/.config/OpenRCT2/object"
+            ],
+            "macos": [
+              "{data}/object",
+              "~/Library/Application Support/OpenRCT2/object"
+            ]
+          },
+          "scenarios": {
+            "windows": [
+              "{data}/scenario",
+              "{documents}/OpenRCT2/scenario"
+            ],
+            "linux": [
+              "{data}/scenario",
+              "~/.config/OpenRCT2/scenario"
+            ],
+            "macos": [
+              "{data}/scenario",
+              "~/Library/Application Support/OpenRCT2/scenario"
+            ]
+          },
+          "tracks": {
+            "windows": [
+              "{data}/track",
+              "{documents}/OpenRCT2/track"
+            ],
+            "linux": [
+              "{data}/track",
+              "~/.config/OpenRCT2/track"
+            ],
+            "macos": [
+              "{data}/track",
+              "~/Library/Application Support/OpenRCT2/track"
             ]
           }
         }

@@ -1,5 +1,10 @@
 # OpenRCT2 module
 
+## 2026-12-26
+
+- New: an RCTSpace tab with the downloads of RCT*Mart, like UCES. Scenery, scenarios, tracks and parks each go to the right folder of OpenRCT2. Needs the newest version of OpenClient.
+- Parks show a small picture. Press the arrow next to one for its description, banner and screenshots, for New Element, RCTgo and RCTSpace.
+
 ## 2026-12-25
 
 - Shows its folders in the new Folders tab, like the ones with games and mods.
