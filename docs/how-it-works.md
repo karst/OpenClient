@@ -127,6 +127,8 @@ GitHub puts a build number inside the program (`OPENCLIENT_BUILD`). `updater.rs`
 
 `CHANGELOG.md` is in the root of the repo. The build puts its text inside the program, so *Settings > Changelog* always fits the version you have, also without internet. Each module has its own file in its side repo, which comes along when OpenClient checks for updates. (`Changelog.tsx`, `changelog.ts`, and `changelog` in `sync_manifest` in `lib.rs`)
 
+The *Apps* subtab shows what projects write with their releases on GitHub, GitLab or a Forgejo site. OpenClient asks for that when you open an app, and remembers it for half an hour. The texts are Markdown with links, pictures and HTML; only the words are kept, so nothing in them can run or load. (`notes.rs` and `notes.ts`)
+
 When you change something that people notice, add a line under today's date. If two branches both add lines, git keeps them all (`.gitattributes`).
 
 ## The files
@@ -164,6 +166,8 @@ When you change something that people notice, add a line under today's date. If 
 | `src-tauri/src/secrets.rs` | API keys |
 | `src-tauri/src/gamepad.rs` | Controllers |
 | `src/App.tsx` | The main screen |
+| `src-tauri/src/notes.rs` | What projects write with their releases |
+| `src/notes.ts` | Turns those texts into simple lines |
 | `src/changelog.ts` | Reads a CHANGELOG.md |
 | `src/input/` | Turns arrows, D-pad and mouse into one kind of movement |
 | `src/components/` | The visible parts |

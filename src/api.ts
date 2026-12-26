@@ -103,6 +103,9 @@ export type Offer = { sha256: string; title: string; from: string; url: string; 
 /** What the sync is doing. done and total are bytes. */
 export type SyncStep = false | { step: "look" } | { step: "check"; name: string } | { step: "up" | "down"; files: number; done: number; total: number };
 
+/** What a project wrote about one release. `yours` = the version you have. */
+export type Note = { tag: string; date: string; prerelease: boolean; text: string; yours: boolean };
+
 export type Battery = { percent: number; charging: boolean };
 
 export const DRIVE = "gdrive:";
@@ -135,6 +138,8 @@ export const api = {
   programKeep: (id: string, on: boolean) => invoke<void>("program_keep", { id, on }),
   programSave: (id: string) => invoke<void>("program_save", { id }),
   programGet: (id: string, library?: string) => invoke<void>("program_get", { id, library }),
+  releaseNotes: (id: string) => invoke<Note[]>("release_notes", { id }),
+  openProject: (id: string) => invoke<void>("open_project", { id }),
   openPage: (input: string) => invoke<void>("open_page", { input }),
   add: (input: string, asset?: string, name?: string, shelf?: ShelfId) => invoke<void>("add_repo", { input, asset, name, shelf }),
   pickModule: (repo: string, id: string) => invoke<void>("pick_module", { repo, id }),

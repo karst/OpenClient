@@ -6,6 +6,7 @@ Changed something that people notice? Add a line under today's date (year-month-
 ## 2026-12-26
 
 - Modules can download from links that only have a number in them. OpenRCT2 uses it for RCTgo.
+- Settings > Changelog > Apps: what changed in the apps you installed, in the words of the projects themselves. It also marks the version you have.
 - A small music player at the bottom right. It goes on while you look at something else, and you can pause, go to another song, or close it with the X.
 - Long lists of modules scroll on without pages. Only the lines close to your screen are loaded.
 - Modules can install programs from more websites, like Firefox from Mozilla. The new Firefox module uses it: browse and stream with a controller, with tiles for Netflix, your own Jellyfin server and other websites.

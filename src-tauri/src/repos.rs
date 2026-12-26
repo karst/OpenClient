@@ -121,6 +121,9 @@ pub struct ApiRelease {
     prerelease: bool,
     #[serde(default)]
     published_at: Option<String>,
+    /// What the project wrote about it.
+    #[serde(default)]
+    body: Option<String>,
     #[serde(default)]
     assets: Vec<ApiAsset>,
 }
@@ -143,6 +146,12 @@ impl From<ApiRelease> for Release {
                 .map(|a| Asset { name: a.name, url: a.browser_download_url, size: a.size, digest: a.digest })
                 .collect(),
         }
+    }
+}
+
+impl From<ApiRelease> for crate::notes::Note {
+    fn from(r: ApiRelease) -> Self {
+        Self { tag: r.tag_name, date: r.published_at.unwrap_or_default(), prerelease: r.prerelease, text: crate::cut(r.body.unwrap_or_default(), 20_000), yours: false }
     }
 }
 
@@ -195,6 +204,16 @@ impl GitHub<'_> {
             v.sort_by(|a, b| b.date.cmp(&a.date));
             v
         }))
+    }
+
+    /// What the project wrote about its recent releases, newest first.
+    pub async fn notes(&self, repo: &str) -> R<Vec<crate::notes::Note>> {
+        let r = RepoRef::parse(repo)?;
+        if r.host.is_some() { return crate::sites::notes(self.http, &r).await }
+        let all = self.api::<Vec<ApiRelease>>(&format!("/repos/{repo}/releases?per_page=30")).await?.ok_or_else(|| format!("GitHub can't find {repo}."))?;
+        let mut all: Vec<crate::notes::Note> = all.into_iter().filter(|r| !r.draft).map(Into::into).collect();
+        all.sort_by(|a, b| b.date.cmp(&a.date));
+        Ok(all)
     }
 
     /// The version this box should have, depending on whether it follows develop versions.

@@ -4,7 +4,7 @@
 //!
 //! Some sites have a filter against bots. OpenClient always says who it is and never works around such a filter.
 
-use crate::{model::*, repos::{net, ApiRelease, RepoRef}, R};
+use crate::{model::*, notes::Note, repos::{net, ApiRelease, RepoRef}, R};
 use reqwest::{Client, StatusCode};
 use serde::{de::DeserializeOwned, Deserialize};
 use std::{collections::HashMap, sync::{LazyLock, Mutex}, time::{Duration, Instant}};
@@ -73,6 +73,8 @@ struct LabRelease {
     #[serde(default)]
     released_at: Option<String>,
     #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
     upcoming_release: bool,
     #[serde(default)]
     assets: LabAssets,
@@ -101,6 +103,12 @@ impl From<LabRelease> for Release {
     }
 }
 
+impl From<LabRelease> for Note {
+    fn from(r: LabRelease) -> Self {
+        Note { tag: r.tag_name, date: r.released_at.unwrap_or_default(), prerelease: false, text: crate::cut(r.description.unwrap_or_default(), 20_000), yours: false }
+    }
+}
+
 /// Downloads have to be https too.
 fn secure(mut r: Release) -> Release {
     r.assets.retain(|a| a.url.starts_with("https://") || a.url.strip_prefix("http://").and_then(|u| u.split('/').next()).is_some_and(local));
@@ -116,22 +124,30 @@ fn project(r: &RepoRef, k: Kind) -> (String, String) {
     (host, at)
 }
 
-/// Recent releases, newest first. None = the project doesn't exist.
-pub async fn releases(http: &Client, r: &RepoRef) -> R<Option<Vec<Release>>> {
+/// Recent releases, in the shape that the caller wants. None = the project doesn't exist.
+async fn list<T: From<ApiRelease> + From<LabRelease>>(http: &Client, r: &RepoRef) -> R<Option<Vec<T>>> {
     let k = kind(http, r.site()).await?;
     let (host, at) = project(r, k);
-    let mut all: Vec<Release> = match k {
-        Kind::Forgejo => {
-            let Some(v) = json::<Vec<ApiRelease>>(http, &host, &format!("{at}/releases?limit=30")).await? else { return Ok(None) };
-            v.into_iter().filter(|r| !r.draft).map(Into::into).collect()
-        }
-        Kind::GitLab => {
-            let Some(v) = json::<Vec<LabRelease>>(http, &host, &format!("{at}/releases?per_page=30")).await? else { return Ok(None) };
-            v.into_iter().filter(|r| !r.upcoming_release).map(Into::into).collect()
-        }
-    };
+    Ok(match k {
+        Kind::Forgejo => json::<Vec<ApiRelease>>(http, &host, &format!("{at}/releases?limit=30")).await?
+            .map(|v| v.into_iter().filter(|r| !r.draft).map(Into::into).collect()),
+        Kind::GitLab => json::<Vec<LabRelease>>(http, &host, &format!("{at}/releases?per_page=30")).await?
+            .map(|v| v.into_iter().filter(|r| !r.upcoming_release).map(Into::into).collect()),
+    })
+}
+
+/// Recent releases, newest first. None = the project doesn't exist.
+pub async fn releases(http: &Client, r: &RepoRef) -> R<Option<Vec<Release>>> {
+    let Some(mut all) = list::<Release>(http, r).await? else { return Ok(None) };
     all.sort_by(|a, b| b.date.cmp(&a.date));
     Ok(Some(all.into_iter().map(secure).collect()))
+}
+
+/// What the project wrote about those releases.
+pub async fn notes(http: &Client, r: &RepoRef) -> R<Vec<Note>> {
+    let mut all = list::<Note>(http, r).await?.ok_or_else(|| format!("{} can't find {}/{}.", r.site(), r.owner, r.name))?;
+    all.sort_by(|a, b| b.date.cmp(&a.date));
+    Ok(all)
 }
 
 /// One release by its tag. None = there is no such release.
