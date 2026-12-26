@@ -39,9 +39,10 @@ pub async fn search(http: &Client, key: &str, name: &str) -> R<Vec<Game>> {
 }
 
 pub async fn images(http: &Client, key: &str, game: i64, kind: &str) -> R<Vec<Image>> {
-    let part = match kind { "grid" => "grids", "hero" => "heroes", "logo" => "logos", "icon" => "icons", _ => return Err("Unknown artwork type.".into()) };
+    let part = match kind { "grid" | "square" => "grids", "hero" => "heroes", "logo" => "logos", "icon" => "icons", _ => return Err("Unknown artwork type.".into()) };
     let mut q = vec![("types", "static"), ("nsfw", "false")];
     if kind == "grid" { q.push(("dimensions", "600x900")) }
+    if kind == "square" { q.push(("dimensions", "512x512,1024x1024")) } // only for Discord
     get(http, key, &[part, "game", &game.to_string()], &q).await
 }
 

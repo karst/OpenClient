@@ -66,6 +66,7 @@ pub struct Shared {
     pub develop_repo: String,
     pub auto_update: bool,
     pub no_backup: bool,
+    pub hide_playing: bool,
     pub contained: Option<bool>,
     pub own_shelf: Option<String>,
     pub appearance: Appearance,

@@ -6,6 +6,7 @@ mod before;
 mod backup;
 mod cloud;
 mod db;
+mod discord;
 mod drive;
 mod gamepad;
 mod home;
@@ -114,6 +115,11 @@ struct Core {
     /// Apps that a module starts to do a job, and not to play. They tell how far they are, see `how_far`.
     /// The file is where the app writes that, if it isn't to us.
     jobs: Mutex<HashMap<String, Option<PathBuf>>>,
+    /// Which game a module is about to start in its app, and what to look for on SteamGridDB. See `Playing`.
+    titles: Mutex<HashMap<String, (String, String)>>,
+    /// What your friends see in Discord. See discord.rs.
+    discord: discord::Discord,
+    friends_see: Mutex<discord::Open>,
     /// This sync looks at every app. See backup.rs.
     full: std::sync::atomic::AtomicBool,
     /// Your Google Drive, if you signed in.
@@ -125,6 +131,20 @@ struct Core {
     app_update: Mutex<Option<(Release, Asset)>>,
     /// Wakes the background check early when its setting changes.
     wake: tokio::sync::Notify,
+}
+
+/// What your friends may see of a game that starts.
+#[derive(Default)]
+struct Playing {
+    name: String,
+    /// You don't want to show this one.
+    hidden: bool,
+    image: Option<String>,
+    /// Its number on SteamGridDB, or else what to look for there.
+    game: Option<i64>,
+    search: String,
+    /// The tile on your main page, also if you started it from the page of its module.
+    tile: Option<String>,
 }
 
 /// Marks a box as busy, and un-marks it automatically when it goes out of scope, even after an error.
@@ -146,6 +166,9 @@ impl Core {
 
     fn test_builds(&self) -> bool { self.db.setting("test_builds").as_deref() == Some("1") }
     fn steam_layer(&self) -> bool { self.db.setting("steam_layer").as_deref() != Some("0") }
+    fn in_discord(&self) -> bool { self.db.setting("discord").as_deref() != Some("0") }
+    /// Lets Steam start games with an entry of their own, so that your friends there see the name. See layouts.rs.
+    fn steam_names(&self) -> bool { self.db.setting("steam_names").as_deref() != Some("0") }
     fn in_steam(&self) -> bool { self.db.setting("in_steam").as_deref() == Some("1") }
     fn sound_on(&self) -> bool { self.db.setting("sound_on").as_deref() != Some("0") }
     fn volume(&self) -> u8 { self.db.setting("sound_volume").and_then(|v| v.parse().ok()).unwrap_or(70) }
@@ -594,6 +617,53 @@ impl Core {
         Ok((id, f))
     }
 
+    /// What your friends may see of this start.
+    fn playing(&self, b: &AppBox, tile: Option<&str>) -> Playing {
+        let title = self.titles.lock().unwrap().remove(&b.id);
+        // A module started a game that also has a tile on your main page? Then use the picture and the choice of that tile.
+        let tile = tile.and_then(|t| self.db.get(t).ok()).or_else(|| title.as_ref().and_then(|t| self.db.boxes().ok()?.into_iter().find(|x| x.name == t.0 && x.shortcut.as_ref().is_some_and(|s| s.parent == b.id))));
+        let look = tile.as_ref().unwrap_or(b);
+        Playing {
+            hidden: b.hide_playing || look.hide_playing,
+            name: title.as_ref().map_or(&look.name, |t| &t.0).clone(),
+            image: ["icon", "grid"].iter().filter_map(|k| look.art_src.get(*k)).find(|u| u.starts_with("https://") && !u.ends_with(".ico")).cloned(),
+            game: if tile.is_some() || title.is_none() { look.sgdb_id } else { None },
+            search: title.map_or(look.sgdb_name.clone(), |t| t.1),
+            tile: tile.map(|t| t.id),
+        }
+    }
+
+    /// The game is there, so tell Discord. A nicer picture comes a moment later.
+    fn show_friends(self: &Arc<Self>, id: &str, p: &Playing, program: u32) {
+        if p.hidden { return }
+        let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+        self.friends_see.lock().unwrap().add(id, discord::Show { name: p.name.clone(), image: p.image.clone(), since, program });
+        self.tell_discord();
+        if !self.in_discord() { return }
+        let (me, id, game, search) = (self.clone(), id.to_string(), p.game, p.search.clone());
+        tauri::async_runtime::spawn(async move {
+            let Some(url) = me.square(game, &search).await else { return };
+            if me.friends_see.lock().unwrap().picture(&id, since, url) { me.tell_discord(); }
+        });
+    }
+
+    fn tell_discord(&self) {
+        // Keep the lock until it's sent, or an older message could arrive last.
+        let open = self.friends_see.lock().unwrap();
+        self.discord.show(open.top().filter(|_| self.in_discord()));
+    }
+
+    /// The address of a square cover on SteamGridDB, because Discord cuts off a tall one. Remembers what it found.
+    async fn square(&self, game: Option<i64>, search: &str) -> Option<String> {
+        let name = format!("square:{}", game.map_or(search.to_string(), |g| g.to_string()));
+        if let Some(u) = self.db.setting(&name) { return Some(u) }
+        let key = self.key(SGDB_KEY)?;
+        let game = match game { Some(g) => g, None => steamgriddb::search(&self.http, &key, search).await.ok()?.first()?.id };
+        let url = steamgriddb::images(&self.http, &key, game, "square").await.ok()?.into_iter().next()?.url;
+        let _ = self.db.set_setting(&name, &url);
+        Some(url)
+    }
+
     fn launch_now(self: &Arc<Self>, id: &str, extra: &[String], tile: Option<String>) -> R<()> {
         if self.busy.lock().unwrap().contains(id) { return Err("Wait until the update is finished.".into()) }
         if !self.running.lock().unwrap().insert(id.into()) {
@@ -613,6 +683,7 @@ impl Core {
             // With Wine or Proton the game sees other paths than we do.
             if b.settings.runner == "native" && b.is_contained() { for line in find::fill(&b.data.find, &self.place(&b)) { self.log(id, line); } }
         }
+        let playing = self.db.get(id).map(|b| self.playing(&b, tile.as_deref())).unwrap_or_default();
         let mut layout = false;
         overlay::game(true);
         self.changed(); // Steam can take a few seconds, so show that something is happening
@@ -627,7 +698,7 @@ impl Core {
             if OS == "linux" { command.env(family::MARK, &mark); let _ = self.db.set_setting(&format!("mark:{id}"), &mark); }
             // A job, like making a game, has no window and needs no controller. And we want to know how it ended.
             let job = self.jobs.lock().unwrap().contains_key(id);
-            if let Some(p) = if job { None } else { self.through_steam(&b, tile.as_deref(), &command)? } { return Ok((b, p, fill)) }
+            if let Some(p) = if job { None } else { self.through_steam(&b, tile.as_deref(), &playing, &command)? } { return Ok((b, p, fill)) }
             layout = self.use_layout(&b, tile.as_deref());
             runner::start(&b, command).map(|c| (b, handoff::Playing::Ours(c), fill))
         });
@@ -691,8 +762,9 @@ impl Core {
                     let mut f = family.lock().unwrap();
                     f.look();
                     let now_up = !up && is_up(screen::shown(&f), t.elapsed());
+                    let program = if now_up { screen::program(&f) } else { None };
                     drop(f);
-                    if now_up { up = true; me.begun(&id, tile.as_deref()); }
+                    if now_up { up = true; me.begun(&id, tile.as_deref()); me.show_friends(&id, &playing, program.unwrap_or(child.id())); }
                 }
                 // A long gap means the computer was asleep. That isn't playing.
                 let gap = tick.elapsed().as_secs_f64();
@@ -704,6 +776,8 @@ impl Core {
             // You played until now, so not only when you started counts. That can be a different day.
             if !job { for i in [Some(&id), tile.as_ref()].into_iter().flatten() { let _ = me.db.edit(i, |b| b.last_played = Some(now())); } }
             save(&mut unsaved);
+            me.friends_see.lock().unwrap().remove(&id);
+            me.tell_discord();
             let secs = t.elapsed().as_secs();
             let (code, signal) = child.status();
             let mut end = watch.result(code, signal, secs);
@@ -952,13 +1026,13 @@ fn get_state(c: St) -> R<Value> {
     Ok(json!({
         "boxes": boxes?, "repos": repos, "os": OS,
         "keys": { "sgdb": c.key(SGDB_KEY).is_some(), "github": c.key(GITHUB_KEY).is_some() },
-        "checkOnStart": c.auto_check(),
+        "checkOnStart": c.auto_check(), "discord": c.in_discord(),
         "home": { "path": c.data, "usual": c.data == c.usual },
         "libraries": c.libraries(), "libraryDefault": c.default_library(),
         "syncing": *c.sync_step.lock().unwrap(), "backupLimit": c.backup_limit(), "backupKeys": c.backs_up_keys(), "canResume": cfg!(windows), "containedChoice": c.db.setting("contained_choice").as_deref() == Some("ask"),
         "oldRules": { "same": c.old_rule("old_same"), "folder": c.old_rule("old_folder") },
         "sound": { "on": c.sound_on(), "volume": c.volume(), "set": c.db.setting("sound_set").unwrap_or_default() },
-        "steam": { "on": c.in_steam(), "found": steam::found(), "layer": (OS == "windows").then(|| c.steam_layer()) }, "controller": gamepad::there(),
+        "steam": { "on": c.in_steam(), "found": steam::found(), "names": (OS == "windows").then(|| c.steam_names()), "layer": (OS == "windows").then(|| c.steam_layer()) }, "controller": gamepad::there(),
         "backup": { "folder": c.backup_folder().map(|f| if c.on_drive() { drive::PLACE.into() } else { f.to_string_lossy().to_string() }), "google": { "ready": drive::app_id().is_some(), "account": c.db.setting("google_account").filter(|a| !a.is_empty()) }, "last": c.db.setting("last_sync").and_then(|s| serde_json::from_str::<Value>(&s).ok()) },
         "app": {
             "version": version(),
@@ -977,6 +1051,7 @@ struct Patch {
     favorite: Option<bool>,
     module_settings: Option<Value>,
     no_backup: Option<bool>,
+    hide_playing: Option<bool>,
     contained: Option<bool>,
     shelf: Option<String>,
     save_dirs: Option<std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>>,
@@ -996,6 +1071,7 @@ fn edit_box(c: St, id: String, patch: Patch) -> R<()> {
         if let Some(x) = patch.appearance { b.appearance = x }
         if let Some(x) = patch.favorite { b.favorite = x }
         if let Some(x) = patch.no_backup { b.no_backup = x }
+        if let Some(x) = patch.hide_playing { b.hide_playing = x }
         if patch.contained.is_some() { b.contained = patch.contained }
         if let Some(mut x) = patch.save_dirs {
             // Your other computers may have another user name, or the program in another place.
@@ -1550,7 +1626,10 @@ async fn module_rpc(c: St<'_>, id: String, method: String, params: Value) -> R<V
                 let log = params.get("log").filter(|l| l.is_object()).map(|l| rpc::target(m, &c.place(&b), l["root"].as_str().unwrap_or(""), l["path"].as_str().unwrap_or(""))).transpose()?; // may not exist yet
                 c.jobs.lock().unwrap().insert(id.clone(), log);
             }
+            let text = |k: &str| params[k].as_str().map(|t| short(t, 100)).filter(|t| !t.is_empty());
+            if let Some(t) = text("title") { let a = text("artwork").unwrap_or(t.clone()); c.titles.lock().unwrap().insert(id.clone(), (t, a)); }
             let started = c.launch(&id, &args, None);
+            c.titles.lock().unwrap().remove(&id);
             c.jobs.lock().unwrap().remove(&id);
             started.map(|_| json!(true))
         }
@@ -1990,6 +2069,21 @@ fn set_in_steam(c: St, on: bool) -> R<()> {
 
 /// The see-through window where Steam draws its menu. See overlay.rs.
 #[tauri::command]
+fn set_discord(c: St, on: bool) -> R<()> {
+    c.db.set_setting("discord", if on { "1" } else { "0" })?;
+    c.tell_discord();
+    c.changed();
+    Ok(())
+}
+
+#[tauri::command]
+fn set_steam_names(c: St, on: bool) -> R<()> {
+    c.db.set_setting("steam_names", if on { "1" } else { "0" })?;
+    c.changed();
+    Ok(())
+}
+
+#[tauri::command]
 fn set_steam_layer(c: St, on: bool) -> R<()> {
     c.db.set_setting("steam_layer", if on { "1" } else { "0" })?;
     c.changed();
@@ -2062,7 +2156,7 @@ pub fn run() {
             let core = Arc::new(Core {
                 drive: Arc::new(drive::Drive::new(http.clone(), &data)), http,
                 app: h.clone(), db, device,
-                sounds: sounds::Sounds::start(), custom_sounds: Default::default(), app_update: Default::default(), syncing: Default::default(), sync_step: Mutex::new(json!(false)), quit_after: Default::default(), full: Default::default(), ends: Default::default(), touched: Default::default(), jobs: Default::default(),
+                sounds: sounds::Sounds::start(), custom_sounds: Default::default(), app_update: Default::default(), syncing: Default::default(), sync_step: Mutex::new(json!(false)), quit_after: Default::default(), full: Default::default(), ends: Default::default(), touched: Default::default(), jobs: Default::default(), titles: Default::default(), discord: discord::Discord::start(), friends_see: Default::default(),
                 data, usual, keys: Default::default(), module_keys: Default::default(), old: Default::default(), copying: Default::default(), copy_turn: Default::default(), changes: Default::default(), busy: Default::default(), running: Default::default(), starting: Default::default(), games_open: Default::default(),
                 offers: Default::default(), checking: Default::default(), wake: Default::default(),
             });
@@ -2156,7 +2250,7 @@ pub fn run() {
             install_box, update_all, rollback_box, uninstall_box, launch_box, resume_box, force_close, folders, open_folder, own_add, own_locate, program_info, program_folder, program_keep, program_save, program_get, choose_file, launch_options,
             art_auto, art_search, art_images, art_set, module_enable, module_rpc, run_script,
             set_develop, before_look, before_scan, before_later, before_rules, before_move, before_settings, before_redo, before_reset, missing_home, missing_home_solve, move_home, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, cloud_want, cloud_game, cloud_games_folder, backup_set, backup_scan, backup_now, backup_forget_lost, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,
-            play_sound, set_sound, remove_shortcut, set_test_builds, set_in_steam, set_steam_layer, trust_box, module_delete, set_module_key, agree_own_games, app_check, app_update
+            play_sound, set_sound, remove_shortcut, set_test_builds, set_in_steam, set_steam_layer, set_steam_names, set_discord, trust_box, module_delete, set_module_key, agree_own_games, app_check, app_update
         ])
         .run(tauri::generate_context!())
         .expect("OpenClient couldn't start");

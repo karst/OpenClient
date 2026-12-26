@@ -115,6 +115,8 @@ function AppTab({ data }: { data: State }) {
       </Row>
       {job === "update" && !byHand && p?.stage && <Bar p={p} />}
       {canUpdate && <Row title="Test versions" hint="Also offer builds of unfinished work. You get new things first, but they can break. Turn it off to go back to normal builds from the next one on."><Toggle label="Test versions" on={data.app.tests} onChange={(on) => attempt(api.setTestBuilds(on))} /></Row>}
+      <Row title="Show in Discord what you play" hint="Your friends see the name and picture of what's open, and for how long. Nothing shows while you only look around in OpenClient. You can hide one app in its own settings."><Toggle label="Show in Discord what you play" on={data.discord} onChange={(on) => attempt(api.setDiscord(on))} /></Row>
+      {data.steam.names !== null && data.steam.found && <Row title="Show in Steam what you play" hint="For games that you gave their own place in Steam, with Add to Steam in their settings. Steam then starts them, so your friends there see the name. That can take a few seconds longer, and only works while Steam is open."><Toggle label="Show in Steam what you play" on={data.steam.names} onChange={(on) => attempt(api.setSteamNames(on))} /></Row>}
       <Row title="Show in Steam" hint={data.steam.found || data.steam.on ? "Adds OpenClient to your Steam library as a non-Steam game, with its own artwork. Turn this off to remove it, because OpenClient puts it back if you delete it in Steam." : "Steam wasn't found on this computer. Log in to Steam once, then come back."}>
         {(data.steam.found || data.steam.on) && <Toggle label="Show in Steam" on={data.steam.on} onChange={steam} />}
       </Row>

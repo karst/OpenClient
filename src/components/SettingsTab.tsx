@@ -124,8 +124,10 @@ export function SettingsTab({ box }: { box: Box }) {
     save({ env: Object.fromEntries(lines.map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)])) });
   };
   const shelf = <Row title="Shelf" hint="Where it stands on your main page"><PickShelf value={box.on_shelf} onPick={(shelf) => attempt(api.edit(box.id, { shelf }))} /></Row>;
+  const friends = <Row title="Show friends that you play this" hint="In Discord. And in Steam, if Steam only starts it to show the name. When you play from Steam itself, Steam always shows something"><Toggle label="Show friends that you play this" on={!box.hide_playing} onChange={(on) => attempt(api.edit(box.id, { hide_playing: !on }))} /></Row>;
   if (box.shortcut) return <>
     {shelf}
+    {friends}
     <SteamRow box={box} />
     <Layout box={box} />
     <Row title="On your main page" hint="A tile that a module added. Removing it changes nothing in the app itself."><Btn onClick={() => attempt(api.removeShortcut(box.id))}>Remove from main page</Btn></Row>
@@ -142,6 +144,7 @@ export function SettingsTab({ box }: { box: Box }) {
     {data.os === "windows" && <Row title="Window in Big Picture" hint="When you start OpenClient from Steam. Without a title bar and edges, and always in front">
       <Choice title="How should its window look in Big Picture?" value={s.window ?? ""} options={[{ id: "", name: "Automatic: games fill the screen" }, { id: "fill", name: "Always fill the screen" }, { id: "leave", name: "Leave it as it is" }]} onPick={(window) => save({ window })} />
     </Row>}
+    {friends}
     <SteamRow box={box} />
     <Layout box={box} />
   </>;

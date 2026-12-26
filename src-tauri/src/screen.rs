@@ -11,10 +11,12 @@ pub fn follow(_w: Option<tauri::WebviewWindow>, _program: u32, _fill: bool, _say
 #[cfg(not(windows))]
 pub fn shown(_family: &crate::family::Family) -> Option<bool> { None }
 #[cfg(not(windows))]
+pub fn program(_family: &crate::family::Family) -> Option<u32> { None }
+#[cfg(not(windows))]
 pub fn resume(_family: &crate::family::Family) -> bool { false }
 
 #[cfg(windows)]
-pub use windows_only::{follow, resume, shown};
+pub use windows_only::{follow, program, resume, shown};
 
 #[cfg(windows)]
 mod windows_only {
@@ -62,6 +64,9 @@ mod windows_only {
 
     /// Can you see the game already? None: this system doesn't tell.
     pub fn shown(family: &Family) -> Option<bool> { Some(window(family, true).is_some()) }
+
+    /// The number of the program with the game's window. A launcher has another one than the game itself.
+    pub fn program(family: &Family) -> Option<u32> { window(family, true).map(process_of) }
 
     /// Back to the game. False = it has no window.
     pub fn resume(family: &Family) -> bool {

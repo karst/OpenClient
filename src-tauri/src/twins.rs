@@ -25,6 +25,7 @@ fn take_over(own: &AppBox, m: &mut AppBox) {
     m.prerelease |= own.prerelease;
     if m.develop_repo.is_empty() { m.develop_repo = own.develop_repo.clone(); }
     m.no_backup |= own.no_backup;
+    m.hide_playing |= own.hide_playing;
     m.contained = m.contained.or(own.contained);
     if m.own_shelf.is_none() { m.own_shelf = own.own_shelf.clone(); }
     m.appearance = own.appearance.clone();

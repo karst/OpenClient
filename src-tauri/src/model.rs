@@ -206,6 +206,8 @@ pub struct AppBox {
     pub develop_repo: String,
     /// Don't back up this app's saves.
     pub no_backup: bool,
+    /// Don't show your friends that you play this, see discord.rs.
+    pub hide_playing: bool,
     /// Save folders the user added: name -> system -> path
     pub save_dirs: BTreeMap<String, BTreeMap<String, String>>,
     /// Save folders and rules from the repo's manifest.

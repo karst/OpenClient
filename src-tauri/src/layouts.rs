@@ -218,15 +218,18 @@ impl Core {
     }
 
     /// Starts a game as its own entry in Steam's library, if it has one. See handoff.rs.
-    pub fn through_steam(&self, app: &AppBox, tile: Option<&str>, c: &Command) -> R<Option<handoff::Playing>> {
+    pub fn through_steam(&self, app: &AppBox, tile: Option<&str>, shown: &crate::Playing, c: &Command) -> R<Option<handoff::Playing>> {
         // With "quit_after", Steam already started us for this one game.
         if !handoff::possible() || !running() || self.quit_after.lock().unwrap().is_some() || self.steam_is_behind() { return Ok(None) }
         let all = entries();
-        let own = tile.into_iter().chain([app.id.as_str()]).find_map(|id| all.iter().find(|e| e.id != 0 && plays(e, id)).map(|e| (id, e.id)));
+        let entry = |tile: Option<&str>| tile.into_iter().chain([app.id.as_str()]).find_map(|id| all.iter().find(|e| e.id != 0 && plays(e, id)).map(|e| (id.to_string(), e.id)));
+        let own = entry(tile);
         // Opened from Windows: only for apps that ask for it. No entry of its own? Then OpenClient's will do.
-        let found = if crate::overlay::by_steam() { own } else if app.data.through_steam { own.or_else(|| ours(&all, &steam::program().ok()?).map(|e| (handoff::OURS, e))) } else { None };
+        let found = if crate::overlay::by_steam() { own } else if app.data.through_steam { own.or_else(|| ours(&all, &steam::program().ok()?).map(|e| (handoff::OURS.to_string(), e))) }
+            // Only so that your friends on Steam see the name.
+            else if self.steam_names() && !shown.hidden { entry(shown.tile.as_deref()) } else { None };
         let Some((id, entry)) = found else { return Ok(None) };
-        let p = handoff::through_steam(&self.usual, id, c, || ask(&start_link(entry)))?;
+        let p = handoff::through_steam(&self.usual, &id, c, || ask(&start_link(entry)))?;
         self.log(&app.id, if p.is_some() { "Steam started it as its own game" } else { "Steam didn't start it, so OpenClient does" });
         Ok(p)
     }

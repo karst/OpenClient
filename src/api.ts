@@ -36,7 +36,7 @@ export type Box = {
   shortcut: { parent: string; key: string; title: string; subtitle: string } | null;
   /** Goes up when another app changed a folder that this one shares. */
   touched?: number;
-  no_backup: boolean; save_dirs: Record<string, Record<string, string>>; save_folders: string[];
+  no_backup: boolean; /** Friends don't see that you play this. */ hide_playing: boolean; save_dirs: Record<string, Record<string, string>>; save_folders: string[];
   favorite: boolean; added_at: number; last_played: number | null;
   settings: Settings; appearance: Appearance; artwork: Partial<Record<ArtKind, string>>; module: ModuleInfo | null;
   has_update: boolean; busy: boolean; running: boolean;
@@ -72,7 +72,7 @@ export type Repo = { id: string; /** null = GitHub */ host: string | null; owner
 export type Suggested = { repo: string; name: string; author: string; about: string; here: boolean };
 /** One line in the module browser. `id` is the box that it becomes. */
 export type Offered = { id: string; name: string; author: string; about: string; module: boolean; here: boolean };
-export type State = { boxes: Box[]; repos: Repo[]; os: string; keys: { sgdb: boolean; github: boolean }; checkOnStart: boolean; lastCheck: number | null;
+export type State = { boxes: Box[]; repos: Repo[]; os: string; keys: { sgdb: boolean; github: boolean }; checkOnStart: boolean; /** Show what you play in Discord. */ discord: boolean; lastCheck: number | null;
   syncing: SyncStep; backupLimit: number; backupKeys: boolean; containedChoice: boolean;
   /** Can OpenClient bring an open game back to the front on this system? */
   canResume: boolean; oldRules: { same: "ask" | "newest" | "mine"; folder: "ask" | "bin" | "delete" | "leave" };
@@ -80,7 +80,7 @@ export type State = { boxes: Box[]; repos: Repo[]; os: string; keys: { sgdb: boo
   home: { path: string; usual: boolean };
   libraries: { id: string; path: string }[]; libraryDefault: string;
   sound: { on: boolean; volume: number; set: string };
-  steam: { on: boolean; found: boolean; /** Room for Steam's menu over OpenClient. Only on Windows. */ layer: boolean | null };
+  steam: { on: boolean; found: boolean; /** Room for Steam's menu over OpenClient. Only on Windows. */ layer: boolean | null; /** Steam starts games with their own entry, so friends see the name. Only on Windows. */ names: boolean | null };
   /** Is there a controller, or is this a Steam Deck? */
   controller: boolean;
   /** folder is DRIVE when it goes to your Google account. */
@@ -111,7 +111,7 @@ export const api = {
   state: () => invoke<State>("get_state"),
   screenKeyboard: (place: [number, number, number, number], lines: boolean, pad: boolean) => invoke<void>("screen_keyboard", { place, lines, pad }),
   battery: () => invoke<Battery | null>("battery"),
-  edit: (id: string, patch: { settings?: Settings; appearance?: Appearance; favorite?: boolean; module_settings?: unknown; no_backup?: boolean; contained?: boolean; shelf?: ShelfId; save_dirs?: Box["save_dirs"] }) => invoke<void>("edit_box", { id, patch }),
+  edit: (id: string, patch: { settings?: Settings; appearance?: Appearance; favorite?: boolean; module_settings?: unknown; no_backup?: boolean; hide_playing?: boolean; contained?: boolean; shelf?: ShelfId; save_dirs?: Box["save_dirs"] }) => invoke<void>("edit_box", { id, patch }),
   /** "off": this system doesn't need our help for this. */
   steamHas: (id: string) => invoke<"yes" | "no" | "off">("steam_has", { id }),
   addToSteam: (id: string, restart: boolean) => invoke<void>("add_to_steam", { id, restart }),
@@ -185,6 +185,8 @@ export const api = {
   trust: (id: string) => invoke<void>("trust_box", { id }),
   removeShortcut: (id: string) => invoke<void>("remove_shortcut", { id }),
   setTestBuilds: (on: boolean) => invoke<void>("set_test_builds", { on }),
+  setDiscord: (on: boolean) => invoke<void>("set_discord", { on }),
+  setSteamNames: (on: boolean) => invoke<void>("set_steam_names", { on }),
   setSteamLayer: (on: boolean) => invoke<void>("set_steam_layer", { on }),
   setInSteam: (on: boolean) => invoke<void>("set_in_steam", { on }),
   appCheck: () => invoke<void>("app_check"),
