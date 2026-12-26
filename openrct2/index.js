@@ -2,8 +2,8 @@
 //
 //   openrct2plugins.org  a directory of plugins. The plugins themselves are on GitHub.
 //   nedesigns.com        New Element. Its website uses a public data service, and so do we.
-//   rctgo.com            RCTgo. It asks programs not to use its download links, so for those we open
-//                        the page in your browser. "Add a downloaded file" then puts it in the game.
+//   rctgo.com            RCTgo. Its robots.txt asks robots that go through a whole site to skip the download links. So we
+//                        only use one when you press Download, for that one file, and never for a whole list at once.
 //   rctspace.com         RCTSpace keeps the downloads of RCT*Mart: scenery, scenarios, tracks and parks from the 2000s.
 //                        Its site is plain pages with a table on them, so we read those tables.
 //
@@ -16,6 +16,7 @@ const PLUGINS = "https://openrct2plugins.org", NE = "https://api.nedesigns.com",
 const PARK_TYPES = ["park", "sv6", "sc6", "sv4", "sc4"];
 /** Which folder of OpenRCT2 every file type belongs in. A pack can have all of them. */
 const PLACES = { dat: "objects", pob: "objects", parkobj: "objects", sc6: "scenarios", sc4: "scenarios", sv6: "parks", sv4: "parks", park: "parks", td6: "tracks", td4: "tracks" };
+const RCTGO_KINDS = { parks: "Parks", scenarios: "Scenarios", tracks: "Tracks", "custom-scenery": "Scenery" };
 /** The departments of RCT*Mart. Trainers & Utilities is left out: those are Windows programs. */
 const DEPARTMENTS = Object.entries({
   uces: "UCES - User Created Expansion Set", jurassicpark: "Jurassic Park", harrypotter: "Harry Potter", lordoftherings: "Lord of the Rings", disneyland: "Disneyland", wizardofoz: "The Room of Oz",
@@ -29,12 +30,14 @@ const s = {
   busy: "", error: "", note: "", files: [],
   plugins: { sort: "rating", query: "", page: 0, more: false, list: null },
   ne: { sort: "popular", query: "", page: 1, more: false, list: null },
-  rctgo: { page: 1, list: null },
+  rctgo: { kind: "parks", game: "openrct2", sort: "date", page: 1, list: null },
   space: { sort: "uces", page: 1, more: false, list: null },
   /** What is open under a chevron: "ne|<park>" -> { text, images }. */
   open: {},
   /** Can this version of OpenClient spread one download over several folders? */
   spread: false,
+  /** Can it also download from a link with only a number in it, like RCTgo has? */
+  numbers: false,
 };
 
 const call = openclient.call;
@@ -126,7 +129,8 @@ async function aboutNe(stub) {
 // ------------------------------------------------------------------ RCTgo
 
 async function loadRctgo() {
-  const url = `${RCTGO}/downloads/parks/openrct2${s.rctgo.page > 1 ? `/sort/date/desc/${s.rctgo.page}` : ""}`;
+  const x = s.rctgo, plain = x.sort === "date" && x.page === 1;
+  const url = `${RCTGO}/downloads/${x.kind}/${x.game}${plain ? "" : `/sort/${x.sort}/desc/${x.page}`}`;
   const seen = new Map();
   for (const a of (await page(url)).querySelectorAll('a[href*="/downloads/view/"]')) {
     const link = new URL(a.getAttribute("href"), RCTGO).href.split("#")[0], img = a.querySelector("img[data-src]"), old = seen.get(link) ?? {};
@@ -135,6 +139,17 @@ async function loadRctgo() {
     seen.set(link, { title: old.title || title, by: old.by || text(a.querySelector(".browse__item__author")), image: old.image ?? pic(img?.getAttribute("data-src")) });
   }
   s.rctgo.list = [...seen].map(([link, x]) => ({ ...x, link, title: x.title || decodeURIComponent(link.split("/").pop()).replace(/\.\d+$/, "").replace(/-/g, " ") }));
+}
+
+/** One file, because you pressed Download for it. The number at the end of a page's address is also the number of its file. */
+async function installRctgo(link, title) {
+  const number = link.match(/\.(\d+)$/)?.[1];
+  if (!number) throw new Error("This page has no download that OpenClient knows. Open the page instead.");
+  let files;
+  try { files = await call("fs.download", { url: `${RCTGO}/downloads/download/${number}`, root: "parks", path: `RCTgo/${safeName(title)}`, roots: PLACES, ref: { kind: "rctgo", id: link, title } }); }
+  catch (e) { throw new Error(`${e.message} You can still open its page, download it there, and use "Add a downloaded file".`); }
+  await loadFiles();
+  s.note = found(title, files, "RCTgo");
 }
 
 async function aboutRctgo(link) {
@@ -172,9 +187,14 @@ async function installSpace(id, title) {
   const folder = safeName(decodeURIComponent(id.split("/").pop()).replace(/\.zip$/i, ""));
   const files = await call("fs.download", { url: SPACE + id, root: "objects", path: `RCTSpace/${folder}`, roots: PLACES, ref: { kind: "rctspace", id, title } });
   await loadFiles();
+  s.note = found(title, files, "RCTSpace");
+}
+
+/** Where you find it in the game. */
+function found(title, files, folder) {
   const has = (root) => files.some((f) => f.root === root);
-  const where = [has("objects") && "scenery under Object Selection", has("scenarios") && "scenarios under New Game", has("tracks") && "tracks when you build that ride", has("parks") && "parks under Load Game > RCTSpace"].filter(Boolean);
-  s.note = `${title} is installed: ${contents(files)}. In OpenRCT2 you find ${where.join(", ")}.`;
+  const where = [has("objects") && "scenery under Object Selection", has("scenarios") && "scenarios under New Game", has("tracks") && "tracks when you build that ride", has("parks") && `parks under Load Game > ${folder}`].filter(Boolean);
+  return `${title} is installed: ${contents(files)}. In OpenRCT2 you find ${where.join(", ")}.`;
 }
 
 // ------------------------------------------------------------------ what you have
@@ -185,9 +205,9 @@ function groups() {
   for (const f of s.files) { const k = f.ref?.repo ?? f.ref?.stub ?? f.ref?.id ?? f.path; if (!g.has(k)) g.set(k, { key: k, ...f.ref, files: [] }); g.get(k).files.push(f); }
   return [...g.values()].sort((a, b) => String(a.title).localeCompare(String(b.title)));
 }
-const again = (g) => (g.kind === "plugin" ? installPlugin(g.repo, g.title) : g.kind === "rctspace" ? installSpace(g.id, g.title) : installNe(g.stub));
+const again = (g) => (g.kind === "plugin" ? installPlugin(g.repo, g.title) : g.kind === "rctspace" ? installSpace(g.id, g.title) : g.kind === "rctgo" ? installRctgo(g.id, g.title) : installNe(g.stub));
 
-/** The park or scenario to start. A pack with more than one has no Play button: you choose in the game. */
+/** The park or scenario to start. A pack with more than one has no button for that: you choose in the game. */
 function toPlay(g) {
   const all = g?.files.filter((f) => f.here && (f.root === "parks" || f.root === "scenarios")) ?? [];
   return g?.kind === "ne" || all.length === 1 ? all[0] : undefined;
@@ -1117,7 +1137,7 @@ async function browse(what, { item, value, action }) {
 // ------------------------------------------------------------------ screen
 
 function draw() {
-  const { plugins: p, ne: n, rctgo: r, space: x } = s, mine = groups(), missing = mine.filter((g) => g.files.some((f) => !f.here));
+  const { plugins: p, ne: n, rctgo: r, space: x } = s, mine = groups(), missing = mine.filter((g) => g.kind !== "rctgo" && g.files.some((f) => !f.here));
   const status = [...(s.busy ? [{ type: "text", text: s.busy }] : []), ...(s.error ? [{ type: "text", text: `⚠ ${s.error}` }] : []), ...(s.note ? [{ type: "text", text: s.note }] : [])];
   const pages = (id, now, first, more) => [...(now > first ? [{ type: "button", id: `${id}:prev`, label: "Previous page" }] : []), ...(more ? [{ type: "button", id: `${id}:next`, label: "Next page" }] : [])];
   const have = (key) => mine.some((g) => g.key === key);
@@ -1138,14 +1158,21 @@ function draw() {
         { type: "select", id: "n:sort", label: "Sort by", value: n.sort, options: [{ id: "popular", title: "Popular" }, { id: "newest", title: "Newest" }, { id: "score", title: "Score" }, { id: "oldest", title: "Oldest" }] },
         { type: "input", id: "n:search", label: "Search parks", value: n.query }, ...status,
         ...(n.list ? [] : [{ type: "button", id: "n:load", label: "Show parks" }]),
-        { type: "list", id: "nepark", items: (n.list ?? []).map((x) => ({ id: x.stub, title: x.title, subtitle: x.about, action: have(x.stub) ? "Play" : x.file ? "Download" : "", more: [{ id: "page", label: "Page" }], image: x.image, ...more("nepark", x.stub) })) },
+        { type: "list", id: "nepark", items: (n.list ?? []).map((x) => ({ id: x.stub, title: x.title, subtitle: x.about, action: have(x.stub) ? "Open in game" : x.file ? "Download" : "", more: [{ id: "page", label: "Page" }], image: x.image, ...more("nepark", x.stub) })) },
         ...(n.list ? pages("n", n.page, 1, n.more) : []),
       ] },
       { id: "rctgo", title: "RCTgo", blocks: [
-        { type: "text", text: "Open a park's page, download it there, and then add the file here." },
+        { type: "select", id: "r:kind", label: "Show", value: r.kind, options: Object.entries(RCTGO_KINDS).map(([id, title]) => ({ id, title })) },
+        { type: "select", id: "r:game", label: "Made for", value: r.game, options: [{ id: "openrct2", title: "OpenRCT2" }, { id: "rct2", title: "RollerCoaster Tycoon 2" }, ...(r.kind === "custom-scenery" ? [] : [{ id: "rct1", title: "The first RollerCoaster Tycoon" }])] },
+        { type: "select", id: "r:sort", label: "Sort by", value: r.sort, options: [{ id: "date", title: "Newest" }, { id: "downloads", title: "Most downloads" }, { id: "likes", title: "Most likes" }] },
+        ...(s.numbers ? [] : [{ type: "text", text: "With the newest version of OpenClient you can download these right here. For now: open a page, download it there, and add the file." }]),
         { type: "button", id: "r:add", label: "Add a downloaded file" }, ...status,
-        ...(r.list ? [] : [{ type: "button", id: "r:load", label: "Show parks" }]),
-        { type: "list", id: "rctgopark", items: (r.list ?? []).map((x) => ({ id: x.link, title: x.title, subtitle: x.by, action: "Open page", image: x.image, ...more("rctgopark", x.link) })) },
+        ...(r.list ? [] : [{ type: "button", id: "r:load", label: `Show ${RCTGO_KINDS[r.kind].toLowerCase()}` }]),
+        { type: "list", id: "rctgopark", items: (r.list ?? []).map((x) => {
+          const g = mine.find((m) => m.key === x.link), here = g?.files.some((f) => f.here);
+          return { id: x.link, title: x.title, subtitle: here ? `Installed: ${contents(g.files)}` : x.by, action: !s.numbers ? "Open page" : toPlay(g) ? "Open in game" : here ? "Download again" : "Download",
+            more: s.numbers ? [{ id: "page", label: "Page" }] : [], image: x.image, ...more("rctgopark", x.link) };
+        }) },
         ...(r.list ? pages("r", r.page, 1, r.list.length > 0) : [{ type: "button", id: "r:site", label: "Open rctgo.com" }]),
       ] },
       { id: "space", title: "RCTSpace", blocks: [
@@ -1156,7 +1183,7 @@ function draw() {
         { type: "list", id: "spacepack", items: (x.list ?? []).map((y) => {
           const g = mine.find((m) => m.key === y.id), can = s.spread && y.file && !y.rct3;
           return { id: y.id, title: y.title, subtitle: y.rct3 ? "For RollerCoaster Tycoon 3, so it doesn't work in OpenRCT2" : g ? `Installed: ${contents(g.files)}` : y.size,
-            action: toPlay(g) ? "Play" : can ? (g ? "Install again" : "Install") : "", image: pic(y.small), ...more("spacepack", y.id) };
+            action: toPlay(g) ? "Open in game" : can ? (g ? "Install again" : "Install") : "", image: pic(y.small), ...more("spacepack", y.id) };
         }) },
         ...(x.list ? pages("x", x.page, 1, x.more) : []),
         { type: "button", id: "x:site", label: "Open the website" },
@@ -1168,7 +1195,7 @@ function draw() {
         ...(missing.length ? [{ type: "text", text: `${missing.length} aren't on this computer yet, for example because you restored a backup.` }, { type: "button", id: "missing", label: "Download them again" }] : []),
         ...(mine.some((g) => g.kind === "plugin") ? [{ type: "button", id: "update", label: "Update plugins" }] : []),
         ...(mine.length ? [] : [{ type: "text", text: "Nothing yet." }]),
-        { type: "list", id: "mine", items: mine.map((g) => ({ id: g.key, title: g.title ?? g.key, subtitle: g.kind === "plugin" ? `Plugin · ${g.tag}` : g.kind === "rctspace" ? `RCTSpace · ${contents(g.files)}` : `Park${g.by ? ` · by ${g.by}` : ""}`, action: toPlay(g) ? "Play" : "", more: [{ id: "remove", label: "Remove" }] })) },
+        { type: "list", id: "mine", items: mine.map((g) => ({ id: g.key, title: g.title ?? g.key, subtitle: g.kind === "plugin" ? `Plugin · ${g.tag}` : g.kind === "rctspace" ? `RCTSpace · ${contents(g.files)}` : g.kind === "rctgo" ? `RCTgo · ${contents(g.files)}` : `Park${g.by ? ` · by ${g.by}` : ""}`, action: toPlay(g) ? "Open in game" : g.kind === "rctgo" && g.files.some((f) => !f.here) ? "Download" : "", more: [{ id: "remove", label: "Remove" }] })) },
       ] },
     ],
   });
@@ -1191,13 +1218,14 @@ openclient.on("action", async ({ id, item, value, action, open: on, near: lines 
   const [tab, what] = id.split(":");
   const part = { p: ["plugins", loadPlugins, 0], n: ["ne", loadNe, 1], r: ["rctgo", loadRctgo, 1], x: ["space", loadSpace, 1] }[tab];
   if (id === "r:add") return work("Choose a park file...", async () => { const f = await call("fs.import", { root: "parks", path: "RCTgo", types: PARK_TYPES }); if (f) s.note = `Added ${f.map((x) => x.split("/").pop()).join(", ")}. You find it in OpenRCT2 under Load Game > RCTgo.`; });
-  if (id === "r:site") return work("", () => open(`${RCTGO}/downloads/parks/openrct2`));
+  if (id === "r:site") return work("", () => open(`${RCTGO}/downloads/${s.rctgo.kind}/${s.rctgo.game}`));
   if (tab === "m") return make(what, id.split(":").slice(2), { item, value, action });
   if (tab === "f") return browse(what, { item, value, action });
   if (id === "x:site") return work("", () => open(`${SPACE}/downloads/index.html`));
   if (part && what) {
     const [name, load, first] = part, x = s[name];
     if (what === "sort") { x.sort = value; x.query = ""; x.page = first; }
+    if (what === "kind" || what === "game") { x[what] = value; x.page = first; if (x.kind === "custom-scenery" && x.game === "rct1") x.game = "openrct2"; }
     if (what === "search") { x.query = value; x.page = first; }
     if (what === "next") x.page++;
     if (what === "prev") x.page--;
@@ -1212,15 +1240,22 @@ openclient.on("action", async ({ id, item, value, action, open: on, near: lines 
     if (action === "page") return work("", () => open(`https://www.nedesigns.com/park/${encodeURIComponent(item)}`));
     return groups().some((g) => g.key === item) ? work("Starting OpenRCT2...", () => play(item)) : work("Downloading...", () => installNe(item));
   }
-  if (id === "rctgopark") return work("", () => open(item));
+  if (id === "rctgopark") {
+    if (action === "page" || !s.numbers) return work("", () => open(item));
+    if (toPlay(groups().find((g) => g.key === item))) return work("Starting OpenRCT2...", () => play(item));
+    const { title } = s.rctgo.list.find((x) => x.link === item);
+    return work(`Downloading ${title}...`, () => installRctgo(item, title));
+  }
   if (id === "spacepack") {
     if (toPlay(groups().find((g) => g.key === item))) return work("Starting OpenRCT2...", () => play(item));
     const { title } = s.space.list.find((x) => x.id === item);
     return work(`Installing ${title}...`, () => installSpace(item, title));
   }
-  if (id === "missing") return work("Downloading...", async () => { for (const g of groups().filter((x) => x.files.some((f) => !f.here))) await again(g); });
+  if (id === "missing") return work("Downloading...", async () => { for (const g of groups().filter((x) => x.kind !== "rctgo" && x.files.some((f) => !f.here))) await again(g); });
   if (id === "update") return work("Looking for updates...", updatePlugins);
   if (id === "mine") {
+    const g = groups().find((x) => x.key === item);
+    if (action !== "remove" && !toPlay(g)) return work("Downloading...", () => again(g));
     if (action !== "remove") return work("Starting OpenRCT2...", () => play(item));
     return work("Removing...", async () => { await remove(groups().find((g) => g.key === item).files); await loadFiles(); });
   }
@@ -1228,7 +1263,7 @@ openclient.on("action", async ({ id, item, value, action, open: on, near: lines 
 openclient.on("refresh", () => { if (!s.busy) loadFiles().then(draw); });
 work("", async () => { 
   const info = await call("system.info");
-  s.spread = !!info.roots; mk.can = !!info.make; mk.inside = !!info.inside; fb.can = !!info.player;
+  s.spread = !!info.roots; s.numbers = !!info.finalName; mk.can = !!info.make; mk.inside = !!info.inside; fb.can = !!info.player;
   await loadFiles();
   if (!mk.can) return;
   // Songs of something that you never finished.

@@ -2,6 +2,8 @@
 
 ## 2026-12-26
 
+- RCTgo has a *Download* button now, so you don't need your browser anymore. It also shows scenarios, tracks and scenery, and things made for RCT2 and the first RCT. Needs the newest version of OpenClient.
+- Buttons that start a park say *Open in game* everywhere.
 - *Your files* is one long list now, without pages. Only the pictures close to your screen are loaded, so thousands of files are no problem. The scenery lists under *Make your own* work the same way.
 - Ride music plays in a small player that stays while you do something else. The button is called *Listen* now, and saves have *Open in game*, so you can tell them apart. Needs the newest version of OpenClient.
 - Your objects open faster the second time, and their pictures are sharper on a 4K screen.
