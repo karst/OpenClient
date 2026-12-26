@@ -1,0 +1,11 @@
+on: push
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci && npm run build
+      - run: cargo test -- --nocapture --test-threads=1 startmenu layouts steam
+        working-directory: src-tauri
