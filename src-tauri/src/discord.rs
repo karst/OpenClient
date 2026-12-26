@@ -104,28 +104,31 @@ fn fit(name: &str) -> String {
 /// A pipe that never makes us wait: if there's nothing to read, `read` says WouldBlock.
 trait Pipe: Read + Write {}
 
-struct Line<P> { pipe: P, got: Vec<u8>, count: u64, own_name: bool }
+struct Line<P> { pipe: P, got: Vec<u8>, count: u64, own_name: bool, /** What we said last was about this program. */ program: Option<u32> }
 
 impl<P: Pipe> Line<P> {
     fn open(pipe: P) -> io::Result<Self> {
-        let mut l = Line { pipe, got: vec![], count: 0, own_name: true };
+        let mut l = Line { pipe, got: vec![], count: 0, own_name: true, program: None };
         l.send(HELLO, &json!({ "v": 1, "client_id": APP }))?;
         l.answer(|v| v["evt"] == "READY")?;
         Ok(l)
     }
 
     fn set(&mut self, s: Option<&Show>) -> io::Result<()> {
-        let said = self.ask(s)?;
-        let Some(s) = s.filter(|_| self.own_name) else { return Ok(()) };
+        // Discord keeps a list per program. So first take back what we said about another one.
+        if let Some(old) = self.program.take_if(|p| s.is_none_or(|s| s.program != *p)) { self.ask(old, None)?; }
+        let Some(s) = s else { return Ok(()) };
+        self.program = Some(s.program);
+        let said = self.ask(s.program, Some(s))?;
+        if !self.own_name { return Ok(()) }
         if said["evt"] != "ERROR" && said["data"]["name"].as_str() == Some(&fit(&s.name)) { return Ok(()) }
         self.own_name = false;
-        self.ask(Some(s)).map(|_| ())
+        self.ask(s.program, Some(s)).map(|_| ())
     }
 
-    fn ask(&mut self, s: Option<&Show>) -> io::Result<Value> {
+    fn ask(&mut self, program: u32, s: Option<&Show>) -> io::Result<Value> {
         self.count += 1;
         let id = self.count.to_string();
-        let program = s.map_or(std::process::id(), |s| s.program);
         self.send(MESSAGE, &json!({ "cmd": "SET_ACTIVITY", "nonce": id, "args": { "pid": program, "activity": s.map(|s| activity(s, self.own_name)) } }))?;
         self.answer(|v| v["nonce"] == id.as_str())
     }
@@ -304,8 +307,13 @@ mod tests {
             assert_eq!((a["activity"]["name"].as_str(), a["pid"].as_u64()), (Some("Kart"), Some(42)));
             put(&mut s, PING, json!({ "x": 1 }));
             assert_eq!(get(&mut s).unwrap(), (PONG, json!({ "x": 1 })));
+            d.show(Some(Show { program: 43, ..show("Golf") }));
+            let a = answer(&mut s, true).unwrap();
+            assert!(a["activity"].is_null() && a["pid"] == 42, "first the old one goes away");
+            assert_eq!(answer(&mut s, true).unwrap()["activity"]["name"], "Golf");
             d.show(None);
-            assert!(answer(&mut s, true).unwrap()["activity"].is_null());
+            let a = answer(&mut s, true).unwrap();
+            assert!(a["activity"].is_null() && a["pid"] == 43);
             assert_eq!(get(&mut s).unwrap().0, BYE);
             assert!(get(&mut s).is_none(), "hung up");
         }
