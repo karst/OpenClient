@@ -23,24 +23,32 @@ LOOK='return {url:content.location.href,cls:content.document.documentElement.cla
 os.makedirs('shots',exist_ok=True); shot=lambda n:subprocess.run(['import','-window','root',f'shots/{n}.png'])
 
 OFF=False
-def state(n):
-    ch(OPEN,B); time.sleep(7); x=inside(LOOK); shot(n)
-    print('LOOK',n,x['url'][-45:],repr(x['text'][:60]),ch('return arguments[0].map(i=>{const e=WebExtensionPolicy.getByID(i)?.extension;return e&&[e.backgroundState,e.uuid]})',[B,U]))
-    try: print('RES',n,'kept:',inside('return W.wrappedJSObject?1:1'),ach('const cb=arguments[arguments.length-1];(async()=>{const e=WebExtensionPolicy.getByID(arguments[0]).extension;const v=[...e.views].find(v=>v.viewType==="background");return v?.uri?.spec?.slice(-40)??"no background page"})().then(cb,x=>cb("ERR "+x))',B))
-    except Exception as x: print('RES',n,x)
-    print('KEYS',n,inside('return await new Promise((ok,no)=>{const s=content.document.createElement("a");const r=W.eval?W.eval("(async()=>{const k=await browser.storage.local.get(null);await browser.storage.local.set({oc_test:(k.oc_test??0)+1});return JSON.stringify([Object.keys(k).length,k.oc_test??0])})()"):null;if(!r)return ok("no eval");r.then(ok,no)})'))
-    ch('document.querySelector("browser[webextension-view-type=popup]").parentNode.parentNode.dispatchEvent(new MouseEvent("mousedown"))'); time.sleep(1)
-def go(n,first=False):
+ID='11111111-2222-4333-8444-555555555555'; b=lambda x:base64.urlsafe_b64encode(json.dumps(x).encode()).decode().rstrip('=')
+jwt=b({"alg":"RS256","typ":"JWT"})+'.'+b({"exp":2100000000,"nbf":1700000000,"iat":1700000000,"sub":ID,"email":"test@example.com","name":"Test","email_verified":True,"premium":False,"sstamp":"x","amr":["Application"],"client_id":"browser","iss":"https://identity.bitwarden.com"})+'.c2ln'
+S={'global_account_accounts':{ID:{"email":"test@example.com","name":"Test","emailVerified":True,"creationDate":"2024-01-01T00:00:00.000Z"}},'global_account_activeAccountId':ID,'global_account_activity':{ID:"2026-12-27T00:00:00.000Z"},f'user_{ID}_token_accessToken':jwt,f'user_{ID}_token_refreshToken':'fake',f'user_{ID}_kdfConfig_kdfConfig':{"kdfType":0,"iterations":600000},f'user_{ID}_userDecryptionOptions_decryptionOptions':{"hasMasterPassword":True},f'user_{ID}_masterPassword_masterKeyHash':'x','oc_test':1}
+# straight in the storage of the extension, from Firefox itself
+DB='const cb=arguments[arguments.length-1],A=[...arguments];(async()=>{const e=WebExtensionPolicy.getByID(A[0]).extension,{ExtensionStorageIDB:I}=ChromeUtils.importESModule("resource://gre/modules/ExtensionStorageIDB.sys.mjs");const p=I.getStoragePrincipal(e);const db=await I.open(p,e.hasPermission("unlimitedStorage"));%s})().then(cb,x=>cb("ERR "+x))'
+def look(n):
+    r=ach(DB%'const a=await db.get(null);return [Object.keys(a).length,a.oc_test??null,Object.keys(a).filter(k=>/account_accounts|token_|applicationId/.test(k)),a.global_applicationId_appId??null]',B); ch(OPEN,B); time.sleep(8); x=inside(LOOK); shot(n); print('LOOK',n,r,x['url'][-30:] if isinstance(x,dict) else x,repr(x['text'][:110]) if isinstance(x,dict) else '')
+    ch('document.querySelector("browser[webextension-view-type=popup]")?.parentNode.parentNode.dispatchEvent(new MouseEvent("mousedown"))'); time.sleep(1)
+def go(n,first=False,put=False,hard=False):
     global d
-    d=start(); time.sleep(4)
+    d=start(); time.sleep(5)
     if first:
         for i in range(40):
             time.sleep(2)
-            if ch('return arguments[0].every(i=>WebExtensionPolicy.getByID(i)?.active)',[B,U]): break
-        time.sleep(8)
-    d.get('https://example.com/'); time.sleep(3); state(n); d.quit(); time.sleep(2)
-E=[{"id":"extensions","item":x,"value":True} for x in (B,U)]
-mod('old.js',['refresh']+E); go('1_old_first',True); go('2_old_again')
-mod('new.js',['refresh']); go('3_new'); go('4_new_again'); mod('new.js',['refresh',{"id":"ideas","item":"netflix"}]); go('5_after_change')
-print('RES prefs',[l[:400] for l in open('d/profile/prefs.js') if 'webextensions.uuids' in l], 'user.js' , 'uuids' in open('d/profile/user.js').read())
-import shutil; shutil.rmtree('d'); mod('new.js',['refresh']+E); go('6_fresh',True); go('7_fresh_again')
+            if ch('return !!WebExtensionPolicy.getByID(arguments[0])?.active',B): break
+        time.sleep(10)
+    d.get('https://example.com/'); time.sleep(3)
+    if put: print('PUT',ach(DB%'await db.set(A[1]);return 1',B,S))
+    else: look(n)
+    if hard:
+        time.sleep(3)
+        try: ch('Services.startup.quit(Ci.nsIAppStartup.eForceQuit)')
+        except Exception: pass
+        time.sleep(5)
+    try: d.quit()
+    except Exception: pass
+    time.sleep(2)
+mod('new.js',['refresh',{"id":"extensions","item":B,"value":True}]); go('1_first',True); OFF=True; go('put',put=True)
+go('2_again'); go('3_closed_like_we_do',hard=True); go('4_again'); mod('new.js',['refresh',{"id":"ideas","item":"netflix"}]); go('5_after_a_module_change'); go('6_again')
