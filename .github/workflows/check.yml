@@ -5,9 +5,11 @@ on:
 permissions:
   contents: read
 jobs:
-  icon:
-    runs-on: windows-latest
+  share:
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - run: python check/icon.py
+      - run: |
+          sudo apt-get update; sudo apt-get install -y xvfb openbox zip; pip install --break-system-packages selenium
+          Xvfb :9 -screen 0 1280x800x24 & sleep 2; export DISPLAY=:9; openbox & sleep 1; python3 check/share.py

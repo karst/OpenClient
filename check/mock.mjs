@@ -6,6 +6,7 @@ import vm from "node:vm";
 const [data, file, cmds] = process.argv.slice(2);
 const L = {}, out = { pins: {}, launches: [], ui: null, calls: [] };
 const P = (p) => join(data, p), W = (p, d) => { mkdirSync(dirname(P(p)), { recursive: true }); writeFileSync(P(p), d); };
+const PINS = join(data, "pins.json"); if (existsSync(PINS)) out.pins = JSON.parse(readFileSync(PINS, "utf8"));
 const H = {
   "system.info": () => ({ os: "x", installed: true, running: false }), "ui.install": () => 1,
   "fs.readText": ({ path }) => readFileSync(P(path), "utf8"), "fs.writeText": ({ path, text }) => W(path, text),
@@ -21,4 +22,4 @@ vm.runInContext(readFileSync(file, "utf8"), ctx);
 const wait = () => new Promise((r) => setTimeout(r, 900));
 await wait();
 for (const c of JSON.parse(cmds)) { if (c === "refresh") await L.refresh(); else await L.action(c); await wait(); out.texts = [...new Set([...(out.texts ?? []), ...out.ui.tabs[1].blocks.filter((b) => b.type === "text").map((b) => b.text)])]; }
-console.log(JSON.stringify(out));
+mkdirSync(data, { recursive: true }); writeFileSync(PINS, JSON.stringify(out.pins)); console.log(JSON.stringify(out));
