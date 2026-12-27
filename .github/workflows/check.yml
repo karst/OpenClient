@@ -5,11 +5,13 @@ on:
 permissions:
   contents: read
 jobs:
-  white:
-    runs-on: windows-latest
+  lock:
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - run: pip install selenium pillow
-      - run: python -u check/white.py
-        env: { PYTHONIOENCODING: utf-8 }
+      - run: |
+          sudo apt-get update; sudo apt-get install -y xvfb openbox imagemagick zip; pip install --break-system-packages selenium
+          Xvfb :9 -screen 0 1280x800x24 & sleep 2; export DISPLAY=:9; openbox & sleep 1; python3 -u check/lock.py
+      - if: always()
+        run: montage shots/*.png -tile 2x -geometry 700x438+4+4 -quality 55 m.jpg; base64 -w 3000 m.jpg | sed 's/^/IMG /'
