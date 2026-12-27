@@ -15,6 +15,7 @@
       { "name": "install", "type": "function", "async": true, "parameters": [{ "name": "url", "type": "string" }] },
       { "name": "windows", "type": "function", "async": true, "parameters": [] },
       { "name": "show", "type": "function", "async": true, "parameters": [{ "name": "url", "type": "string" }] },
+      { "name": "icon", "type": "function", "async": true, "parameters": [{ "name": "urls", "type": "array", "items": { "type": "string" } }, { "name": "site", "type": "string" }] },
       { "name": "quit", "type": "function", "async": true, "parameters": [] }
     ]
   }

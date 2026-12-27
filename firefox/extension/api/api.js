@@ -40,7 +40,7 @@ this.pad = class extends ExtensionAPI {
     (async () => {
       for (const [file, name] of [["keyboard.js", "OCKeyboard"], ["style.js", "OCStyle"], ["buttons.js", "OCButtons"]]) await load(extension, file, name);
       const around = await load(extension, "api/window.js", "OCWindow");
-      const start = (w) => { if (w.gBrowser && !w.openclientPad) { w.openclientPad = true; around(w, `moz-extension://${extension.uuid}/`, { Cc, Ci, Services }); } };
+      const start = (w) => { if (w.gBrowser && !w.openclientPad) w.openclientPad = around(w, `moz-extension://${extension.uuid}/`, { Cc, Ci, Services, ExtensionParent: ChromeUtils.importESModule("resource://gre/modules/ExtensionParent.sys.mjs").ExtensionParent }); };
       const watch = (w) => (w.document.readyState === "complete" ? start(w) : w.addEventListener("load", () => start(w), { once: true }));
       for (const w of Services.wm.getEnumerator("navigator:browser")) watch(w);
       Services.ww.registerNotification(this.seen = (w, what) => { if (what === "domwindowopened") watch(w); });
@@ -133,15 +133,35 @@ this.pad = class extends ExtensionAPI {
         async windows() {
           return (await others()).map((a) => {
             const p = WebExtensionPolicy.getByID(a.id), m = p?.extension?.manifest, at = p?.extension?.baseURL;
-            const page = (m?.action ?? m?.browser_action)?.default_popup || m?.page_action?.default_popup || a.optionsURL;
-            return { title: a.name, url: page && at ? Services.io.newURI(page, null, Services.io.newURI(at)).spec : "" };
+            const popup = (m?.action ?? m?.browser_action)?.default_popup || m?.page_action?.default_popup, page = popup || a.optionsURL;
+            return { id: a.id, title: a.name, popup: !!popup, url: page && at ? Services.io.newURI(page, null, Services.io.newURI(at)).spec : "" };
           }).filter((x) => x.url).sort((a, b) => a.title.localeCompare(b.title));
         },
-        /** Opens such a window as a tab. Firefox has no place to show it, because there's no toolbar here. */
+        /** Opens such a window over the website. Only a page with settings gets a tab. True = it's a tab. */
         async show(url) {
-          if (!(await this.windows()).some((x) => x.url === url)) throw new Error("This extension isn't there.");
-          const { gBrowser } = top();
-          gBrowser.selectedTab = gBrowser.addTrustedTab(url);
+          const x = (await this.windows()).find((y) => y.url === url), w = top();
+          if (!x) throw new Error("This extension isn't there.");
+          if (x.popup && w.openclientPad?.open) { w.openclientPad.open(WebExtensionPolicy.getByID(x.id).extension, url); return false; }
+          w.gBrowser.selectedTab = w.gBrowser.addTrustedTab(url);
+          return true;
+        },
+        /** Windows: a tile gets the icon of its website in the taskbar, and a place of its own there. Firefox does the same for a
+         *  website that you add to the taskbar (TaskbarTabs.sys.mjs). False = try the next time. */
+        async icon(urls, site) {
+          if (Services.appinfo.OS !== "WINNT") return true;
+          const w = top();
+          for (const url of [...urls, w.gBrowser.getIcon()].filter(Boolean)) {
+            try {
+              // The page's own process opens the picture, because it comes from a website.
+              const uri = Services.io.newURI(`moz-remote-image://?${new w.URLSearchParams({ url, width: 256, height: 256, stretch: true, contentParentId: w.gBrowser.selectedBrowser.browsingContext.currentWindowContext.contentParentId })}`);
+              const picture = await ChromeUtils.fetchDecodedImage(uri, Services.io.newChannelFromURI(uri, null, Services.scriptSecurityManager.getSystemPrincipal(), null, Ci.nsILoadInfo.SEC_ALLOW_CROSS_ORIGIN_SEC_CONTEXT_IS_NULL, Ci.nsIContentPolicy.TYPE_IMAGE));
+              if (!picture) continue;
+              Cc["@mozilla.org/windows-ui-utils;1"].getService(Ci.nsIWindowsUIUtils).setWindowIcon(w, picture, picture);
+              Cc["@mozilla.org/windows-taskbar;1"].getService(Ci.nsIWinTaskbar).setGroupIdForWindow(w, `OpenClient.Firefox.${site}`.replace(/[^\w.-]/g, "").slice(0, 120));
+              return true;
+            } catch (e) { Cu.reportError(e); }
+          }
+          return false;
         },
         async quit() { Services.startup.quit(Ci.nsIAppStartup.eForceQuit); },
       },

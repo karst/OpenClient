@@ -46,7 +46,7 @@ const IDEAS = [
 /** Extensions that go well with a controller. `id` is the name that Mozilla's store uses. Facts checked there on 27 December 2026. */
 const EXTENSIONS = [
   ["uBlock0@raymondhill.net", "uBlock Origin", "Blocks ads and trackers"],
-  ["{446900e4-71c2-419f-a6a7-df9c091e268b}", "Bitwarden", "Your passwords. Sign in once: press ☰ in Firefox and choose Extensions"],
+  ["{446900e4-71c2-419f-a6a7-df9c091e268b}", "Bitwarden", "Fills in your passwords. Where you sign in: press ☰ (or F1) and choose Fill in your password"],
   ["sponsorBlocker@ajay.app", "SponsorBlock", "Skips sponsors inside YouTube videos"],
   ["{762f9885-5a13-4abd-9c77-433dcd38b8fd}", "Return YouTube Dislike", "Shows the dislikes on YouTube again"],
   ["NetflixPrime@Autoskip.io", "Streaming enhanced", "Skips intros and recaps by itself on Netflix, Disney+, Prime Video and more"],
@@ -198,7 +198,7 @@ async function add(title, url, id) {
 const HELP = [
   ["On every website", "D-pad: choose something. Left stick: move the cursor. Right stick: scroll. A: choose. X: info. B: back, or close a window in the page. Y: type an address, or search on a tile's website. LB and RB: other tab. ☰: menu."],
   ["While you watch", "A: play and pause. Left and right: 10 seconds back or forward. Up or down: the buttons of the player. X: title and time. Y: skip the intro, when the website offers that. B: back."],
-  ["Typing", "Choose a text box, and a keyboard shows. X: backspace. Y: space. LT: capitals. ☰: done."],
+  ["Typing", "Choose a text box, and a keyboard shows. X: backspace. Y: space. LT: capitals. RT: Bitwarden, if you have it. ☰: done."],
   ["Back to OpenClient", "Hold B for a second."],
   ["Mouse and keyboard", "Arrows: choose something. Enter or Space: A. Esc: B. Hold Esc for a second: back to OpenClient. F1: menu. F6: info. F7: address or search. In a text box your keyboard just types, and Esc leaves the box. Move the mouse to see the bar with these keys. You can click it too."],
 ];
@@ -233,7 +233,7 @@ function draw() {
         ...top,
         { type: "text", text: "They come from Mozilla's own store, and Firefox keeps them up to date. Your other computers get the same ones." },
         { type: "list", id: "extensions", items: extensionRows().map((x) => ({ id: x.id, title: x.title, subtitle: x.note || x.text, on: x.on, onLabel: "In Firefox" })) },
-        { type: "text", text: "To open the window of an extension, press ☰ in Firefox and choose Extensions." },
+        { type: "text", text: "To open the window of an extension, press ☰ in Firefox (F1 on a keyboard) and choose Extensions." },
         { type: "button", id: "store", label: "Find more on addons.mozilla.org" },
       ] },
       { id: "help", title: "Buttons", blocks: HELP.flatMap(([h, t]) => [{ type: "heading", text: h }, { type: "text", text: t }]) },

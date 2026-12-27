@@ -45,7 +45,9 @@
     parts[name] = node ?? null;
     if (node) room.append(node);
   }
-  const above = () => { if (host?.isConnected) try { host.hidePopover(); host.showPopover(); } catch { /* fine */ } };
+  /** On top again, after a window of the website or full screen. Not without a reason: Bitwarden's menu in a text box stops if
+   *  something keeps going over it. */
+  const above = () => { if (host?.isConnected && (document.fullscreenElement || document.querySelector(":modal"))) try { host.hidePopover(); host.showPopover(); } catch { /* fine */ } };
   document.addEventListener("fullscreenchange", above);
 
   // ---------------------------------------------------------------- choosing things, in every frame
@@ -206,7 +208,9 @@
 
   // Typing. The keyboard is in the outer page, the text box can be in any frame.
   function write_(e) { field = e; toTop({ ask: "keyboard", frame: me.frame, ...state(e) }); }
-  const state = (e) => ({ value: e.value ?? e.innerText ?? "", kind: e.type === "password" ? "password" : ["url", "email"].includes(e.type) ? "url" : "text", name: P.label(e) || e.placeholder || e.name || "" });
+  const state = (e) => ({ value: e.value ?? e.innerText ?? "", kind: e.type === "password" ? "password" : ["url", "email"].includes(e.type) ? "url" : "text", name: P.label(e) || e.placeholder || e.name || "", login: signIn() });
+  /** Is this a page to sign in on? */
+  const signIn = () => P.find('input[type="password"],input[autocomplete~="username"],input[type="email"]').some(P.usable);
   async function write({ key }) {
     // Some sites jump to the next box by themselves, like for a code from an e-mail.
     const f = P.focused(), e = P.isText(f) ? f : field;
@@ -322,7 +326,7 @@
     const t = e.composedPath()[0];
     if (passing || !(t instanceof Element) || !P.isText(t)) return;
     const secret = t.type === "password" || t.autocomplete === "one-time-code";
-    if (!secret && performance.now() < 3000) return;
+    if ((!secret && performance.now() < 3000) || t.value) return; // filled in already, like by Bitwarden
     put = t;
     setTimeout(async () => { if (P.focused() === t && (await toTop({ ask: "jumped", secret })) && P.focused() === t) { now = t; child = null; write_(t); } }, 250);
   }, true);
@@ -334,7 +338,7 @@
     toTop({ ask: "extend", url: a.href, name: document.querySelector("h1.AddonTitle")?.firstChild?.textContent?.trim() || "this extension" });
   }, true);
   // In a tile with one website, the shortcuts for the address bar do nothing.
-  addEventListener("keydown", (e) => { if (me.locked && ((e.ctrlKey || e.metaKey) && ["l", "k", "o", "j", "e"].includes(e.key.toLowerCase()) || e.altKey && e.key.toLowerCase() === "d" || e.key === "F6")) { e.preventDefault(); e.stopPropagation(); } }, true);
+  addEventListener("keydown", (e) => { if (me.locked && ((e.ctrlKey || e.metaKey) && !e.shiftKey && ["l", "k", "o", "j", "e"].includes(e.key.toLowerCase()) || e.altKey && e.key.toLowerCase() === "d" || e.key === "F6")) { e.preventDefault(); e.stopPropagation(); } }, true);
 
   if (!isTop) return;
 
@@ -402,7 +406,7 @@
     // Without a controller, the bar goes away when you don't do anything for a while.
     if (given || (!pad() && !layer && Date.now() - woke > 4000)) { hints_ = ""; return show("pill", null); }
     if (!pad()) return keyHints();
-    const list = layer?.kind === "keyboard" ? [["X", "Backspace"], ["Y", "Space"], ["LT", "Capitals"], ["☰", "Done"], ["B", "Close"]]
+    const list = layer?.kind === "keyboard" ? [["X", "Backspace"], ["Y", "Space"], ["LT", "Capitals"], ...(layer.vault ? [["RT", "Bitwarden"]] : []), ["☰", "Done"], ["B", "Close"]]
       : layer ? [["A", "Choose"], ["B", "Close"]]
       : state_ && !controls ? (state_.skip ? [["Y", state_.skip]] : state_.paused ? [["A", "Play"], ["X", "Info"], ["▲", "Controls"], ["B", "Back"]] : [])
       : [["A", cursor ? "Click" : "Choose"], ["X", "Info"], ["Y", me.locked ? "Search" : "Address"], ["☰", "Menu"], ["B", "Back"]];
@@ -461,11 +465,12 @@
 
   async function mainMenu() {
     const { tabs = [], marks = [], mine = [] } = (await send("places")) ?? {};
-    const windows = (await send("windows")) ?? [];
+    const windows = (await send("windows")) ?? [], vault = windows.find((x) => x.id === VAULT);
     const zoom = (by) => async () => { const z = await send("zoom", { by }); if (z) toast(`${Math.round(z * 100)}%`); };
     const go = (url) => () => send("go", { text: url });
     openMenu(me.locked ? me.locked.name : "Menu", [
       { title: "Continue", go() {} },
+      ...(vault && signIn() ? [{ title: "Fill in your password", note: "with Bitwarden", go: () => send("show", { url: vault.url }) }] : []),
       ...(me.locked ? [{ title: `Start of ${me.locked.name}`, go: () => send("home") }] : [{ title: "Address or search", go: address }, { title: "Start page", go: () => send("home") }]),
       { title: "Load this page again", go: () => send("reload") },
       { title: "Bigger", go: zoom(0.1), stay: true }, { title: "Smaller", go: zoom(-0.1), stay: true },
@@ -484,7 +489,8 @@
   function give() { given = true; ring(false); cursor = null; show("dot", null); share(); hints(); toast(pad() ? "The website has the controller now.\nHold ☰ to take it back." : "The website gets all keys now.\nHold F1 to take them back.", 4000); }
 
   // ---- keyboard
-  function openKeyboard({ frame, value = "", kind = "text", name = "", done }) {
+  const VAULT = "{446900e4-71c2-419f-a6a7-df9c091e268b}"; // Bitwarden
+  function openKeyboard({ frame, value = "", kind = "text", name = "", login = false, done }) {
     const real = !!done && !pad(); // you have a real keyboard, so only show the box
     const k = new OCKeyboard(kind), l = { kind: real ? "typing" : "keyboard" };
     let text = value;
@@ -493,6 +499,7 @@
       if (!text) line.append(Object.assign(document.createElement("i"), { textContent: name || "Type something" }));
       show("panel", el("panel keys", "", line, ...(real ? [] : k.rows()).map((r, y) => el("line", "", ...r.map((c, x) => el(`key ${k.wide(c) ? c : ""}${y === k.at[0] && x === k.at[1] ? " on" : ""}`, k.label(c)))))));
     };
+    if (login && !done) send("windows").then((all) => { l.vault = all?.find((x) => x.id === VAULT)?.url; if (l.vault && layer === l) hints(); });
     if (real) Object.assign(l, { type: (key) => use(key), pad: () => openKeyboard({ frame, value: text, kind, name, done }) });
     // One letter after the other, also when you press fast.
     let line = Promise.resolve();
@@ -512,7 +519,8 @@
       });
     };
     l.press = (b) => {
-      if (real) { if (b === "A") use({ done: true }); else if (b === "B" || b === "menu") close(); }
+      if (b === "RT") { if (l.vault) { close(); send("show", { url: l.vault }); } }
+      else if (real) { if (b === "A") use({ done: true }); else if (b === "B" || b === "menu") close(); }
       else if (["up", "down", "left", "right"].includes(b)) { k.move(b); draw(); }
       else if (b === "A") use(k.press());
       else if (b === "X") use({ back: true });
@@ -624,7 +632,7 @@
     }
     // From here on, the keys of a real keyboard are the same as the buttons.
     if (keysDown.size) { if (!pad()) pressed = Date.now(); for (const b of keysDown.keys()) g.down.add(b); }
-    for (const b of g.down) if (!was.has(b)) { held[b] = { at: t, next: t + 380 }; if (!given && !["B", "menu", "RT", "view", "L3", "R3"].includes(b)) run(b); }
+    for (const b of g.down) if (!was.has(b)) { held[b] = { at: t, next: t + 380 }; if (!given && (b === "RT" ? layer?.vault : !["B", "menu", "view", "L3", "R3"].includes(b))) run(b); }
     for (const b of g.down) {
       const h = held[b];
       if (!h) continue;
@@ -685,6 +693,11 @@
     }
   }
   hello.then(() => {
+    // The icon for the taskbar. Websites have a few: the one for a phone's home screen is mostly large and looks best.
+    if (me.locked) for (const ms of [500, 6000]) setTimeout(() => {
+      const size = (l) => Math.max(0, ...(l.getAttribute("sizes") ?? "").split(/\s+/).map((s) => parseInt(s, 10) || 0)) + (/apple/.test(l.rel) ? 150 : 0);
+      send("icon", { urls: [...document.querySelectorAll('link[rel~="icon"],link[rel^="apple-touch-icon"]')].filter((l) => !/mask/.test(l.rel)).sort((a, b) => size(b) - size(a)).map((l) => l.href) });
+    }, document.readyState === "complete" ? ms : ms + 1500);
     setInterval(async () => {
       if (document.visibilityState !== "visible") return;
       // Without the focus we don't get to hear your controller.

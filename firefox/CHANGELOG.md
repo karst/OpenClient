@@ -2,6 +2,11 @@
 
 ## 2026-12-27
 
+- Fixed: Bitwarden can fill in your passwords. Its window opened as a page of its own, so it didn't see the website. Now it opens over the website.
+- New: *Fill in your password* in the menu (☰ or F1) on pages where you sign in, and RT on the keyboard on the screen.
+- Windows of other extensions, like uBlock Origin, also open over the website, so they show things about that page.
+- Fixed: Bitwarden's shortcut Ctrl+Shift+L now also works in tiles.
+- Windows: a tile shows the icon of its website in the taskbar.
 - New: a real keyboard works like the controller. Arrows to choose, Enter or Space for A, Esc for B, F1 for the menu, F6 for info and F7 for an address. In a text box it just types.
 - New: you can close Firefox without a controller. Hold Esc for a second, or move the mouse and click *Close Firefox*.
 - The hints at the bottom show keys when you use a mouse or keyboard, and you can click them. They go away when you don't do anything.

@@ -12,7 +12,7 @@ async function add(job) {
   adding = Infinity; try { return await job(); } finally { adding = Date.now() + 8000; }
 }
 /** Opened from a tile with one website? Then { home, name }. */
-let locked = null;
+let locked = null, iconDone = false;
 const was = new Map(), opened = Date.now();
 
 const config = fetch(browser.runtime.getURL("config.json")).then((r) => r.json()).catch(() => ({ sites: [], mine: [] }));
@@ -43,6 +43,13 @@ const jobs = {
   // The scripts in the page also listen to a real keyboard. This one is for the website, so tell them first.
   async key({ key }, from) { await browser.tabs.sendMessage(from.tab.id, { ask: "fake", key }).catch(() => {}); await real.key(key); },
   all: ({ message }, from) => { browser.tabs.sendMessage(from.tab.id, message).catch(() => {}); },
+  /** Only for a tile, and only from its own website. Not from a page to sign in somewhere else, for example. */
+  async icon({ urls }, from) {
+    if (!locked || iconDone || !real?.icon) return;
+    const name = (u) => new URL(u).hostname, base = (h) => (/^[\d.]+$/.test(h) ? h : h.split(".").slice(-2).join("."));
+    if (base(name(from.url)) !== base(name(locked.home))) return;
+    iconDone = await real.icon(urls.filter((u) => /^https?:/.test(u)).slice(0, 6), name(locked.home));
+  },
   focus: () => real?.focus(Date.now() - opened < 10000),
   async quit() {
     if (real) return real.quit();
@@ -84,7 +91,7 @@ const jobs = {
   },
   windows: () => real?.windows() ?? [],
   async show({ url }, from) {
-    await real.show(url);
+    if (!(await real.show(url))) return;
     for (const t of await browser.tabs.query({ active: true, windowId: from.tab.windowId })) ours.add(t.id);
   },
   async mark(_, from) {

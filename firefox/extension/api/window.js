@@ -5,7 +5,7 @@
 //
 // This runs around the page, in Firefox's own window. It only asks a page which kind of box you're in.
 
-var OCWindow = (w, ours, { Cc, Ci, Services }) => {
+var OCWindow = (w, ours, { Cc, Ci, Services, ExtensionParent }) => {
   const HTML = "http://www.w3.org/1999/xhtml", doc = w.document;
   const el = (cls, text = "", ...kids) => { const e = doc.createElementNS(HTML, "div"); e.className = cls; if (text) e.textContent = text; e.append(...kids); return e; };
   let host = null, room = null;
@@ -26,9 +26,47 @@ var OCWindow = (w, ours, { Cc, Ci, Services }) => {
     parts[name] = node ?? null;
     if (node) room.append(node);
   }
-  const page = () => w.gBrowser.selectedBrowser;
+  /** The window of an extension, over the website. Firefox shows it the same way, but under a button that isn't here. */
+  let over = null;
+  const page = () => over?.browser ?? w.gBrowser.selectedBrowser;
+  function open(extension, url) {
+    shut();
+    const browser = doc.createXULElement("browser"), back = doc.createElementNS(HTML, "div"), box = doc.createElementNS(HTML, "div");
+    // The same settings as Firefox's own ExtensionPopups.sys.mjs. "popup" lets the extension work with the website under it:
+    // as a tab, a password manager would only see itself.
+    for (const [k, v] of Object.entries({ type: "content", disableglobalhistory: "true", messagemanagergroup: "webext-browsers", "webextension-view-type": "popup", autocompletepopup: "PopupAutoComplete", constrainpopups: "false", initialBrowsingContextGroupId: extension.policy.browsingContextGroupId, ...(extension.remote ? { remote: "true", remoteType: extension.remoteType, maychangeremoteness: "true" } : {}) })) browser.setAttribute(k, v);
+    browser.style.cssText = "display:block;width:100%;height:100%";
+    back.style.cssText = "position:fixed;inset:0;z-index:2147483646;background:#0009";
+    box.style.cssText = "position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(560px,92vw);height:min(760px,86vh);border-radius:12px;overflow:hidden;background:#fff;box-shadow:0 14px 60px #000b";
+    back.addEventListener("mousedown", (e) => { if (e.target === back) shut(); });
+    const start = () => {
+      const mm = browser.messageManager;
+      mm.loadFrameScript("chrome://extensions/content/ext-browser-content.js", false, true);
+      mm.sendAsyncMessage("Extension:InitBrowser", { allowScriptsToClose: true, blockParser: false, fixedWidth: false, maxWidth: 800, maxHeight: 720, stylesheets: ["chrome://browser/content/extension-popup-panel.css"] });
+      // The extension tells how large its window has to be.
+      mm.addMessageListener("Extension:BrowserResized", ({ data }) => { if (data.width > 40 && data.height > 40) { box.style.width = `min(${Math.max(260, data.width)}px,92vw)`; box.style.height = `min(${Math.max(120, data.height)}px,86vh)`; } });
+    };
+    browser.addEventListener("DidChangeBrowserRemoteness", start);
+    browser.addEventListener("DOMWindowClose", () => shut()); // the extension closes it itself, like after filling in a password
+    over = { browser, back };
+    box.append(browser); back.append(box); doc.documentElement.append(back);
+    start();
+    ExtensionParent.apiManager.emit("extension-browser-inserted", browser);
+    try { extension.tabManager.addActiveTabPermission(w.gBrowser.selectedTab); } catch { /* it doesn't ask for that */ }
+    browser.fixupAndLoadURIString(url, { triggeringPrincipal: extension.principal });
+    browser.focus();
+  }
+  function shut() {
+    if (!over) return;
+    const { back } = over;
+    over = null;
+    clear();
+    back.remove();
+    w.gBrowser.selectedBrowser.focus();
+  }
+  w.gBrowser.tabContainer.addEventListener("TabSelect", shut); // it opened a page
   /** Is this a page that we have to help? */
-  const mine = () => { const u = page()?.currentURI?.spec ?? ""; return /^about:(?!blank|newtab|home)/.test(u) || (u.startsWith("moz-extension:") && !u.startsWith(ours)); };
+  const mine = () => { if (over) return true; const u = page()?.currentURI?.spec ?? ""; return /^about:(?!blank|newtab|home)/.test(u) || (u.startsWith("moz-extension:") && !u.startsWith(ours)); };
 
   // ---- a real mouse and keyboard
   function key(name, { shift = false, text = false } = {}) {
@@ -128,7 +166,9 @@ var OCWindow = (w, ours, { Cc, Ci, Services }) => {
     else if (b === "A") typing().then((kind) => { if (!mine() || board) return; if (kind) openBoard(kind); else key("Enter", { text: true }); hints(); });
     else if (b === "X") key(" ", { text: true });
     else if (b === "Y") typing().then((kind) => { if (mine() && !board) { openBoard(kind || "text"); hints(); } });
-    else if (b === "LB" || b === "RB") w.gBrowser.tabContainer.advanceSelectedTab(b === "LB" ? -1 : 1, true);
+    else if ((b === "LB" || b === "RB") && !over) w.gBrowser.tabContainer.advanceSelectedTab(b === "LB" ? -1 : 1, true);
+    else if (b === "B" && over) shut();
+    else if (b === "B" && w.gBrowser.tabs.length === 1 && [...Services.wm.getEnumerator("navigator:browser")].length > 1) w.close(); // a small window of its own
     else if (b === "B") { if (w.gBrowser.canGoBack && page().currentURI.schemeIs("about")) w.gBrowser.goBack(); else if (w.gBrowser.tabs.length > 1) w.gBrowser.removeCurrentTab(); else if (w.gBrowser.canGoBack) w.gBrowser.goBack(); }
   }
 
@@ -168,4 +208,5 @@ var OCWindow = (w, ours, { Cc, Ci, Services }) => {
     if (rx || ry) { const at = cursor ?? { x: w.innerWidth / 2, y: w.innerHeight / 2 }; w.windowUtils.sendWheelEvent(at.x, at.y, rx * 1.4 * dt, ry * 1.4 * dt, 0, 0, 0, 0, 0, 0); }
     if (woke === 0 && parts.pill) hints();
   }
+  return { open };
 };
