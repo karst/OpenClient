@@ -1,7 +1,7 @@
 //! What modules can get from the internet, and how those files end up on your computer.
 //! rpc.rs has already checked the permissions; every redirect is checked here once more.
 
-use crate::{model::*, rpc::{self, allowed_url, Download, Import}, sync::Timed, Core, R};
+use crate::{model::*, rpc::{self, allowed_url, Body, Download, Import}, sync::Timed, Core, R};
 use reqwest::Response;
 use serde_json::{json, Value};
 use sha1::Sha1;
@@ -26,12 +26,12 @@ pub fn route(u: &reqwest::Url) -> String {
 async fn get(m: &Module, url: &str, keys: &[(String, String, String)]) -> R<Response> { send(m, url, keys, None).await }
 
 /// With `body` it's a POST: a question that is too long for an address.
-async fn send(m: &Module, url: &str, keys: &[(String, String, String)], body: Option<&Value>) -> R<Response> {
+async fn send(m: &Module, url: &str, keys: &[(String, String, String)], body: Option<&Body>) -> R<Response> {
     let http = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).connect_timeout(Duration::from_secs(15))
         .user_agent(concat!("OpenClient/", env!("CARGO_PKG_VERSION"), " (github.com/karst/OpenClient)")).build().map_err(|e| e.to_string())?;
     let mut u = allowed_url(m, url)?;
     for _ in 0..6 {
-        let mut q = match body { Some(b) => http.post(route(&u)).json(b), None => http.get(route(&u)) }.timeout(Duration::from_secs(300));
+        let mut q = match body { Some(Body::Json(b)) => http.post(route(&u)).json(b), Some(Body::Form(f)) => http.post(route(&u)).form(f), None => http.get(route(&u)) }.timeout(Duration::from_secs(300));
         // Looked up again after every redirect, so a key never travels to another site.
         for (_, header, key) in keys.iter().filter(|k| u.host_str() == Some(k.0.as_str())) { q = q.header(header.as_str(), key.as_str()); }
         let r = q.send().await.map_err(crate::repos::net)?;
@@ -167,7 +167,7 @@ impl Core {
             .flat_map(|(s, key)| s.hosts.iter().map(|h| (h.clone(), s.header.clone(), key.clone()))).collect()
     }
 
-    pub async fn module_fetch(&self, b: &AppBox, m: &Module, url: &str, body: Option<&Value>) -> R<Value> {
+    pub async fn module_fetch(&self, b: &AppBox, m: &Module, url: &str, body: Option<&Body>) -> R<Value> {
         Ok(json!(String::from_utf8_lossy(&read(send(m, url, &self.keys_for(b, m), body).await?, MAX_TEXT).await?)))
     }
 
@@ -206,6 +206,8 @@ impl Core {
             let list = tokio::task::spawn_blocking(move || unpack_to(data, &name, &roots)).await.map_err(|e| e.to_string())??;
             list.into_iter().map(|(root, n, x)| (root, format!("{}/{n}", d.path), x)).collect()
         } else if let Some(types) = d.unpack.clone() {
+            // Asked for the zips inside a zip? Then the outside one isn't a result by itself, whatever its name is.
+            let name = if has_type("x.zip", &types) { String::new() } else { name };
             let list = tokio::task::spawn_blocking(move || unpack(data, &name, &types)).await.map_err(|e| e.to_string())??;
             list.into_iter().map(|(n, x)| (d.root.clone(), format!("{}/{n}", d.path), x)).collect()
         } else { vec![(d.root.clone(), d.path.clone(), data)] };
@@ -337,6 +339,9 @@ mod tests {
             z.finish().unwrap().into_inner()
         };
         let roots = [("dat", "objects"), ("sc6", "scenarios"), ("td6", "tracks")].map(|(a, b)| (a.to_string(), b.to_string())).into();
+        // Vanilla Tweaks puts data packs, which are zips themselves, in one zip.
+        let outside = zip(&[("armor statues v2.8.7 (MC 1.19).zip", b"PK"), ("readme.txt", b"x")]);
+        assert_eq!(unpack(outside, "", &["zip".into()]).unwrap(), [("armor statues v2.8.7 (MC 1.19).zip".to_string(), b"PK".to_vec())]);
         let inside = zip(&[("more/WALL.DAT", b"w"), ("deep.zip", b"x")]);
         let all = zip(&[("object/TREE.DAT", b"t"), ("scenario/Park.SC6", b"p"), ("track/Fast.td6", b"f"), ("setup.exe", b"e"), ("readme.txt", b"r"), ("pack.zip", &inside), ("broken.zip", b"no zip")]);
         let mut got: Vec<_> = unpack_to(all, "UCES_Zip.zip", &roots).unwrap().into_iter().map(|(r, n, _)| format!("{r}/{n}")).collect();

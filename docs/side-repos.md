@@ -152,7 +152,7 @@ A module without one, like a tool or a sound set, isn't in the library. Its tabs
 | `system.info` | none | `{ os, controller }`. `controller` tells if one is connected |
 | `fs.list { root, path }` | `fs:<root>_read` | `[{ name, dir }]`, or `null` if the folder doesn't exist |
 | `fs.readText { root, path }` | `fs:<root>_read` | The file's text, up to 1 MB |
-| `fs.download { url, root, path, sha256, sha512, unpack, ref }` | `net:<host>` and `fs:<root>_write` | Saves a file and returns the new paths. The hashes are optional. `replaces` names an older file to delete afterwards. `folder_with: "level.dat"` takes the whole folder with that file out of a zip. With `unpack: ["park"]`, `path` is a folder and only those types come out of the zip |
+| `fs.download { url, root, path, sha256, sha512, unpack, ref }` | `net:<host>` and `fs:<root>_write` | Saves a file and returns the new paths. The hashes are optional. `replaces` names an older file to delete afterwards. `folder_with: "level.dat"` takes the whole folder with that file out of a zip. With `unpack: ["park"]`, `path` is a folder and only those types come out of the zip. With `unpack: ["zip"]` you get the zips inside a zip, also if `system.info` has `form: true` |
 | `fs.pack { root, path, files }` | `fs:<root>_write` | Makes one zip, like a `.parkobj`. `files` is a list of `{ name, text }`, `{ name, data }` with base64, or `{ name, root, path }` for a file you may read. Check `system.info` for `make: true` first |
 | `fs.readInside { root, path, name }` | `fs:<root>_read` | A text in a zip, up to 1 MB. With `bytes: true` you get any file as base64, up to 5 MB, if `system.info` has `inside: true` |
 | `fs.readPacked { root, path, how, from, at, length }` | `fs:<root>_read` | A piece of something packed with `gzip` or `zstd` inside a file. `from`: where the packed part starts, `at`: where your piece starts after unpacking. At most 5 MB, as base64. This one, `sound.*` and the `tabs` block need `browse: true` in `system.info` |
@@ -179,7 +179,7 @@ A module without one, like a tool or a sound set, isn't in the library. Its tabs
 | `library.unpin { id }` | `library:shortcuts` | Takes it away |
 | `library.pins { ids }` | `library:shortcuts` | Which of these ids have a tile now |
 | `files.list` | none | Everything this module downloaded: `[{ root, path, url, ref, here }]`. `here` is false after a restore: download it again |
-| `net.fetch { url, json }` | `net:<host>` | The page's text, up to 5 MB. Only https. With `json` it sends that along (POST) |
+| `net.fetch { url, json }` | `net:<host>` | The page's text, up to 5 MB. Only https. With `json` it sends that along (POST). With `form: { name: "text" }` it sends fields, like a form on a website, if `system.info` has `form: true` |
 | `fs.hash { root, path }` | `fs:<root>_read` | `{ sha1, sha512, murmur2 }`: fingerprints to look a file up with |
 | `ui.openUrl { url }` | `net:<host>` | Opens the page in the user's browser |
 | `process.tool { tool, args }` | the helper is in `module.tools` | Runs a helper program that comes with the app, and gives `{ code, out, err }`. `"tools": { "saves": { "title": "Change your saves", "args": ["--saves"], "paths": { "windows": "tools/help.exe", "linux": "usr/bin/help" } } }`. The path is next to the app's program, or inside its AppImage. `args` in the manifest always go first. Not while the app runs. `system.info` has `tools: true` if this version of OpenClient can do it |

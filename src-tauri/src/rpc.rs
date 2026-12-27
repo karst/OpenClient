@@ -142,11 +142,14 @@ fn arg<'a>(p: &'a Value, k: &str) -> R<&'a str> {
     p.get(k).and_then(Value::as_str).ok_or_else(|| format!("\"{k}\" is missing."))
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub enum Body { Json(Value), Form(Vec<(String, String)>) }
+
 /// Requests that need more than reading (starting apps, fetching scripts) go back to lib.rs.
 #[derive(Debug, PartialEq)]
 pub enum Reply {
     Value(Value), Spawn(Vec<String>), StopLeft, Script(usize),
-    Fetch(String, /** Sent along, as JSON. */ Option<Value>), OpenUrl(String), Files, Download(Download), Import(Import), Remove { root: String, paths: Vec<String> },
+    Fetch(String, /** Sent along with the question. */ Option<Body>), OpenUrl(String), Files, Download(Download), Import(Import), Remove { root: String, paths: Vec<String> },
     Info, Secrets, BackupItems, /** Get the newest saves of this app, and of the ones it shares a folder with. */ BackupNewest, BackupChoose { item: String, on: bool }, OpenFolder(PathBuf), ImageUrl(String),
     /// Songs to play.
     Play(crate::music::Album),
@@ -574,16 +577,38 @@ pub fn handle(m: &Module, at: &Place, method: &str, params: &Value) -> R<Reply> 
         }
         "library.pins" => { need(m, "library:shortcuts")?; return Ok(Reply::Pins) }
         "files.list" => return Ok(Reply::Files),
-        "net.fetch" => { let u = arg(params, "url")?; allowed_url(m, u)?; return Ok(Reply::Fetch(u.into(), params.get("json").filter(|j| !j.is_null()).cloned())) }
+        "net.fetch" => { let u = arg(params, "url")?; allowed_url(m, u)?; return Ok(Reply::Fetch(u.into(), body(params)?)) }
         "ui.openUrl" => { let u = arg(params, "url")?; return Ok(Reply::OpenUrl(allowed_url(m, u)?.into())) }
         _ => return Err(format!("Unknown request \"{method}\".")),
     };
     Ok(Reply::Value(value))
 }
 
+/// What goes along with `net.fetch`: JSON, or filled-in fields like those of a form on a website.
+fn body(params: &Value) -> R<Option<Body>> {
+    if let Some(f) = params.get("form").filter(|f| !f.is_null()) {
+        let fields = f.as_object().ok_or("\"form\" must be an object with texts.")?.iter()
+            .map(|(k, v)| Ok((k.clone(), v.as_str().ok_or("\"form\" must be an object with texts.")?.to_string()))).collect::<R<Vec<_>>>()?;
+        return Ok(Some(Body::Form(fields)));
+    }
+    Ok(params.get("json").filter(|j| !j.is_null()).cloned().map(Body::Json))
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn asks_a_site_with_json_or_with_a_form() {
+        let m = module("/x", &["net:a.example"]);
+        let ask = |extra: Value| { let mut p = json!({ "url": "https://a.example/x" }); p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone()); handle(&m, &root(), "net.fetch", &p) };
+        let is = |b: Option<Body>| Reply::Fetch("https://a.example/x".into(), b);
+        assert_eq!(ask(json!({})).unwrap(), is(None));
+        assert_eq!(ask(json!({ "json": { "a": 1 } })).unwrap(), is(Some(Body::Json(json!({ "a": 1 })))));
+        assert_eq!(ask(json!({ "form": { "version": "1.21" } })).unwrap(), is(Some(Body::Form(vec![("version".into(), "1.21".into())]))));
+        assert!(ask(json!({ "form": { "n": 1 } })).is_err() && ask(json!({ "form": "x" })).is_err());
+        assert!(handle(&m, &root(), "net.fetch", &json!({ "url": "https://b.example/", "form": {} })).is_err(), "only sites it may use");
+    }
 
     fn root() -> Place { Place { app: "/".into(), data: None, ..Default::default() } }
 
