@@ -10,3 +10,7 @@ Asked by Karst on 26 December 2026: start OpenClient through Steam from Start or
 - Only files with a Steam link in our own folder are ever changed or removed.
 
 Not chosen: `.lnk` files (need more Windows code for the same result), and pinning (Windows doesn't let programs do that).
+
+## Changed on 27 December 2026
+
+Karst uses Start11 v2, and it showed nothing. On his PC it also left out the `.url` files that Steam itself made, so the kind of file was the problem. Now they are `.lnk` files to a tiny program per game. He uses Start11's own tiles and asked for art, and that only works with a program per game: Start11 reads `<program>.VisualElementsManifest.xml` next to it, if `LoadTiles` is `1` in `HKCU\SOFTWARE\Stardock\Start8\Start8.ini\Start8`. Karst turns that on himself with a switch on the page.

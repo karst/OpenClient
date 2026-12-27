@@ -195,7 +195,9 @@ A game with its own entry in Steam's library isn't started by OpenClient but by 
 
 ## The Windows Start menu
 
-`src-tauri/src/startmenu.rs`. Windows makes the Start menu from the files in one folder. For every game that you switch on, OpenClient puts a small text file there with a link, like `steam://rungameid/440`. Windows gives that link to Steam, and Steam starts the game. Steam makes the same kind of file itself. The list of games comes from Steam's own files: `appmanifest_<number>.acf` for what Steam installed, and `shortcuts.vdf` for what you added yourself. OpenClient only removes files with such a link, in its own folder. It can't pin things to Start: Windows leaves that to you.
+`src-tauri/src/startmenu.rs`. Windows makes the Start menu from the shortcuts in one folder. Steam puts links there, like `steam://rungameid/440`, but Start11 leaves those out. So OpenClient makes real shortcuts, to a tiny program (`src-tauri/starter/main.rs`) that opens such a link. That program is inside OpenClient, and every game gets its own copy, because Start looks for the picture of a tile next to the program: in `440.VisualElementsManifest.xml`. The program knows from its own name which game to start. The pictures are square covers from SteamGridDB, or else the cover or icon that Steam has. Everything for one game is in `start-menu/<number>/` in the data folder.
+
+The list of games comes from Steam's own files: `appmanifest_<number>.acf` for what Steam installed, and `shortcuts.vdf` for what you added yourself. OpenClient can't pin things to Start: Windows leaves that to you.
 
 ## Showing friends what you play
 

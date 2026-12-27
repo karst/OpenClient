@@ -25,7 +25,8 @@ fn parse(data: &[u8]) -> Vec<Entry> {
 }
 
 /// Does this entry start OpenClient for exactly this app?
-fn plays(e: &Entry, id: &str) -> bool { format!("{} {}", e.exe, e.options).split(['"', ' ']).filter(|w| !w.is_empty()).collect::<Vec<_>>().windows(2).any(|w| w == ["--play", id]) }
+fn plays(e: &Entry, id: &str) -> bool { starts(&format!("{} {}", e.exe, e.options), id) }
+pub fn starts(command: &str, id: &str) -> bool { command.split(['"', ' ']).filter(|w| !w.is_empty()).collect::<Vec<_>>().windows(2).any(|w| w == ["--play", id]) }
 
 /// The entry that opens OpenClient itself.
 fn ours(all: &[Entry], exe: &Path) -> Option<u32> { all.iter().find(|e| e.id != 0 && !e.options.contains("--") && e.exe.trim_matches('"').eq_ignore_ascii_case(&exe.to_string_lossy())).map(|e| e.id) }

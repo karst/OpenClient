@@ -2206,7 +2206,19 @@ fn set_discord(c: St, on: bool) -> R<()> {
 async fn start_menu(c: St<'_>) -> R<serde_json::Value> { c.start_menu() }
 
 #[tauri::command]
-async fn set_start_menu(c: St<'_>, ids: Vec<String>, on: bool) -> R<()> { c.set_start_menu(&ids, on) }
+async fn set_start_menu(c: St<'_>, ids: Vec<String>, on: bool) -> R<()> {
+    let done = c.set_start_menu(&ids, on);
+    if on { c.find_tiles(false); } // also after an error, because a part can have worked
+    done
+}
+
+/// Looks for new pictures for the tiles.
+#[tauri::command]
+async fn start_tiles(c: St<'_>) -> R<()> { c.find_tiles(true); Ok(()) }
+
+/// Lets Start11 show those pictures.
+#[tauri::command]
+async fn set_start11(on: bool) -> R<()> { startmenu::set_start11(on) }
 
 #[tauri::command]
 fn set_steam_names(c: St, on: bool) -> R<()> {
@@ -2385,7 +2397,7 @@ pub fn run() {
             install_box, update_all, rollback_box, uninstall_box, launch_box, resume_box, force_close, folders, open_folder, own_add, own_locate, program_info, program_folder, program_keep, program_save, program_get, choose_file, launch_options,
             art_choose, art_search, art_images, art_set, module_enable, module_rpc, get_ffmpeg, music, run_script,
             set_develop, before_look, before_scan, before_later, before_rules, before_move, before_settings, before_redo, before_reset, missing_home, missing_home_solve, move_home, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, cloud_want, cloud_game, cloud_games_folder, backup_set, backup_scan, backup_now, backup_forget_lost, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,
-            play_sound, set_sound, remove_shortcut, set_test_builds, set_in_steam, set_steam_layer, start_menu, set_start_menu, set_steam_names, set_discord, set_links, open_link, trust_box, module_delete, set_module_key, agree_own_games, app_check, app_update
+            play_sound, set_sound, remove_shortcut, set_test_builds, set_in_steam, set_steam_layer, start_menu, set_start_menu, start_tiles, set_start11, set_steam_names, set_discord, set_links, open_link, trust_box, module_delete, set_module_key, agree_own_games, app_check, app_update
         ])
         .run(tauri::generate_context!())
         .expect("OpenClient couldn't start");

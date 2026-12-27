@@ -5,6 +5,8 @@ Changed something that people notice? Add a line under today's date (year-month-
 
 ## 2026-12-27
 
+- Windows Start menu: Start11 shows OpenClient and your Steam games now. It left out the kind of file that we used before. OpenClient is called OpenClient (Steam) there.
+- Windows Start menu: tiles get a picture, from SteamGridDB or else from Steam. For Start11 there's a switch for it on the same page.
 - Modules can show boxes with pictures that you switch on and off, with an explanation next to the one you're on. PrismLauncher uses it for Vanilla Tweaks.
 - Artwork: OpenClient no longer takes the first result of SteamGridDB. Isn't there exactly one with the same name? Then it asks which one it is, and you can say that it isn't there. *Find artwork* on the Appearance tab opens the same window.
 - An app that isn't on SteamGridDB keeps the default box, and Discord doesn't show a wrong picture for it.

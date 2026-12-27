@@ -111,7 +111,10 @@ export type Battery = { percent: number; charging: boolean };
 export const DRIVE = "gdrive:";
 
 /** `behind`: Steam has to restart before it knows the newest games. `added`: you added it to Steam yourself. `gone`: not in Steam anymore. */
-export interface StartMenu { me: boolean; behind: boolean; games: { id: string; name: string; added: boolean; on: boolean; gone: boolean }[] }
+export interface StartMenu {
+  me: boolean; behind: boolean; /** Still finding pictures for the tiles. */ looking: boolean; /** Does Start11 show those pictures? null = no Start11 here. */ start11: boolean | null; /** Is there a SteamGridDB key? */ key: boolean;
+  games: { id: string; name: string; added: boolean; on: boolean; gone: boolean }[];
+}
 
 export const api = {
   state: () => invoke<State>("get_state"),
@@ -200,6 +203,8 @@ export const api = {
   setSteamNames: (on: boolean) => invoke<void>("set_steam_names", { on }),
   startMenu: () => invoke<StartMenu>("start_menu"),
   /** "me" is OpenClient itself. */
+  startTiles: () => invoke<void>("start_tiles"),
+  setStart11: (on: boolean) => invoke<void>("set_start11", { on }),
   setStartMenu: (ids: string[], on: boolean) => invoke<void>("set_start_menu", { ids, on }),
   setSteamLayer: (on: boolean) => invoke<void>("set_steam_layer", { on }),
   setInSteam: (on: boolean) => invoke<void>("set_in_steam", { on }),
