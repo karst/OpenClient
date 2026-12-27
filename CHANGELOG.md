@@ -5,6 +5,7 @@ Changed something that people notice? Add a line under today's date (year-month-
 
 ## 2026-12-27
 
+- Windows: a game or app that you start gets the focus, also when OpenClient wasn't opened through Steam. So your controller works in it right away.
 - The B button (and Esc) goes one step back inside a module's page, instead of closing the whole window. PrismLauncher uses it: from browsing mods you go back to the mods you have.
 - Modules can show a short message. PrismLauncher uses it to tell which other mods were installed along.
 - Apps that can only be open once, like the Firefox module: a tile now closes the open one first, and then starts it again with that tile.
