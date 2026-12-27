@@ -13,7 +13,7 @@ class H(http.server.BaseHTTPRequestHandler):
     def log_message(s,*a):pass
 threading.Thread(target=http.server.ThreadingHTTPServer(('',8099),H).serve_forever,daemon=True).start()
 s=open('check/index.js',encoding='utf8').read(); a='return true;\\n            } catch (e) { Cu.reportError(e); }'; assert s.count(a)==1 # DEBUG
-s=s.replace(a,"L('done '+url); return true;\\n            } catch (e) { L(e+' '+url.slice(0,80)); }"); b='const { TaskbarTabsUtils }'; assert s.count(b)==1; s=s.replace(b,"const L=(x)=>IOUtils.writeUTF8('C:\\\\\\\\Users\\\\\\\\Public\\\\\\\\log.txt',x+'\\\\n',{mode:'appendOrCreate'}); L('called '+urls.join()); const { TaskbarTabsUtils }"); open('check/index.js','w',encoding='utf8').write(s)
+s=s.replace(a,"L('done '+url); return true;\\n            } catch (e) { L(e+' '+url.slice(0,80)); }"); b='const w = top();\\n          for (const url of'; assert s.count(b)==1; s=s.replace(b,"const L=(x)=>IOUtils.writeUTF8('C:\\\\\\\\Users\\\\\\\\Public\\\\\\\\log.txt',x+'\\\\n',{mode:'appendOrCreate'}); L('called '+urls.join()); const w = top(); for (const url of"); open('check/index.js','w',encoding='utf8').write(s)
 r=subprocess.run(['node','check/mock.mjs','d',os.path.abspath('check/index.js'),'["refresh"]'],capture_output=True,text=True,env={**os.environ,'PY':'python'}); print('MOCK',r.returncode,r.stderr[-400:])
 u=ctypes.windll.user32; g=ctypes.windll.gdi32
 u.SendMessageW.restype=ctypes.c_void_p; u.SendMessageW.argtypes=[W.HWND,W.UINT,ctypes.c_void_p,ctypes.c_void_p]
