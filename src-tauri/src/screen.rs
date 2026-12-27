@@ -7,7 +7,7 @@
 
 /// `fill`: also make it borderless. Otherwise only bring it to the front. Goes on until the program and everything it started are closed.
 #[cfg(not(windows))]
-pub fn follow(_w: Option<tauri::WebviewWindow>, _program: u32, _fill: bool, _say: impl Fn(String) + Send + 'static) {}
+pub fn follow(_w: Option<tauri::WebviewWindow>, _program: u32, _fill: bool, _steam: bool, _say: impl Fn(String) + Send + 'static) {}
 #[cfg(not(windows))]
 pub fn shown(_family: &crate::family::Family) -> Option<bool> { None }
 #[cfg(not(windows))]
@@ -32,12 +32,13 @@ mod windows_only {
         },
     };
 
-    pub fn follow(w: Option<tauri::WebviewWindow>, program: u32, fill: bool, say: impl Fn(String) + Send + 'static) {
+    /// `steam`: Steam is there too, and likes to jump in. Without it, only OpenClient itself steps aside for the game.
+    pub fn follow(w: Option<tauri::WebviewWindow>, program: u32, fill: bool, steam: bool, say: impl Fn(String) + Send + 'static) {
         let main = w.filter(|w| w.is_visible().unwrap_or(false)).and_then(|w| w.hwnd().ok()).map_or(0, |h| h.0 as isize);
         std::thread::spawn(move || {
             // The screen that Big Picture is on. A game may open on another one.
             let h = if main != 0 { HWND(main as *mut c_void) } else { unsafe { GetForegroundWindow() } };
-            watch(unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) }, program, fill, say);
+            watch(unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) }, program, fill, steam, say);
         });
     }
 
@@ -140,7 +141,7 @@ mod windows_only {
 
     struct Seen { since: Instant, at: RECT, tries: u8, calm: u8 }
 
-    pub(super) fn watch(m: HMONITOR, program: u32, fill: bool, say: impl Fn(String)) {
+    pub(super) fn watch(m: HMONITOR, program: u32, fill: bool, steam: bool, say: impl Fn(String)) {
         let (start, mut family, mut seen) = (Instant::now(), Family::new(program, ""), HashMap::<isize, Seen>::new());
         while !family.is_empty() {
             // Some games take long to start, and some launchers start one much later.
@@ -162,6 +163,8 @@ mod windows_only {
             }
             let front = unsafe { GetForegroundWindow() };
             if family.has(process_of(front)) { s.calm += 1; s.calm = s.calm.min(10); }
+            // From Windows itself: it can open while OpenClient keeps the focus, and then doesn't hear your buttons. Once it had it, it's up to you.
+            else if !steam { if s.calm < 3 && (front.is_invalid() || process_of(front) == std::process::id()) { to_front(h); } }
             // Once it was in front for a while, only push Steam and ourselves away. Another program is something you opened.
             else if s.calm < 10 && (s.calm < 3 || front.is_invalid() || is_steam(front) || process_of(front) == std::process::id()) { to_front(h); }
         }
@@ -183,7 +186,7 @@ mod windows_only {
             let mut c = game(code);
             let (id, said) = (c.id(), Arc::new(std::sync::Mutex::new(vec![])));
             let m = unsafe { MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTONEAREST) }.0 as isize;
-            let t = { let said = said.clone(); std::thread::spawn(move || watch(HMONITOR(m as *mut c_void), id, fill, |x| said.lock().unwrap().push(x))) };
+            let t = { let said = said.clone(); std::thread::spawn(move || watch(HMONITOR(m as *mut c_void), id, fill, true, |x| said.lock().unwrap().push(x))) };
             std::thread::sleep(Duration::from_secs(secs));
             let mut f = Family::new(id, "");
             f.look();

@@ -790,9 +790,9 @@ impl Core {
             let said = said.clone();
             std::thread::spawn(move || for line in BufReader::new(out).split(b'\n').map_while(Result::ok) { said(&String::from_utf8_lossy(&line)); });
         }
-        if overlay::by_steam() && !gaming_mode() {
+        if !gaming_mode() && !job {
             let (me, id) = (self.clone(), id.to_string());
-            screen::follow(self.app.get_webview_window("main"), child.id(), fill, move |line| me.log(&id, line));
+            screen::follow(self.app.get_webview_window("main"), child.id(), fill, overlay::by_steam(), move |line| me.log(&id, line));
         }
         let (me, id, t) = (self.clone(), id.to_string(), Instant::now());
         std::thread::spawn(move || {
