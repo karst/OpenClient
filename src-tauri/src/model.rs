@@ -174,6 +174,10 @@ pub struct AppBox {
     pub sgdb_id: Option<i64>,
     /// The name `sgdb_id` belongs to. Unknown for boxes from before 0.4.0.
     pub sgdb_for: Option<String>,
+    /// You said that SteamGridDB doesn't have this one, so it keeps the box that we draw.
+    pub no_art: bool,
+    /// We couldn't tell which one it is on SteamGridDB, so we still have to ask. Only for this computer.
+    pub ask_art: bool,
     pub latest: Option<Release>,
     pub checked_at: Option<i64>,
     pub installed: Option<Installed>,
@@ -415,6 +419,12 @@ impl AppBox {
     pub fn look_for(&mut self, name: &str) {
         if self.sgdb_for.as_deref() != Some(name) { self.sgdb_id = None; self.sgdb_for = Some(name.into()); }
         self.sgdb_name = name.into();
+    }
+    /// You answered which one it is on SteamGridDB. None = it isn't there.
+    pub fn is_on_sgdb(&mut self, game: Option<i64>) {
+        self.sgdb_id = game;
+        self.no_art = game.is_none();
+        self.ask_art = false;
     }
     pub fn played(&self) -> u64 { self.playtime.values().sum() }
 

@@ -659,7 +659,7 @@ fn repo_entry(r: &Repo, present: bool) -> RepoEntry {
 fn shared(b: &AppBox) -> Shared {
     Shared {
         favorite: b.favorite, prerelease: b.prerelease, develop_repo: b.develop_repo.clone(), auto_update: b.settings.auto_update, no_backup: b.no_backup, hide_playing: b.hide_playing, contained: b.contained, own_shelf: b.own_shelf.clone(),
-        appearance: b.appearance.clone(), sgdb_id: b.sgdb_id, art: b.art_src.clone(), save_dirs: b.save_dirs.clone(),
+        appearance: b.appearance.clone(), sgdb_id: b.sgdb_id, no_art: b.no_art, art: b.art_src.clone(), save_dirs: b.save_dirs.clone(),
         module_settings: b.module.as_ref().map(|m| m.settings.clone()).unwrap_or_default(),
     }
 }
@@ -675,6 +675,8 @@ fn apply_shared(b: &mut AppBox, s: &Shared) {
     b.own_shelf = s.own_shelf.clone();
     b.appearance = s.appearance.clone();
     b.sgdb_id = s.sgdb_id;
+    b.no_art = s.no_art;
+    if s.sgdb_id.is_some() || s.no_art { b.ask_art = false; } // answered on another computer
     // Images that were cleared elsewhere. Ones without a known source (from older versions) stay.
     let was = std::mem::replace(&mut b.art_src, s.art.clone());
     b.artwork.retain(|k, _| s.art.contains_key(k) || !was.contains_key(k));
@@ -735,6 +737,19 @@ mod tests {
         apply_shared(&mut here, &shared(&AppBox { art_src: art("https://x/new"), ..Default::default() }));
         assert!(!here.shows_art("grid", "https://x/new"), "the old cover on this disk isn't the new one");
         assert!(here.artwork.contains_key("grid"), "until then the old one stays visible");
+    }
+
+    #[test]
+    fn you_only_say_once_which_one_it_is() {
+        let asking = || AppBox { ask_art: true, ..Default::default() };
+        let mut here = asking();
+        apply_shared(&mut here, &shared(&asking()));
+        assert!(here.ask_art, "nobody answered yet");
+        apply_shared(&mut here, &shared(&AppBox { no_art: true, ..Default::default() }));
+        assert!(here.no_art && !here.ask_art);
+        let mut here = asking();
+        apply_shared(&mut here, &shared(&AppBox { sgdb_id: Some(7), ..Default::default() }));
+        assert!(here.sgdb_id == Some(7) && !here.ask_art);
     }
 
     #[test]

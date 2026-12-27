@@ -23,7 +23,7 @@ export type Diff = SettingPick & { title: string; now: string | null; other: str
 export type LatestSave = { time: number; device: string | null } | null;
 export type Box = {
   id: string; repo_id: string; kind: string; name: string; description: string; source: string | null; feed: { hosts: string[]; page: string; develop_url: string } | null; copying: string[];
-  sgdb_name: string; sgdb_id: number | null;
+  sgdb_name: string; sgdb_id: number | null; /** You said that SteamGridDB doesn't have it. */ no_art: boolean; /** We don't know which one it is there, so we ask. */ ask_art: boolean;
   latest: { tag: string } | null; file: string | null; files: Asset[];
   installed: Installed | null; previous: Installed | null; skipped: string | null;
   library: string | null; folder: string | null; played: number; prerelease: boolean; develop_repo: string; pinned_tag: string | null;
@@ -209,7 +209,8 @@ export const api = {
   forceClose: (id: string) => invoke<void>("force_close", { id }),
   chooseFile: (id: string, asset: string) => invoke<void>("choose_file", { id, asset }),
   launchOptions: (id: string) => invoke<{ executables: string[]; runners: { id: string; name: string }[] }>("launch_options", { id }),
-  artAuto: (id: string) => invoke<void>("art_auto", { id }),
+  /** Which one it is on SteamGridDB. null = it isn't there. */
+  artChoose: (id: string, game: number | null) => invoke<void>("art_choose", { id, game }),
   artSearch: (name: string) => invoke<Game[]>("art_search", { name }),
   artImages: (game: number, kind: ArtKind) => invoke<Image[]>("art_images", { game, kind }),
   artSet: (id: string, kind: ArtKind, from: { url?: string; path?: string; game?: number }) => invoke<void>("art_set", { id, kind, ...from }),

@@ -29,6 +29,7 @@ fn take_over(own: &AppBox, m: &mut AppBox) {
     m.contained = m.contained.or(own.contained);
     if m.own_shelf.is_none() { m.own_shelf = own.own_shelf.clone(); }
     m.appearance = own.appearance.clone();
+    if own.sgdb_id.is_some() || own.no_art { m.is_on_sgdb(own.sgdb_id); }
     m.added_at = own.added_at;
     m.last_played = m.last_played.max(own.last_played);
     // The highest and not the sum: your other computers do this too, and nothing may be counted twice.

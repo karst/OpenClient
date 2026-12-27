@@ -71,6 +71,7 @@ pub struct Shared {
     pub own_shelf: Option<String>,
     pub appearance: Appearance,
     pub sgdb_id: Option<i64>,
+    pub no_art: bool,
     /// kind -> "https://..." (downloaded again) or "file:<sha>.png" (your own image, which is backed up)
     pub art: BTreeMap<String, String>,
     pub module_settings: serde_json::Value,

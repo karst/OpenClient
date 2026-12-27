@@ -34,8 +34,33 @@ async fn get<T: serde::de::DeserializeOwned>(http: &Client, key: &str, path: &[&
     }
 }
 
-pub async fn search(http: &Client, key: &str, name: &str) -> R<Vec<Game>> {
+async fn search(http: &Client, key: &str, name: &str) -> R<Vec<Game>> {
     get(http, key, &["search", "autocomplete", name], &[]).await
+}
+
+/// Everything that could be this app, the best match first.
+pub async fn find(http: &Client, key: &str, name: &str) -> R<Vec<Game>> {
+    let mut hits = search(http, key, name).await?;
+    let spaced = spaced(name);
+    if hits.is_empty() && spaced != name { hits = search(http, key, &spaced).await?; }
+    Ok(ranked(hits, name))
+}
+
+/// "Prism Launcher" and "PrismLauncher" are the same name.
+fn plain(name: &str) -> String { name.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect() }
+
+/// The same name first, then names that start with it, then the rest. Otherwise SteamGridDB's own order stays.
+fn ranked(mut hits: Vec<Game>, name: &str) -> Vec<Game> {
+    let want = plain(name);
+    hits.sort_by_key(|g| { let n = plain(&g.name); if n == want { 0 } else if n.starts_with(&want) { 1 } else if n.contains(&want) { 2 } else { 3 } });
+    hits
+}
+
+/// The one with the same name, if there's exactly one. Otherwise we have to ask.
+pub fn sure(hits: &[Game], name: &str) -> Option<i64> {
+    let want = plain(name);
+    let mut same = hits.iter().filter(|g| !want.is_empty() && plain(&g.name) == want);
+    match (same.next(), same.next()) { (Some(g), None) => Some(g.id), _ => None }
 }
 
 pub async fn images(http: &Client, key: &str, game: i64, kind: &str) -> R<Vec<Image>> {
@@ -103,6 +128,21 @@ mod tests {
     #[test]
     fn puts_spaces_between_words() {
         assert_eq!(["PrismLauncher", "OpenRCT2", "Minecraft", "Prism Launcher"].map(spaced), ["Prism Launcher", "Open RCT2", "Minecraft", "Prism Launcher"]);
+    }
+    #[test]
+    fn only_takes_the_one_with_the_same_name() {
+        let games = |names: &[&str]| names.iter().enumerate().map(|(i, n)| Game { id: i as i64 + 1, name: n.to_string() }).collect::<Vec<_>>();
+        assert_eq!(sure(&games(&["Firefox Reality", "Firefox Browser"]), "Firefox"), None, "this is what went wrong");
+        assert_eq!(sure(&games(&["Firefox Reality", "Firefox"]), "firefox"), Some(2));
+        assert_eq!(sure(&games(&["Prism Launcher"]), "PrismLauncher"), Some(1));
+        assert_eq!(sure(&games(&["Doom", "DOOM"]), "Doom"), None, "two with the same name, so we can't know");
+        assert_eq!(sure(&games(&["!!!"]), "???"), None);
+        assert_eq!(sure(&[], "Firefox"), None);
+    }
+    #[test]
+    fn puts_the_best_match_first() {
+        let hits = ["Mozilla Firefox", "Firefox Reality", "Fire", "Firefox"].map(|n| Game { id: 0, name: n.into() }).to_vec();
+        assert_eq!(ranked(hits, "firefox").iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["Firefox", "Firefox Reality", "Mozilla Firefox", "Fire"]);
     }
     #[test]
     fn stores_only_real_images() {

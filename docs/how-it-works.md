@@ -143,7 +143,8 @@ When you change something that people notice, add a line under today's date. If 
 | `src-tauri/src/db.rs` | Saving to SQLite, a database in one file |
 | `src-tauri/src/repos.rs` | GitHub links, manifests, releases, comparing versions |
 | `src-tauri/src/installer.rs` | Download, verify, unpack, swap, roll back |
-| `src-tauri/src/steamgriddb.rs` | Artwork |
+| `src-tauri/src/steamgriddb.rs` | Artwork. `sure` decides if OpenClient has to ask which one it is |
+| `src/components/WhichOne.tsx` | The window that asks that |
 | `src-tauri/src/runner.rs` | Starting programs, Wine and Proton |
 | `src-tauri/src/library.rs` | Storage locations, and moving apps |
 | `src-tauri/src/shortcuts.rs` | Tiles that modules add |

@@ -3,7 +3,7 @@ import { fileUrl, type Box } from "../api";
 import { useStore } from "../state/store";
 
 /** A cover we draw ourselves when there's no artwork. The colour follows from the name, so it stays the same. */
-function Fallback({ box }: { box: Box }) {
+export function Fallback({ box }: { box: Box }) {
   const hue = [...box.id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
   const words = box.name.replace(/([a-z])([A-Z])/g, "$1 $2").split(/[\s_-]+/).filter(Boolean);
   const lines = words.slice(0, 4);

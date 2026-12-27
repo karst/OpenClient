@@ -303,7 +303,7 @@ impl Core {
                 b.tiles_shelf = e.tiles_shelf.clone();
                 b.asset_match = e.source.as_ref().and_then(|s| s.asset_match.get(&platform_key()).or(s.asset_match.get(OS)).cloned());
                 b.look_for(e.steamgriddb.game_name.as_ref().unwrap_or(&e.name));
-                if b.sgdb_id.is_none() { b.sgdb_id = e.steamgriddb.steamgriddb_id; }
+                if b.sgdb_id.is_none() && !b.no_art { b.sgdb_id = e.steamgriddb.steamgriddb_id; }
                 b.module = module.map(|(def, code_sha256, code)| {
                     let was = b.module.take().unwrap_or_default();
                     // New code or new permissions? Then the old approval no longer counts.
@@ -355,7 +355,7 @@ impl Core {
         tauri::async_runtime::spawn(async move {
             // Busy syncing? Wait for that: the backup may bring the artwork that you chose on another computer.
             drop(me.syncing.lock().await);
-            for id in ids { if me.db.get(&id).is_ok_and(|b| b.art_src.is_empty()) { let _ = me.auto_art(&id).await; } }
+            for id in ids { if me.db.get(&id).is_ok_and(|b| b.art_src.is_empty() && !b.ask_art) { let _ = me.auto_art(&id).await; } }
         });
     }
 
@@ -481,29 +481,59 @@ impl Core {
         Ok(problems)
     }
 
-    /// explicit SteamGridDB id -> search by name -> nothing (the UI then draws its own card).
+    /// explicit SteamGridDB id -> the one with exactly this name -> ask you (until then the UI draws its own card).
     async fn auto_art(&self, id: &str) -> R<()> {
         let key = self.key(SGDB_KEY).ok_or(steamgriddb::NO_KEY)?;
-        let b = self.db.get(id)?;
+        let mut b = self.db.get(id)?;
+        let tile = b.shortcut.clone();
+        // A tile without a name of its own to look for is the same as its app.
+        if let Some(app) = tile.as_ref().filter(|s| s.artwork.is_empty() && b.sgdb_id.is_none()).and_then(|s| self.db.get(&s.parent).ok()) {
+            if app.sgdb_id.is_none() { return Ok(()) }
+            b.sgdb_id = app.sgdb_id;
+        }
+        if b.no_art { return Ok(()) }
         let game = match b.sgdb_id {
-            Some(g) => g,
+            Some(g) => Some(g),
             None => {
-                let mut hits = steamgriddb::search(&self.http, &key, &b.sgdb_name).await?;
-                let spaced = steamgriddb::spaced(&b.sgdb_name);
-                if hits.is_empty() && spaced != b.sgdb_name { hits = steamgriddb::search(&self.http, &key, &spaced).await?; }
-                hits.first().ok_or_else(|| format!("SteamGridDB has nothing for \"{}\".", b.sgdb_name))?.id
+                let hits = steamgriddb::find(&self.http, &key, &b.sgdb_name).await?;
+                // There can be a lot of tiles, so those never ask.
+                steamgriddb::sure(&hits, &b.sgdb_name).or(hits.first().filter(|_| tile.is_some()).map(|g| g.id))
             }
         };
-        let mut found = vec![];
+        match game {
+            Some(g) => self.art_of(id, g).await,
+            None if tile.is_some() => Ok(()),
+            None => { self.db.edit(id, |b| b.ask_art = b.sgdb_id.is_none() && !b.no_art)?; self.changed(); Ok(()) }
+        }
+    }
+
+    /// Gets all artwork of this one on SteamGridDB, and remembers that it's this one.
+    async fn art_of(&self, id: &str, game: i64) -> R<()> {
+        let key = self.key(SGDB_KEY).ok_or(steamgriddb::NO_KEY)?;
+        let (mut found, mut none, mut failed) = (vec![], vec![], None);
         for kind in steamgriddb::KINDS {
             // One missing or odd image shouldn't stop the others.
-            let Some(img) = steamgriddb::images(&self.http, &key, game, kind).await?.into_iter().next() else { continue };
-            if let Ok(x) = steamgriddb::fetch(&self.http, &img.url).await { found.push((kind, x, img.url)); }
+            let Some(img) = steamgriddb::images(&self.http, &key, game, kind).await?.into_iter().next() else { none.push(kind); continue };
+            match steamgriddb::fetch(&self.http, &img.url).await { Ok(x) => found.push((kind, x, img.url)), Err(e) => failed = Some(e) }
         }
+        if let (true, Some(e)) = (found.is_empty(), failed) { return Err(e) }
         for (kind, x, url) in found { self.set_art(id, kind, &x, url)?; }
-        self.db.edit(id, |b| b.sgdb_id = Some(game))?;
+        if self.db.get(id)?.sgdb_id != Some(game) { self.drop_art(id, &none)?; }
+        self.db.edit(id, |b| b.is_on_sgdb(Some(game)))?;
         self.changed();
         Ok(())
+    }
+
+    /// Takes away images that came from SteamGridDB. Your own images stay, and so do ones from an old version that didn't say where they came from.
+    fn drop_art(&self, id: &str, kinds: &[&str]) -> R<()> {
+        let b = self.db.get(id)?;
+        for kind in kinds.iter().filter(|k| b.art_src.get(**k).is_some_and(|s| !s.starts_with("file:"))) { self.clear_art(id, kind)?; }
+        Ok(())
+    }
+
+    fn clear_art(&self, id: &str, kind: &str) -> R<()> {
+        steamgriddb::clear(&self.art_dir(id), kind);
+        self.db.edit(id, |b| { b.artwork.remove(kind); b.art_src.remove(kind); })
     }
 
     /// Asks for a folder and remembers it for this app. False = you closed the window.
@@ -634,7 +664,8 @@ impl Core {
             name: title.as_ref().map_or(&look.name, |t| &t.0).clone(),
             image: ["icon", "grid"].iter().filter_map(|k| look.art_src.get(*k)).find(|u| u.starts_with("https://") && !u.ends_with(".ico")).cloned(),
             game: if tile.is_some() || title.is_none() { look.sgdb_id } else { None },
-            search: title.map_or(look.sgdb_name.clone(), |t| t.1),
+            // Not there, or we don't know which one it is? Then your friends don't see a wrong picture either.
+            search: if (look.no_art || look.ask_art) && (tile.is_some() || title.is_none()) { String::new() } else { title.map_or(look.sgdb_name.clone(), |t| t.1) },
             tile: tile.map(|t| t.id),
         }
     }
@@ -664,7 +695,7 @@ impl Core {
         let name = format!("square:{}", game.map_or(search.to_string(), |g| g.to_string()));
         if let Some(u) = self.db.setting(&name) { return Some(u) }
         let key = self.key(SGDB_KEY)?;
-        let game = match game { Some(g) => g, None => steamgriddb::search(&self.http, &key, search).await.ok()?.first()?.id };
+        let game = match game { Some(g) => g, None if search.is_empty() => return None, None => steamgriddb::find(&self.http, &key, search).await.ok()?.first()?.id };
         let url = steamgriddb::images(&self.http, &key, game, "square").await.ok()?.into_iter().next()?.url;
         let _ = self.db.set_setting(&name, &url);
         Some(url)
@@ -1497,17 +1528,24 @@ async fn launch_options(c: St<'_>, id: String) -> R<Value> {
 
 // ---------------------------------------------------------------- commands: artwork
 
+/// Your answer to "Which one is it?". No game = SteamGridDB doesn't have it.
 #[tauri::command]
-async fn art_auto(c: St<'_>, id: String) -> R<()> {
-    c.auto_art(&id).await?;
+async fn art_choose(c: St<'_>, id: String, game: Option<i64>) -> R<()> {
+    match game {
+        Some(g) => c.art_of(&id, g).await?,
+        None => { c.drop_art(&id, &steamgriddb::KINDS)?; c.db.edit(&id, |b| b.is_on_sgdb(None))?; }
+    }
     c.db.edit(&id, |b| b.changed_at = now())?;
+    c.changed();
     c.sync_soon();
+    // Tiles without artwork were waiting for this.
+    if game.is_some() { c.art_for(c.db.boxes()?.into_iter().filter(|b| b.shortcut.as_ref().is_some_and(|s| s.parent == id && s.artwork.is_empty())).map(|b| b.id).collect()); }
     Ok(())
 }
 
 #[tauri::command]
 async fn art_search(c: St<'_>, name: String) -> R<Vec<steamgriddb::Game>> {
-    steamgriddb::search(&c.http, &c.key(SGDB_KEY).ok_or(steamgriddb::NO_KEY)?, &name).await
+    steamgriddb::find(&c.http, &c.key(SGDB_KEY).ok_or(steamgriddb::NO_KEY)?, &name).await
 }
 
 #[tauri::command]
@@ -1527,11 +1565,10 @@ async fn art_set(c: St<'_>, id: String, kind: String, url: Option<String>, path:
             c.set_art(&id, &kind, &data, format!("file:{}", installer::sha256(&data)))?;
         }
         _ => {
-            steamgriddb::clear(&c.art_dir(&id), &kind);
-            c.db.edit(&id, |b| { b.artwork.remove(&kind); b.art_src.remove(&kind); })?;
+            c.clear_art(&id, &kind)?;
         }
     }
-    c.db.edit(&id, |b| { if game.is_some() { b.sgdb_id = game } b.changed_at = now(); })?;
+    c.db.edit(&id, |b| { if game.is_some() { b.is_on_sgdb(game) } b.changed_at = now(); })?;
     c.changed();
     c.sync_soon();
     Ok(())
@@ -2314,7 +2351,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_state, battery, screen_keyboard, edit_box, own_layout, open_layout, steam_has, add_to_steam, set_check_on_start, set_key, preview_repo, search_sites, open_search, open_page, release_notes, open_project, add_repo, remove_repo, pick_module, unpick_module, check_updates,
             install_box, update_all, rollback_box, uninstall_box, launch_box, resume_box, force_close, folders, open_folder, own_add, own_locate, program_info, program_folder, program_keep, program_save, program_get, choose_file, launch_options,
-            art_auto, art_search, art_images, art_set, module_enable, module_rpc, get_ffmpeg, music, run_script,
+            art_choose, art_search, art_images, art_set, module_enable, module_rpc, get_ffmpeg, music, run_script,
             set_develop, before_look, before_scan, before_later, before_rules, before_move, before_settings, before_redo, before_reset, missing_home, missing_home_solve, move_home, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, cloud_want, cloud_game, cloud_games_folder, backup_set, backup_scan, backup_now, backup_forget_lost, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,
             play_sound, set_sound, remove_shortcut, set_test_builds, set_in_steam, set_steam_layer, start_menu, set_start_menu, set_steam_names, set_discord, trust_box, module_delete, set_module_key, agree_own_games, app_check, app_update
         ])

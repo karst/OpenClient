@@ -29,7 +29,7 @@ These are test builds and they aren't signed, so Windows and macOS show a warnin
 - **Your own apps**: add any program from your computer. OpenClient starts it, counts its play time and backs up its saves. If you want, the whole program goes in your backup too. OpenClient doesn't update these.
 - **Launch**: with your own launch arguments, environment variables and working folder. On Linux, Windows apps can run through Proton or Wine if you have those.
 - **Find things**: search, favorites, filters, and sorting by name, last played, recently added or most played.
-- **Artwork**: covers come from SteamGridDB by themselves, once you add your own free API key. You can pick another cover, banner, logo or icon per app, or use your own image.
+- **Artwork**: covers come from SteamGridDB, once you add your own free API key. OpenClient asks which one it is when it isn't sure. You can pick another cover, banner, logo or icon per app, or use your own image.
 - **Play time** for every app, added up over all your computers.
 
 **Updates**

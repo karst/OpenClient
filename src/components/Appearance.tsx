@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, fileUrl, type ArtKind, type Box, type Game, type Image } from "../api";
-import { attempt, toast, useStore } from "../state/store";
+import { attempt, useStore } from "../state/store";
 import { Btn, Dialog, Row, Toggle } from "./ui";
+import { WhichOne } from "./WhichOne";
 
 const KINDS: [ArtKind, string, string][] = [["grid", "Cover", "aspect-[2/3]"], ["hero", "Banner", "aspect-[3/1]"], ["logo", "Logo", "aspect-[2/1]"], ["icon", "Icon", "aspect-square"]];
 const TINTS = [null, "#1f4e79", "#5b2a86", "#7a1f3d", "#8a4b12", "#1f6b45", "#3a4654"];
@@ -42,7 +43,7 @@ function Picker({ box, kind, onClose }: { box: Box; kind: ArtKind; onClose: () =
 
 export function AppearanceTab({ box }: { box: Box }) {
   const { data } = useStore();
-  const [pick, setPick] = useState<ArtKind | null>(null), [busy, setBusy] = useState(false);
+  const [pick, setPick] = useState<ArtKind | null>(null), [which, setWhich] = useState(false);
   const a = box.appearance, save = (patch: Partial<typeof a>) => attempt(api.edit(box.id, { appearance: { ...a, ...patch } }));
   const own = async (kind: ArtKind) => {
     const path = await open({ multiple: false, filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp", "ico"] }] });
@@ -51,8 +52,8 @@ export function AppearanceTab({ box }: { box: Box }) {
   const key = data!.keys.sgdb;
   return (
     <>
-      <Row title="Automatic artwork" hint={key ? `Looks for "${box.sgdb_name}" on SteamGridDB` : "Add your SteamGridDB API key in the Gear menu to use this"}>
-        <Btn disabled={!key || busy} onClick={async () => { setBusy(true); if (await attempt(api.artAuto(box.id).then(() => true))) toast("Artwork updated"); setBusy(false); }}>{busy ? "Looking..." : "Find artwork"}</Btn>
+      <Row title="Automatic artwork" hint={key ? box.no_art ? "You chose the default box. Look again?" : "Choose which one it is on SteamGridDB, and it gets all artwork at once" : "Add your SteamGridDB API key in the Gear menu to use this"}>
+        <Btn disabled={!key} onClick={() => setWhich(true)}>Find artwork</Btn>
       </Row>
       {KINDS.map(([kind, title]) => (
         <Row key={kind} title={title} hint={box.artwork[kind] ? <img src={fileUrl(box.artwork[kind]!)} alt="" className="mt-1 h-14 max-w-40 rounded object-contain object-left" /> : "Not set"}>
@@ -74,6 +75,7 @@ export function AppearanceTab({ box }: { box: Box }) {
       </Row>
       <Row title="Card corners">{[[0, "Square"], [6, "Soft"], [18, "Round"]].map(([r, n]) => <Btn key={n} className={a.radius === r ? "text-accent" : ""} onClick={() => save({ radius: r as number })}>{n}</Btn>)}</Row>
       <Row title="Show badges on the card"><Toggle label="Show badges" on={a.show_badges} onChange={(show_badges) => save({ show_badges })} /></Row>
+      {which && <WhichOne box={box} onClose={() => setWhich(false)} />}
       {pick && <Picker box={box} kind={pick} onClose={() => setPick(null)} />}
     </>
   );
