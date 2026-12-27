@@ -45,12 +45,12 @@ time.sleep(10); d.get('http://localhost:8099/'); time.sleep(4)
 O=lambda:ch(d,'return [...document.querySelectorAll("browser[webextension-view-type=popup]")].map(b=>b.currentURI.spec)')
 OPEN='const p=WebExtensionPolicy.getByID(arguments[0]).extension,m=p.manifest;openclientPad.open(p,(m.browser_action??m.action).default_popup)'
 for r in range(3):
-    X('mousemove',200,218); time.sleep(.2); X('mousemove',210,221,'click',1); time.sleep(2.5); shot(f'a{r}')
+    X('mousemove',200,200); time.sleep(.2); X('mousemove',210,205,'click',1); time.sleep(2.5); shot(f'a{r}')
     print('MENU',r,d.execute_script('return [document.activeElement.id,[...document.querySelectorAll(":popover-open")].map(e=>e.localName+"#"+e.id+" "+Math.round(e.getBoundingClientRect().width)+"x"+Math.round(e.getBoundingClientRect().height))]'))
     X('mousemove',600,600,'click',1); time.sleep(.6)
-X('mousemove',210,221,'click',1); time.sleep(1.5); X('type','--delay','60','me at home'); time.sleep(.6); press('down',wait=1); X('key','a'); press('up',wait=1); X('key','b'); press('down',wait=1); time.sleep(1)
+X('mousemove',210,205,'click',1); time.sleep(1.5); X('type','--delay','60','me at home'); time.sleep(.6); press('down',wait=1); X('key','a'); press('up',wait=1); X('key','b'); press('down',wait=1); time.sleep(1)
 try: print('ALERT',d.switch_to.alert.text)
-except Exception as e: print('NO ALERT',type(e).__name__)
+except Exception as x: print('NO ALERT',type(x).__name__)
 for n,i in (('ublock',IDS[0]),('bitwarden',IDS[1])):
     ch(d,OPEN,i); time.sleep(6); shot('b_'+n); print('OVER',n,O(),'tabs',ch(d,'return gBrowser.tabs.length')); press('B',wait=1.5); print('CLOSED',O())
 print('LOG',ch(d,'return Services.console.getMessageArray().map(m=>m.message??String(m)).filter(x=>/0c1a5e0c|bitwarden|446900/i.test(x)&&!/Key event not/.test(x)).slice(-8).map(x=>x.slice(0,300))')); d.quit()
