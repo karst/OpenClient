@@ -112,6 +112,7 @@
         "include": [
           "*/instance.cfg",
           "*/mmc-pack.json",
+          "*/vanilla-tweaks.json",
           "*/patches/**",
           "*/*minecraft/saves/**",
           "*/*minecraft/config/**",
@@ -197,7 +198,8 @@
           "net:mediafilez.forgecdn.net",
           "net:media.forgecdn.net",
           "net:www.curseforge.com",
-          "net:console.curseforge.com"
+          "net:console.curseforge.com",
+          "net:vanillatweaks.net"
         ],
         "paths": {
           "instances": {

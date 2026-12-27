@@ -3,10 +3,11 @@
 // This file contains no code from PrismLauncher. It only does what you could do by hand too:
 //   - read and write the text files that describe your instances (instance.cfg, mmc-pack.json),
 //   - start PrismLauncher with its documented options (--launch, --world, --server, --import),
-//   - download mods, packs and worlds from Modrinth and CurseForge into an instance.
+//   - download mods, packs and worlds from Modrinth and CurseForge into an instance,
+//   - let vanillatweaks.net make a pack of the tweaks that you choose.
 //
 // "openclient" is the bridge that OpenClient gives every module. See docs/side-repos.md in OpenClient.
-// Contents: helpers, file formats, instances, versions, content, shops, worlds and servers, screens, actions.
+// Contents: helpers, file formats, instances, versions, content, shops, Vanilla Tweaks, worlds and servers, screens, actions.
 
 const call = openclient.call;
 const META = "https://meta.prismlauncher.org/v1", MODRINTH = "https://api.modrinth.com/v2", CURSE = "https://api.curseforge.com/v1";
@@ -207,6 +208,8 @@ async function loadInstance(key, part) {
     if (!c.logs.some((l) => l.path === c.log)) c.log = c.logs.find((l) => l.name === "latest.log")?.path ?? c.logs[0]?.path ?? "";
     c.logText = c.log ? await readLog(c) : "";
   }
+  // After the version changed too ("cfg"): Vanilla Tweaks has a list per version.
+  if (!part || part === "cfg") await loadTweaks(c);
 }
 
 async function readLog(c) {
@@ -230,7 +233,10 @@ function startArgs(i, ...more) {
   // Instances of another PrismLauncher on this computer need to be told where they live.
   return [...(i.root === "other" ? ["--dir", "{other}/.."] : []), "--launch", i.id, ...more];
 }
-const start = (i, ...more) => call("process.launch", { args: startArgs(i, ...more), title: i.name, artwork: "Minecraft" });
+async function start(i, ...more) {
+  await turnOnTweaks(i).catch(() => {}); // never a reason not to play
+  return call("process.launch", { args: startArgs(i, ...more), title: i.name, artwork: "Minecraft" });
+}
 
 async function togglePin(key) {
   const i = s.instances.find((x) => x.key === key);
@@ -300,7 +306,7 @@ async function loadContent(c, kind) {
   const files = (await list(c.root, base)).filter((f) => re.test(f.name) || (f.dir && kind !== "mods" && f.name !== ".index"));
   const items = files.map((f) => {
     const plain = f.name.replace(/\.disabled$/, ""), from = index.find((x) => x.file === plain);
-    return { file: f.name, plain, on: plain === f.name, dir: f.dir, size: f.size, from, name: from?.name || plain.replace(/\.(jar|zip|litemod)$/i, "") };
+    return { file: f.name, plain, on: plain === f.name, dir: f.dir, size: f.size, from, tweaks: kind === "packs" && plain === TWEAK_FILE, name: from?.name || plain.replace(/\.(jar|zip|litemod)$/i, "") };
   }).sort((a, b) => a.name.localeCompare(b.name));
   // After restoring a backup, the lists are there but the files aren't. They can be downloaded again.
   items.missing = c.root === "instances" ? index.filter((x) => x.file && !items.some((i) => i.plain === x.file)) : [];
@@ -475,7 +481,7 @@ async function recognize(c) {
   const todo = [];
   for (const kind of ["mods", "packs", "shaders"]) for (const i of c[kind]) {
     const key = `${c.key}/${kind}/${i.plain}/${i.size}/${!!s.keys.curseforge}`;
-    if (!i.from && !i.dir && !asked.has(key)) todo.push({ kind, i, key });
+    if (!i.from && !i.dir && !i.tweaks && !asked.has(key)) todo.push({ kind, i, key });
   }
   if (!todo.length) return 0;
   say(`Checking where ${todo.length === 1 ? todo[0].i.name : `${todo.length} files`} came from...`);
@@ -522,6 +528,272 @@ async function addFile(kind) {
   await loadInstance(c.key, kind);
   const known = kind === "worlds" ? 0 : await recognize(s.cur);
   s.note = `Added ${f.map((x) => x.split("/").pop()).join(", ")}.${known ? " It was recognized, so it can be updated and downloaded again." : ""}`;
+}
+
+// ------------------------------------------------------------------ Vanilla Tweaks
+
+// vanillatweaks.net makes one pack out of the tweaks that you choose. We do what its own page does: get the list for a
+// version, send the choices, and download the zip that it makes. Its rules: free to use, with their name next to it.
+// The site asks robots to skip its lists and downloads. So a list is kept for half a day, a picture only loads when you
+// open a tweak, and a pack is only made when you press Download. Never do that by itself, and never work around a block.
+const TWEAKS = "https://vanillatweaks.net", HALF_DAY = 12 * 3600e3;
+const TWEAK_FILE = "Vanilla Tweaks (OpenClient).zip"; // the resource pack that this tab makes
+const TWEAK_KINDS = {
+  resource: { title: "Resource Packs", list: "rpcategories", make: "zipresourcepacks", pictures: "resourcepacks" },
+  data: { title: "Data Packs", list: "dpcategories", make: "zipdatapacks" },
+  crafting: { title: "Crafting Tweaks", list: "ctcategories", make: "zipcraftingtweaks", pictures: "craftingtweaks" },
+};
+/** Their lists are per big version: 1.21.4 uses 1.21. Test versions of the game have none. */
+const tweakVersion = (v) => /^(\d+\.\d+)(\.\d+)?$/.exec(v)?.[1] ?? "";
+const plainText = (t) => String(t ?? "").replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&amp;/g, "&").trim();
+
+/** Their categories can hold other categories. Here it's one flat list. `path` is how the site itself calls a category. */
+function readTweaks(data) {
+  const out = [], look = (categories, path, title, warning) => {
+    for (const c of categories ?? []) {
+      const p = path + String(c.category).toLowerCase().replace(/[^a-z0-9]/g, "-"), t = title + c.category, w = plainText(c.warning?.text) || warning;
+      if (c.packs?.length) out.push({ path: p, title: t, warning: w, packs: c.packs.map((x) => ({ id: String(x.name), title: plainText(x.display) || String(x.name), about: plainText(x.description), clash: (x.incompatible ?? []).map(String), picture: `${x.name}.${x.previewExtension || "png"}`, path: p, category: t })) });
+      look(c.categories, `${p}.`, `${t} › `, w);
+    }
+  };
+  look(data?.categories, "", "", "");
+  return out.length ? out : null;
+}
+
+/** The list for one version. null: they don't have it. Throws when the site can't be reached. */
+async function tweakList(kind, version) {
+  const path = `${INBOX}/vanilla-tweaks/${version}-${kind}.json`;
+  const kept = await call("fs.readText", { root: "instances", path }).then(JSON.parse).catch(() => null);
+  if (kept && Date.now() - kept.at < HALF_DAY && kept.at <= Date.now() && globalThis.navigator?.onLine !== false) return readTweaks(kept.data);
+  let data = null;
+  try { data = await json(`${TWEAKS}/assets/resources/json/${version}/${TWEAK_KINDS[kind].list}.json`); } catch (e) {
+    // "Not found" is an answer too, and so is a page instead of a list. Anything else means that we don't know.
+    if (!/error 404\b/.test(e.message ?? e) && !(e instanceof SyntaxError)) throw e;
+  }
+  await call("fs.writeText", { root: "instances", path, text: JSON.stringify({ at: Date.now(), data }) }).catch(() => {});
+  return readTweaks(data);
+}
+
+/** What you're choosing, per instance. It stays while OpenClient is open, also when you look at another instance. */
+const tweaking = {};
+const noted = (c) => ({ root: c.root, path: `${c.id}/vanilla-tweaks.json` });
+/** What you made before. Per kind: { version, packs, files, worlds, fresh, known, has }. It's in the backup, the packs aren't. */
+const readNoted = async (c) => (await list(c.root, c.id)).some((f) => f.name === "vanilla-tweaks.json") ? JSON.parse(await call("fs.readText", noted(c))) : {};
+const note = (c) => call("fs.writeText", { ...noted(c), text: JSON.stringify(c.tweaks.made, null, 1) });
+const made = (c, kind) => (c.tweaks?.made[kind]?.packs ? c.tweaks.made[kind] : null);
+
+/** Reads what you made, and gets the lists in the background: opening an instance never waits for the site. */
+async function loadTweaks(c) {
+  if (c.root !== "instances" || !s.info.form) return;
+  const t = (c.tweaks = tweaking[c.key] ??= { made: {}, picks: {}, lists: {}, version: null, away: false, kind: "resource", at: {}, query: "", open: "" });
+  try { t.made = await readNoted(c); } catch { return void (c.tweaks = null); } // never write over a note that we can't read
+  for (const kind in TWEAK_KINDS) t.picks[kind] ??= Object.fromEntries((made(c, kind)?.packs ?? []).map((p) => [p.id, true]));
+  await newWorlds(c).catch(() => {}); // it tries again the next time
+  await turnOnTweaks(c).catch(() => {});
+  void getTweakLists(c.key, c.version);
+}
+async function getTweakLists(key, minecraft) {
+  const t = tweaking[key], version = tweakVersion(minecraft);
+  if (t.asking || (t.version === version && !t.away && !t.stale && Date.now() - t.time < HALF_DAY)) return;
+  t.asking = true;
+  try {
+    const found = version ? await Promise.all(Object.keys(TWEAK_KINDS).map(async (k) => [k, await tweakList(k, version)])) : [];
+    Object.assign(t, { lists: Object.fromEntries(found), away: false });
+  } catch { Object.assign(t, { lists: {}, away: true }); } finally { Object.assign(t, { asking: false, stale: false, version, time: Date.now() }); }
+  if (s.cur?.key !== key) return;
+  if (s.cur.version !== minecraft) return getTweakLists(key, s.cur.version);
+  if (!s.busy) draw();
+}
+
+/** Which subtabs there are now. Without internet only the ones where you made something. */
+const tweakTabs = (c) => (c.tweaks && c.tweaks.version === tweakVersion(c.version) ? Object.keys(TWEAK_KINDS).filter((k) => (c.tweaks.away ? made(c, k) : c.tweaks.lists[k])) : []);
+/** The tweaks you chose that exist for this version, and the names of the ones that don't. */
+function chosenTweaks(c, kind) {
+  const picks = c.tweaks.picks[kind], all = (c.tweaks.lists[kind] ?? []).flatMap((x) => x.packs), found = new Map();
+  for (const p of all) if (picks[p.id] && !found.has(p.id)) found.set(p.id, p);
+  const names = new Map((made(c, kind)?.packs ?? []).map((p) => [p.id, p.title]));
+  return { packs: [...found.values()], gone: Object.keys(picks).filter((id) => picks[id] && !found.has(id)).map((id) => names.get(id) ?? id) };
+}
+function clashes(packs) {
+  const out = [];
+  packs.forEach((a, i) => { for (const b of packs.slice(i + 1)) if (a.clash.includes(b.id) || b.clash.includes(a.id)) out.push(`${a.title} and ${b.title}`); });
+  return out;
+}
+
+const tweakStore = (c, kind) => `${c.id}/.vanilla-tweaks/${kind}`; // data packs wait here on their way to your worlds
+const inWorld = (c, world, file) => `${c.dir}/saves/${world}/datapacks/${file}`;
+const worldsOf = (c, kind) => (c.tweaks.made[kind] ??= {}, Object.assign(c.tweaks.made[kind], { worlds: c.tweaks.made[kind].worlds ?? [], known: c.tweaks.made[kind].known ?? [], has: c.tweaks.made[kind].has ?? {} }));
+
+/** Makes the worlds match your choice. False if you said no to deleting: then those files stay, and it asks again later. */
+async function toWorlds(c, kind, ask = true) {
+  const m = worldsOf(c, kind), there = c.worlds.map((w) => w.id), old = [], files = m.packs ? m.files ?? [] : [];
+  const want = Object.fromEntries(there.map((w) => [w, m.worlds.includes(w) ? files : []]));
+  for (const w of there) {
+    const now = (await list(c.root, `${c.dir}/saves/${w}/datapacks`)).map((f) => f.name);
+    for (const f of want[w]) {
+      if (now.includes(f) && m.has[w]?.includes(f) && !m.renew) continue;
+      const data = await call("fs.readBytes", { root: c.root, path: `${tweakStore(c, kind)}/${f}` }).catch(() => { throw new Error("The packs aren't on this computer anymore. Press Download first."); });
+      await call("fs.writeBytes", { root: c.root, path: inWorld(c, w, f), data });
+      m.has[w] = [...new Set([...(m.has[w] ?? []), f])];
+    }
+    m.has[w] = (m.has[w] ?? []).filter((f) => want[w].includes(f) || now.includes(f));
+    old.push(...m.has[w].filter((f) => !want[w].includes(f)).map((f) => [w, f]));
+  }
+  delete m.renew;
+  m.has = Object.fromEntries(Object.entries(m.has).filter(([w, f]) => there.includes(w) && f.length));
+  m.known = there;
+  await note(c);
+  if (!old.length || !ask) return true;
+  if (!(await remove(c, ...old.map(([w, f]) => inWorld(c, w, f))))) return false;
+  for (const [w, f] of old) m.has[w] = m.has[w].filter((x) => x !== f);
+  m.has = Object.fromEntries(Object.entries(m.has).filter(([, f]) => f.length));
+  await note(c);
+  return true;
+}
+/** Worlds that you made since the last time get the packs too, if you switched that on. */
+async function newWorlds(c) {
+  if (s.info.running) return;
+  for (const kind of ["data", "crafting"]) {
+    const m = made(c, kind), add = m?.fresh ? c.worlds.map((w) => w.id).filter((w) => !m.known.includes(w)) : [];
+    if (!add.length) continue;
+    const before = m.worlds;
+    m.worlds = [...new Set([...before, ...add])];
+    try { await toWorlds(c, kind, false); } catch (e) { m.worlds = before; throw e; }
+  }
+}
+
+/** Turns the resource pack on in Minecraft's own settings, once. A new instance only has those after the first start. */
+async function turnOnTweaks(c) {
+  if (c.root !== "instances") return;
+  const t = c.tweaks?.made ?? tweaking[c.key]?.made ?? (await readNoted(c));
+  if (!t.resource?.turnOn || (await call("system.info")).running) return;
+  if (!(await list(c.root, c.dir)).some((f) => f.name === "options.txt")) return;
+  const file = { root: c.root, path: `${c.dir}/options.txt` }, text = await call("fs.readText", file);
+  const old = /^1\.([0-9]|1[0-2])(\.|$)/.test(c.version), name = old ? TWEAK_FILE : `file/${TWEAK_FILE}`; // since 1.13 there's "file/" in front
+  const line = /^resourcePacks:(.*)$/m, on = JSON.parse(line.exec(text)?.[1].trim() || (old ? "[]" : '["vanilla"]'));
+  if (!on.includes(name)) {
+    const now = `resourcePacks:${JSON.stringify([...on, name])}`; // the last one goes on top
+    await call("fs.writeText", { ...file, text: line.test(text) ? text.replace(line, () => now) : `${text.replace(/\n?$/, "\n")}${now}\n` });
+  }
+  delete t.resource.turnOn;
+  await call("fs.writeText", { ...noted(c), text: JSON.stringify(t, null, 1) });
+}
+
+async function gameClosed(c) {
+  s.info = await call("system.info");
+  if (s.info.running) throw new Error("Close PrismLauncher and the game first.");
+}
+async function makeTweaks(c, kind) {
+  await gameClosed(c);
+  const k = TWEAK_KINDS[kind], { packs } = chosenTweaks(c, kind), version = tweakVersion(c.version), m = c.tweaks.made[kind] ?? {};
+  if (!packs.length) throw new Error("Choose at least one tweak first.");
+  if (kind !== "resource" && !m.fresh && !m.worlds?.some((w) => c.worlds.some((x) => x.id === w))) throw new Error("Choose a world first, or switch on \"Also in worlds that I make later\".");
+  const choice = {};
+  for (const p of packs) (choice[p.path] ??= []).push(p.id);
+  let r;
+  try { r = JSON.parse(await call("net.fetch", { url: `${TWEAKS}/assets/server/${k.make}.php`, form: { packs: JSON.stringify(choice), version } })); }
+  catch (e) { throw new Error(e instanceof SyntaxError ? "Vanilla Tweaks sent something that I can't read. Try again later." : `Vanilla Tweaks couldn't make your pack. ${e.message}`); }
+  if (r.status !== "success" || !String(r.link).startsWith("/")) throw new Error(`Vanilla Tweaks couldn't make your pack${r.message ? `: ${plainText(r.message)}` : "."}`);
+  say("Downloading your pack...");
+  const url = TWEAKS + encodeURI(decodeURI(r.link)), ref = { name: `Vanilla Tweaks: ${k.title}` };
+  const about = { version, packs: packs.map(({ id, title }) => ({ id, title })) };
+  if (kind === "resource") {
+    await call("fs.download", { url, root: c.root, path: place(c, "packs", TWEAK_FILE), ref });
+    c.tweaks.made.resource = { ...about, turnOn: true };
+    await note(c);
+    await turnOnTweaks(c);
+    s.note = c.tweaks.made.resource.turnOn ? "Your resource pack is ready. Start the game once, and OpenClient turns the pack on after that." : "Your resource pack is ready, and turned on in Minecraft.";
+  } else {
+    // The data packs come as zips in one zip. The crafting tweaks are one data pack.
+    const store = tweakStore(c, kind), got = await call("fs.download", kind === "data" ? { url, root: c.root, path: store, unpack: ["zip"], ref } : { url, root: c.root, path: `${store}/Vanilla Tweaks Crafting.zip`, ref });
+    const files = got.map((p) => p.split("/").pop()), before = (m.files ?? []).filter((f) => !files.includes(f));
+    c.tweaks.made[kind] = { ...worldsOf(c, kind), ...about, files, renew: true };
+    const clean = await toWorlds(c, kind);
+    for (const f of before) await call("fs.remove", { root: c.root, path: `${store}/${f}` }).catch(() => {});
+    const n = Object.keys(c.tweaks.made[kind].has).filter((w) => c.tweaks.made[kind].worlds.includes(w)).length;
+    s.note = `Your ${kind === "data" ? "data packs are" : "crafting tweaks are"} ready${n ? `, in ${n} world${n === 1 ? "" : "s"}` : ". New worlds get them after you made the world and closed the game"}.${clean ? "" : " The old ones that you didn't delete are still in there."}`;
+  }
+  c.tweaks.picks[kind] = Object.fromEntries(packs.map((p) => [p.id, true]));
+  await loadInstance(c.key, "packs");
+}
+async function removeTweaks(c, kind) {
+  await gameClosed(c);
+  const m = c.tweaks.made[kind];
+  if (kind === "resource") {
+    if (c.packs.some((i) => i.tweaks) && !(await remove(c, place(c, "packs", TWEAK_FILE)))) return;
+  } else {
+    const worlds = m.worlds;
+    m.worlds = [];
+    if (!(await toWorlds(c, kind))) { m.worlds = worlds; return note(c); }
+    for (const f of m.files ?? []) await call("fs.remove", { root: c.root, path: `${tweakStore(c, kind)}/${f}` }).catch(() => {});
+  }
+  delete c.tweaks.made[kind];
+  c.tweaks.picks[kind] = {};
+  await note(c);
+  await loadInstance(c.key, "packs");
+  s.note = "It's removed.";
+}
+
+function tweakBlocks(c) {
+  const t = c.tweaks, tabs = tweakTabs(c), kind = tabs.includes(t.kind) ? t.kind : tabs[0], k = TWEAK_KINDS[kind], m = made(c, kind), version = tweakVersion(c.version);
+  const worlds = kind === "resource" ? [] : [
+    { type: "heading", text: "Worlds" }, T("Minecraft keeps these per world. Choose where they go."),
+    { type: "list", id: "vt:world", items: c.worlds.map((w) => ({ id: w.id, title: w.name, subtitle: w.last ? `last played ${date(w.last)}` : "", on: !!t.made[kind]?.worlds?.includes(w.id) })) },
+    { type: "toggle", id: "vt:fresh", label: "Also in worlds that I make later", value: !!t.made[kind]?.fresh },
+  ];
+  const head = [{ type: "tabs", id: "vt:kind", value: kind, options: tabs.map((id) => ({ id, title: TWEAK_KINDS[id].title })) }, ...status()];
+  const lost = kind === "resource" && m && !c.packs.some((i) => i.tweaks) ? [T("The pack isn't on this computer. Press Download to get it again.")] : [];
+  if (t.away) return [
+    ...head, T(`Vanilla Tweaks can't be reached now, so you can't change your choice. This is what you made for Minecraft ${m.version}:\n${m.packs.map((p) => `• ${p.title}`).join("\n")}`),
+    B("vt:retry", "Try again"), B("vt:remove", "Remove it"), ...worlds,
+  ];
+  const { packs, gone } = chosenTweaks(c, kind), bad = clashes(packs), cats = t.lists[kind], same = m && m.version === version && m.packs.length === packs.length && packs.every((p) => m.packs.some((x) => x.id === p.id));
+  const at = t.at[kind] === "chosen" || cats.some((x) => x.path === t.at[kind]) ? t.at[kind] : cats[0].path, cat = cats.find((x) => x.path === at), q = t.query.trim().toLowerCase();
+  const all = q ? cats.flatMap((x) => x.packs).filter((p) => `${p.title} ${p.about}`.toLowerCase().includes(q)) : at === "chosen" ? packs : cat.packs, show = all.slice(0, 100);
+  return [
+    ...head,
+    T(`Made by vanillatweaks.net, for Minecraft ${version}. ${packs.length ? `${packs.length} chosen.` : "Choose what you like, and press Download."}`),
+    ...lost, ...(m && m.version !== version ? [T(`You made this for Minecraft ${m.version}. Press Download to get it for ${version}.`)] : m && !same ? [T("You changed your choice. Press Download to use it.")] : []),
+    ...(gone.length ? [T(`Not there for Minecraft ${version}: ${gone.join(", ")}.`)] : []), ...(bad.length ? [T(`⚠ These don't work together: ${bad.slice(0, 5).join("; ")}.`)] : []),
+    B("vt:get", same ? "Download again" : "Download", { main: true, confirm: bad.length ? `These don't work together: ${bad.slice(0, 3).join("; ")}. Do you want to download it anyway?`.slice(0, 390) : "" }),
+    ...(packs.length ? [B("vt:clear", "Choose nothing")] : []), ...(m ? [B("vt:remove", "Remove it")] : []), B("vt:site", "Open vanillatweaks.net"), ...worlds,
+    { type: "heading", text: "Tweaks" }, { type: "input", id: "vt:search", label: "Search", value: t.query },
+    ...(q ? [] : [{ type: "select", id: "vt:cat", label: "Category", value: at, options: [{ id: "chosen", title: `What you chose (${packs.length})` }, ...cats.map((x) => ({ id: x.path, title: x.title }))] }]),
+    ...(!q && cat?.warning ? [T(`⚠ ${cat.warning}`)] : []),
+    { type: "list", id: "vt:pick", items: show.map((p) => ({
+      id: p.id, title: p.title, subtitle: q || at === "chosen" ? p.category : "", on: !!t.picks[kind][p.id], open: t.open === p.id,
+      details: { text: p.about, images: t.open === p.id && k.pictures ? [{ id: p.id, title: p.title, image: { url: `${TWEAKS}/assets/resources/previews/${k.pictures}/${version}/${encodeURIComponent(p.picture)}` } }] : [] },
+    })) },
+    ...(show.length ? [] : [T(q ? "Nothing found." : "You didn't choose anything yet.")]), ...(all.length > show.length ? [T(`And ${all.length - show.length} more. Type a longer word to find them.`)] : []),
+  ];
+}
+
+function tweakAction(c, what, { item, value, open }) {
+  const t = c.tweaks, tabs = tweakTabs(c), kind = tabs.includes(t.kind) ? t.kind : tabs[0];
+  if (!kind) return;
+  switch (what) {
+    case "kind": Object.assign(t, { kind: value, query: "", open: "" }); s.note = s.error = ""; return draw();
+    case "cat": t.at[kind] = value; t.open = ""; return draw();
+    case "search": t.query = value; return draw();
+    case "pick":
+      if (open !== undefined) t.open = open ? item : "";
+      else if (value) t.picks[kind][item] = true; else delete t.picks[kind][item];
+      return draw();
+    case "clear": t.picks[kind] = {}; return draw();
+    case "get": return work("Vanilla Tweaks is making your pack...", () => makeTweaks(c, kind));
+    case "remove": return work("Removing...", () => removeTweaks(c, kind));
+    case "retry": return work("Looking for Vanilla Tweaks...", () => getTweakLists(c.key, c.version));
+    case "site": return work("", () => call("ui.openUrl", { url: `${TWEAKS}/` }));
+    case "fresh": return work("Saving...", async () => { const m = worldsOf(c, kind); m.fresh = value; m.known = c.worlds.map((w) => w.id); await note(c); });
+    case "world": return work(made(c, kind) ? "Changing your world..." : "Saving...", async () => {
+      if (made(c, kind)) await gameClosed(c);
+      const m = worldsOf(c, kind), before = m.worlds;
+      m.worlds = value ? [...before, item] : before.filter((w) => w !== item);
+      if (!made(c, kind)) return note(c);
+      try { if (await toWorlds(c, kind)) return; } catch (e) { m.worlds = before; await note(c); throw e; }
+      if (!value) { m.worlds = before; await note(c); } // you kept them, so this world still has them
+    });
+  }
 }
 
 // ------------------------------------------------------------------ worlds and servers
@@ -616,9 +888,9 @@ function contentBlocks(c, kind) {
     ...(ups.length ? [B(`updateall:${kind}`, `Update all (${ups.length})`)] : []), B(`folder:${k.dir}`, "Open folder"), ...status(),
     ...(items.missing.length ? [T(`${items.missing.length} aren't on this computer yet, for example because you restored a backup.`), B(`missing:${kind}`, `Download ${items.missing.length} missing`)] : []),
     ...(items.length ? [] : [T(`No ${k.title.toLowerCase()} yet.`)]),
-    ...(s.info.backup && items.some((i) => !i.from) ? [T(`"Added by you" means: not found on Modrinth${s.keys.curseforge ? " or CurseForge" : ""}, so it can't be downloaded again. OpenClient copies those files into your backup. You can switch that off in Settings > Backup.`)] : []),
+    ...(s.info.backup && items.some((i) => !i.from && !i.tweaks) ? [T(`"Added by you" means: not found on Modrinth${s.keys.curseforge ? " or CurseForge" : ""}, so it can't be downloaded again. OpenClient copies those files into your backup. You can switch that off in Settings > Backup.`)] : []),
     { type: "list", id: `item:${kind}`, items: items.map((i) => ({
-      id: i.file, title: i.name, subtitle: [i.from?.number || i.plain, i.dir ? "folder" : size(i.size), i.from?.source ? SHOPS[i.from.source].name : i.from ? "" : "added by you"].filter(Boolean).join(" · "),
+      id: i.file, title: i.name, subtitle: [i.from?.number || i.plain, i.dir ? "folder" : size(i.size), i.from?.source ? SHOPS[i.from.source].name : i.from ? "" : i.tweaks ? "from the Vanilla Tweaks tab" : "added by you"].filter(Boolean).join(" · "),
       ...(kind === "mods" ? { on: i.on } : {}), more: [...(c.updates[`${kind}/${i.plain}`] ? [{ id: "update", label: "Update" }] : []), { id: "delete", label: "Delete" }],
     })) },
   ];
@@ -643,7 +915,9 @@ function instanceTabs(c) {
       T([`Minecraft ${loaderName(c)}${c.loaderVersion ? ` (${c.loaderVersion})` : ""}`, played(c), ["mods", "packs", "shaders", "worlds"].map((k) => `${c[k].length} ${c[k].length === 1 ? KINDS[k].one : KINDS[k].title.toLowerCase()}`).join(", ")].join("\n")),
     ]),
     tab("version", "Version", [...locked, ...versionFields(w), ...status(), ...(changed ? [B("applyversion", "Use this version", { main: true, confirm: c.worlds.length ? "Worlds that you open in a newer version can't go back to an older one. Make sure your worlds are backed up first." : "" })] : [T(`This instance uses ${loaderName(c)}.`)])]),
-    ...["mods", "packs", "shaders"].map((k) => tab(k, KINDS[k].title, contentBlocks(c, k))),
+    ...["mods", "packs"].map((k) => tab(k, KINDS[k].title, contentBlocks(c, k))),
+    ...(tweakTabs(c).length ? [tab("tweaks", "Vanilla Tweaks", tweakBlocks(c))] : []),
+    tab("shaders", KINDS.shaders.title, contentBlocks(c, "shaders")),
     tab("worlds", "Worlds", s.shop?.kind === "worlds" ? shopBlocks() : [
       B("browse:worlds", "Browse worlds", { main: true }), B("file:worlds", "Add a downloaded world"), B("folder:saves", "Open folder"), ...status(),
       ...(c.worlds.length ? [] : [T("No worlds yet. Make one in the game, or add one here.")]),
@@ -719,7 +993,7 @@ const remove = (c, ...paths) => call("fs.delete", { root: c.root, paths });
 /** A mod or pack, with PrismLauncher's note about it. False if you changed your mind. */
 const removeItem = (c, kind, i) => remove(c, place(c, kind, i.file), ...(i.from ? [place(c, kind, `.index/${i.from.slug}`)] : []));
 
-openclient.on("action", ({ id, item, value, action, tile }) => {
+openclient.on("action", ({ id, item, value, action, open, tile }) => {
   const [what, arg = ""] = id.split(/:(.*)/s), c = s.cur;
   switch (what) {
     // Start screen
@@ -764,6 +1038,8 @@ openclient.on("action", ({ id, item, value, action, tile }) => {
       });
       return work(`Installing ${hit.title}...`, () => getHit(item));
     }
+
+    case "vt": return tweakAction(c, arg, { item, value, open });
 
     // Mods, packs, shaders
     case "check": return work("Checking...", () => checkUpdates(c, arg));
@@ -838,6 +1114,12 @@ openclient.on("refresh", async () => {
   if (s.refused && !s.keys.curseforge) { s.refused = false; s.error = ""; }
   if (s.shop?.source === "curseforge" && s.keys.curseforge && !s.shop.hits.length) return work("Searching...", search);
   draw();
+});
+
+// Your internet came back or went away: the Vanilla Tweaks tab comes and goes with it.
+for (const e of ["online", "offline"]) globalThis.addEventListener?.(e, () => {
+  for (const t of Object.values(tweaking)) t.stale = true;
+  if (s.cur?.tweaks) void getTweakLists(s.cur.key, s.cur.version);
 });
 
 work("Reading instances...", loadHome);

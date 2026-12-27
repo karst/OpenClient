@@ -2,6 +2,9 @@
 
 ## 2026-12-27
 
+- New: a Vanilla Tweaks tab on every instance, with resource packs, data packs and crafting tweaks from vanillatweaks.net. It picks the right list for your Minecraft version, and turns the resource pack on for you. This needs the newest OpenClient.
+- You choose per world where data packs and crafting tweaks go, and if worlds that you make later get them too.
+- No Vanilla Tweaks for your Minecraft version, or no internet? Then the tab isn't there. What you already made stays visible without internet.
 - When a mod needs other mods, you get a message with the names of the ones that were installed too.
 - The B button (and Esc) goes one step back: from browsing to what you have, and from an instance to all instances. The message and the B button need the newest OpenClient.
 
