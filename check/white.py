@@ -9,6 +9,7 @@ B='{446900e4-71c2-419f-a6a7-df9c091e268b}'; U='uBlock0@raymondhill.net'
 r=subprocess.run(['node','check/mock.mjs','d',os.path.abspath('check/index.js'),json.dumps(['refresh']+[{"id":"extensions","item":i,"value":True} for i in (B,U)])],capture_output=True,text=True,env={**os.environ,'PY':'python'}); print('MOCK',r.returncode,r.stderr[-300:])
 o=Options(); o.binary_location=[os.path.join(a,'firefox.exe') for a,_,f in os.walk('ffx') if 'firefox.exe' in f][0]
 for a in('-profile',os.path.abspath('d/profile'),'--kiosk'): o.add_argument(a)
+for k,v in {'layers.d3d11.force-warp':True,'gfx.webrender.all':True,'gfx.webrender.software':False,'layers.acceleration.force-enabled':True,'gfx.webrender.software.d3d11':False,'gfx.webrender.dcomp-win.enabled':True,'gfx.webrender.compositor.force-enabled':True,'layout.css.devPixelsPerPx':'1.5'}.items(): o.set_preference(k,v)
 d=webdriver.Firefox(options=o,service=Service(service_args=['--allow-system-access'])); d.set_script_timeout(20)
 def ch(js,*a):
     with d.context('chrome'): return d.execute_script(js,*a)
