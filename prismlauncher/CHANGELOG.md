@@ -2,6 +2,7 @@
 
 ## 2026-12-27
 
+- Vanilla Tweaks shows boxes with pictures, like on the website. Choose a box to switch it on or off, and stay on it to read what it does. This needs the newest OpenClient.
 - New: a Vanilla Tweaks tab on every instance, with resource packs, data packs and crafting tweaks from vanillatweaks.net. It picks the right list for your Minecraft version, and turns the resource pack on for you. This needs the newest OpenClient.
 - You choose per world where data packs and crafting tweaks go, and if worlds that you make later get them too.
 - No Vanilla Tweaks for your Minecraft version, or no internet? Then the tab isn't there. What you already made stays visible without internet.
