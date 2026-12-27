@@ -8,6 +8,7 @@
       { "name": "wheel", "type": "function", "async": true, "parameters": [
         { "name": "x", "type": "number" }, { "name": "y", "type": "number" }, { "name": "dx", "type": "number" }, { "name": "dy", "type": "number" }] },
       { "name": "key", "type": "function", "async": true, "parameters": [{ "name": "key", "type": "string" }] },
+      { "name": "focus", "type": "function", "async": true, "parameters": [{ "name": "first", "type": "boolean" }] },
       { "name": "lock", "type": "function", "async": true, "parameters": [] },
       { "name": "quit", "type": "function", "async": true, "parameters": [] }
     ]

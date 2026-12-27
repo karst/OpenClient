@@ -6,7 +6,7 @@ const HOME = browser.runtime.getURL("start.html"), OPEN = browser.runtime.getURL
 const real = browser.pad ?? null; // see api/api.js
 /** Opened from a tile with one website? Then { home, name }. */
 let locked = null;
-const was = new Map();
+const was = new Map(), opened = Date.now();
 
 const config = fetch(browser.runtime.getURL("config.json")).then((r) => r.json()).catch(() => ({ sites: [], mine: [] }));
 
@@ -34,6 +34,7 @@ const jobs = {
   mouse: ({ kind, x, y }) => real.mouse(kind, x, y),
   wheel: ({ x, y, dx, dy }) => real.wheel(x, y, dx, dy),
   key: ({ key }) => real.key(key),
+  focus: () => real?.focus(Date.now() - opened < 10000),
   async quit() {
     if (real) return real.quit();
     for (const w of await browser.windows.getAll()) await browser.windows.remove(w.id);

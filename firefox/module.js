@@ -22,6 +22,9 @@ const SETTINGS = {
   "media.eme.enabled": true, "media.autoplay.default": 0, "media.autoplay.blocking_policy": 0,
   // Small windows of Firefox itself don't listen to a controller, so they stay away.
   "full-screen-api.warning.timeout": 0, "full-screen-api.warning.delay": 0, "permissions.default.desktop-notification": 2, "permissions.default.geo": 2,
+  // Windows: keep drawing, also when another window was on top for a moment. Firefox's own test tools do the same.
+  "widget.windows.window_occlusion_tracking.enabled": false,
+  "security.insecure_field_warning.contextual.enabled": false, // a small window over the password box of your own server
   "dom.disable_beforeunload": true, "signon.rememberSignons": false, "media.videocontrols.picture-in-picture.video-toggle.enabled": false,
   "browser.translations.automaticallyPopup": false, "browser.tabs.warnOnClose": false, "browser.warnOnQuit": false, "browser.warnOnQuitShortcut": false,
   "browser.aboutwelcome.enabled": false, "browser.preonboarding.enabled": false, "termsofuse.bypassNotification": true, "browser.shell.checkDefaultBrowser": false,

@@ -2,6 +2,9 @@
 
 ## 2026-12-27
 
+- Fixed: your controller works right away when Firefox opens. Before, you had to click in the page first.
+- Fixed: the keyboard now opens for passwords too, also when the website itself jumps to the password box.
+- Steam Deck: X and Y were swapped. On the keyboard, X is Backspace and Y is Space, like the hints say.
 - Fixed: a tile now opens its website, also when OpenClient runs full screen from Steam. It showed the start page instead.
 - Firefox always opens on the whole screen, with our own start page.
 - Fixed: after an update of this module, Firefox could close itself right after the first start.

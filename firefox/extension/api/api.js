@@ -41,6 +41,16 @@ this.pad = class extends ExtensionAPI {
           tip.keydown(e, kind);
           tip.keyup(e, kind);
         },
+        /** The page listens, and not the address bar, that you can't even see. Firefox gives that one the focus on our start page.
+         *  `first`: Firefox just opened, so its window may ask Windows for the focus too. */
+        async focus(first) {
+          const w = top(), f = Services.focus;
+          if (first && f.activeWindow !== w) w.focus();
+          const at = f.focusedElement;
+          // Something else than the address bar, like the bar to search in a page? Then you chose that yourself.
+          if (f.focusedWindow?.top === w && at && !at.closest?.("#navigator-toolbox")) return;
+          if (first || f.activeWindow === w) w.gBrowser.selectedBrowser.focus();
+        },
         /** For a tile with one website: no address bar, also not with a shortcut on a keyboard. */
         async lock() {
           const d = top().document;

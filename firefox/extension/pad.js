@@ -72,7 +72,7 @@
 
   // ---------------------------------------------------------------- choosing things, in every frame
 
-  let now = null, child = null, last = null, ringOn = false;
+  let now = null, child = null, last = null, ringOn = false, passing = false, put = null;
   const seenRow = new WeakMap(), empty = new WeakSet();
   const rect = (e) => e.getBoundingClientRect();
   const ok = (e) => e?.isConnected && P.usable(e);
@@ -106,7 +106,9 @@
     if (r.top < innerHeight * 0.12 || r.bottom > innerHeight * 0.88 || r.left < Math.max(0, q.left) || r.right > Math.min(innerWidth, q.right)) {
       if (!P.fixed(e)) e.scrollIntoView({ block: r.height > innerHeight * 0.8 ? "nearest" : "center", inline: "nearest", behavior: "smooth" });
     }
+    passing = true;
     e.focus({ preventScroll: true });
+    passing = false;
     ring(true);
     return true;
   }
@@ -307,6 +309,16 @@
   for (const k of ["mousemove", "mousedown", "keydown"]) addEventListener(k, human, { capture: true, passive: true });
   // Chose a text box with the cursor? The outer page decides if a controller did that.
   addEventListener("click", (e) => { const t = e.composedPath()[0]; if (e.isTrusted && t instanceof Element && P.isText(t)) toTop({ ask: "clicked" }).then((pad) => { if (pad && P.isText(P.focused())) write_(P.focused()); }); }, true);
+  // The website itself went to a text box, like to your password after you chose your name. For other boxes only if that
+  // comes from your press on this page: many sites start with the focus in their search box.
+  addEventListener("focusin", (e) => {
+    const t = e.composedPath()[0];
+    if (passing || !(t instanceof Element) || !P.isText(t)) return;
+    const secret = t.type === "password" || t.autocomplete === "one-time-code";
+    if (!secret && performance.now() < 3000) return;
+    put = t;
+    setTimeout(async () => { if (P.focused() === t && (await toTop({ ask: "jumped", secret })) && P.focused() === t) { now = t; child = null; write_(t); } }, 250);
+  }, true);
   // In a tile with one website, the shortcuts for the address bar do nothing.
   addEventListener("keydown", (e) => { if (me.locked && ((e.ctrlKey || e.metaKey) && ["l", "k", "o", "j", "e"].includes(e.key.toLowerCase()) || e.altKey && e.key.toLowerCase() === "d" || e.key === "F6")) { e.preventDefault(); e.stopPropagation(); } }, true);
 
@@ -322,6 +334,7 @@
     switch (m.ask) {
       case "human": if (Date.now() - pressed > 700) quiet(); return null;
       case "clicked": return pad() && Date.now() - pressed < 900 && !layer;
+      case "jumped": return pad() && !layer && Date.now() - pressed < (m.secret ? 15000 : 2500);
       case "keyboard": openKeyboard({ frame: m.frame, ...m }); return null;
       case "pick": return new Promise((done) => openMenu(m.title, m.list.map((x, i) => ({ title: x.title, on: x.on, go: () => done(i) })), () => done(null)));
       default: return null;
@@ -516,6 +529,10 @@
 
   // ---- the controller itself
   const ORDER = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "view", "menu", "L3", "R3", "up", "down", "left", "right"];
+  // On Linux, Firefox has X and Y the wrong way round for a Steam Deck and for controllers that use the Xbox driver
+  // (tested with Firefox 153). The name of the controller starts with the maker's number: 28de is Valve.
+  const swapped = (g) => /linux/i.test(navigator.platform) && /^28de-|X-Box/i.test(g.id ?? "");
+  const SWAP = { X: "Y", Y: "X" };
   function read() {
     const down = new Set(), out = { down, lx: 0, ly: 0, rx: 0, ry: 0 };
     let any = false;
@@ -524,7 +541,7 @@
       any = true;
       const on = (i) => g.buttons[i]?.pressed || g.buttons[i]?.value > 0.5, ax = (i) => g.axes[i] ?? 0;
       let s;
-      if (g.mapping === "standard") { ORDER.forEach((n, i) => { if (on(i)) down.add(n); }); s = [ax(0), ax(1), ax(2), ax(3)]; }
+      if (g.mapping === "standard") { const other = swapped(g); ORDER.forEach((n, i) => { if (on(i)) down.add((other && SWAP[n]) || n); }); s = [ax(0), ax(1), ax(2), ax(3)]; }
       else { // Linux, for a controller that Firefox doesn't know: the order of an Xbox controller
         ["A", "B", "X", "Y", "LB", "RB", "view", "menu"].forEach((n, i) => { if (on(i)) down.add(n); });
         if (g.axes.length >= 8) { if (ax(2) > 0) down.add("LT"); if (ax(5) > 0) down.add("RT"); if (ax(6) < -0.5) down.add("left"); if (ax(6) > 0.5) down.add("right"); if (ax(7) < -0.5) down.add("up"); if (ax(7) > 0.5) down.add("down"); }
@@ -602,13 +619,16 @@
       if (touched > start || url !== location.href) return;
       if (!pad() || layer || state_) continue;
       const back_ = old && P.find("a[href]").find((a) => a.getAttribute("href") === old && P.usable(a));
-      const to = back_ ?? (old && Date.now() - start < 4000 ? null : P.first(true));
+      const here = put && put === P.focused() && P.usable(put) ? put : null; // the website chose this box itself
+      const to = here ?? back_ ?? (old && Date.now() - start < 4000 ? null : P.first(true));
       if (to) { await choose(to, "down"); return; }
     }
   }
   hello.then(() => {
     setInterval(async () => {
       if (document.visibilityState !== "visible") return;
+      // Without the focus we don't get to hear your controller.
+      if (!document.hasFocus()) send("focus");
       if (url !== location.href) { const fresh = !url; url = location.href; now = fresh ? now : null; child = null; controls = 0; settle(true); }
       const b = P.popup();
       if (b !== box) { box = b; if (pad()) { above(); if (b) { now = null; last = null; settle(false); } } }
