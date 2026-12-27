@@ -18,30 +18,6 @@
 
   // ---------------------------------------------------------------- drawing
 
-  const CSS = `
-    :host { all: initial; }
-    * { box-sizing: border-box; }
-    .ring { position: fixed; border: 3px solid #fff; border-radius: 8px; box-shadow: 0 0 0 3px #1a9fff, 0 0 22px 4px #1a9fff99; }
-    .dot { position: fixed; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%; border: 3px solid #fff; background: #1a9fffcc; box-shadow: 0 0 10px #000a; }
-    .pill, .toast, .panel { position: fixed; color: #eef3f8; font: 600 16px/1.3 "Figtree", "Segoe UI", system-ui, sans-serif; background: #171d26f2; border: 1px solid #2e3947; }
-    .pill { right: 24px; bottom: 20px; display: flex; gap: 18px; padding: 9px 16px; border-radius: 99px; }
-    .toast { left: 50%; bottom: 90px; transform: translateX(-50%); max-width: 80vw; padding: 12px 22px; border-radius: 8px; text-align: center; white-space: pre-line; }
-    b { display: inline-grid; place-items: center; min-width: 24px; height: 24px; margin-right: 7px; padding: 0 6px; border-radius: 99px; background: #eef3f8; color: #0b1017; font-size: 13px; }
-    .panel { border-radius: 12px; box-shadow: 0 14px 60px #000b; }
-    .menu { left: 40px; top: 50%; transform: translateY(-50%); width: min(460px, 86vw); max-height: 88vh; overflow: hidden; padding: 14px; }
-    .menu h2 { margin: 6px 12px 10px; font-size: 21px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .item { padding: 11px 14px; border-radius: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .item small { color: #9aa9ba; font-weight: 400; margin-left: 8px; }
-    .head { padding: 12px 14px 4px; color: #9aa9ba; font-size: 14px; }
-    .on { background: #1a9fff; color: #fff; } .on small { color: #fff; }
-    .keys { left: 50%; bottom: 76px; transform: translateX(-50%); width: min(880px, 94vw); padding: 16px; }
-    .line { display: flex; gap: 7px; margin-top: 7px; }
-    .key { flex: 1 1 0; padding: 11px 0; border-radius: 6px; background: #232c38; text-align: center; font-size: 19px; }
-    .key.space { flex-grow: 4; } .key.done { flex-grow: 1.7; } .key.on { background: #1a9fff; }
-    .field { min-height: 46px; padding: 10px 16px; border-radius: 6px; background: #0b1017; border: 1px solid #2e3947; font-size: 19px; font-weight: 400; overflow: hidden; white-space: pre; direction: ltr; }
-    .field i { color: #9aa9ba; }
-    .hold { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 320px; padding: 18px 22px; text-align: center; }
-    .bar { height: 8px; margin-top: 12px; border-radius: 9px; background: #232c38; overflow: hidden; } .bar div { height: 100%; background: #1a9fff; }`;
   const el = (cls, text = "", ...kids) => { const e = document.createElement("div"); e.className = cls; if (text) e.textContent = text; e.append(...kids); return e; };
   let host = null, room = null;
   const parts = {};
@@ -56,7 +32,7 @@
         host.style.cssText = "all:initial;position:fixed;inset:0;width:auto;height:auto;margin:0;padding:0;border:0;background:none;pointer-events:none;overflow:visible";
         room = host.attachShadow({ mode: "closed" });
         const style = document.createElement("style");
-        style.textContent = CSS;
+        style.textContent = OCStyle;
         room.append(style);
       }
       document.documentElement.append(host);
@@ -319,6 +295,13 @@
     put = t;
     setTimeout(async () => { if (P.focused() === t && (await toTop({ ask: "jumped", secret })) && P.focused() === t) { now = t; child = null; write_(t); } }, 250);
   }, true);
+  // Mozilla's store for extensions: the button there only works here with our own question.
+  if (location.host === "addons.mozilla.org") addEventListener("click", (e) => {
+    const a = e.composedPath().find((x) => x instanceof Element && x.localName === "a" && /^https:\/\/addons\.mozilla\.org\/firefox\/downloads\/.*\.xpi/.test(x.href));
+    if (!a || !me.real) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    toTop({ ask: "extend", url: a.href, name: document.querySelector("h1.AddonTitle")?.firstChild?.textContent?.trim() || "this extension" });
+  }, true);
   // In a tile with one website, the shortcuts for the address bar do nothing.
   addEventListener("keydown", (e) => { if (me.locked && ((e.ctrlKey || e.metaKey) && ["l", "k", "o", "j", "e"].includes(e.key.toLowerCase()) || e.altKey && e.key.toLowerCase() === "d" || e.key === "F6")) { e.preventDefault(); e.stopPropagation(); } }, true);
 
@@ -336,6 +319,13 @@
       case "clicked": return pad() && Date.now() - pressed < 900 && !layer;
       case "jumped": return pad() && !layer && Date.now() - pressed < (m.secret ? 15000 : 2500);
       case "keyboard": openKeyboard({ frame: m.frame, ...m }); return null;
+      case "say": toast(m.text, 5000); return null;
+      case "extend": {
+        const go = async () => { toast(`Adding ${m.name}...`, 60000); const r = await send("extend", { url: m.url }); toast(r?.name ? `${r.name} is added` : `That didn't work. ${r?.error ?? ""}`, 5000); };
+        if (pad()) openMenu(`Add ${m.name}?`, [{ title: "Add to Firefox", note: "this page shows what it may do", go }, { title: "Cancel", go() {} }]);
+        else if (confirm(`Add ${m.name} to Firefox?`)) go();
+        return null;
+      }
       case "pick": return new Promise((done) => openMenu(m.title, m.list.map((x, i) => ({ title: x.title, on: x.on, go: () => done(i) })), () => done(null)));
       default: return null;
     }
@@ -391,6 +381,7 @@
 
   async function mainMenu() {
     const { tabs = [], marks = [], mine = [] } = (await send("places")) ?? {};
+    const windows = (await send("windows")) ?? [];
     const zoom = (by) => async () => { const z = await send("zoom", { by }); if (z) toast(`${Math.round(z * 100)}%`); };
     const go = (url) => () => send("go", { text: url });
     openMenu(me.locked ? me.locked.name : "Menu", [
@@ -403,6 +394,7 @@
         { title: marks.some((b) => b.url === location.href) ? "Remove this bookmark" : "Bookmark this page", go: async () => toast((await send("mark")) ? "Bookmarked" : "Bookmark removed") },
         { title: "New tab", go: () => send("tab", { fresh: true }) }, { title: "Close this tab", go: () => send("tab", { close: true }) },
       ]),
+      ...(windows.length ? [{ title: "Extensions", note: windows.map((x) => x.title.split(/ [-–:] /)[0]).join(", "), go: () => openMenu("Extensions", windows.map((x) => ({ title: x.title, go: () => send("show", { url: x.url }) }))) }] : []),
       { title: "Close and go back to OpenClient", go: () => send("quit") },
       ...(tabs.length > 1 && !me.locked ? [{ head: "Tabs" }, ...tabs.filter((t) => !t.here).map((t) => ({ title: t.title, go: () => send("tab", { id: t.id }) }))] : []),
       ...(mine.length ? [{ head: "Your websites" }, ...mine.map((x) => ({ title: x.title, go: go(x.url) }))] : []),
@@ -528,30 +520,7 @@
   }
 
   // ---- the controller itself
-  const ORDER = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "view", "menu", "L3", "R3", "up", "down", "left", "right"];
-  // On Linux, Firefox has X and Y the wrong way round for a Steam Deck and for controllers that use the Xbox driver
-  // (tested with Firefox 153). The name of the controller starts with the maker's number: 28de is Valve.
-  const swapped = (g) => /linux/i.test(navigator.platform) && /^28de-|X-Box/i.test(g.id ?? "");
-  const SWAP = { X: "Y", Y: "X" };
-  function read() {
-    const down = new Set(), out = { down, lx: 0, ly: 0, rx: 0, ry: 0 };
-    let any = false;
-    for (const g of navigator.getGamepads?.() ?? []) {
-      if (!g?.connected) continue;
-      any = true;
-      const on = (i) => g.buttons[i]?.pressed || g.buttons[i]?.value > 0.5, ax = (i) => g.axes[i] ?? 0;
-      let s;
-      if (g.mapping === "standard") { const other = swapped(g); ORDER.forEach((n, i) => { if (on(i)) down.add((other && SWAP[n]) || n); }); s = [ax(0), ax(1), ax(2), ax(3)]; }
-      else { // Linux, for a controller that Firefox doesn't know: the order of an Xbox controller
-        ["A", "B", "X", "Y", "LB", "RB", "view", "menu"].forEach((n, i) => { if (on(i)) down.add(n); });
-        if (g.axes.length >= 8) { if (ax(2) > 0) down.add("LT"); if (ax(5) > 0) down.add("RT"); if (ax(6) < -0.5) down.add("left"); if (ax(6) > 0.5) down.add("right"); if (ax(7) < -0.5) down.add("up"); if (ax(7) > 0.5) down.add("down"); }
-        s = [ax(0), ax(1), g.axes.length >= 8 ? ax(3) : 0, g.axes.length >= 8 ? ax(4) : 0];
-      }
-      ["lx", "ly", "rx", "ry"].forEach((k, i) => { if (Math.abs(s[i]) > Math.abs(out[k])) out[k] = s[i]; });
-    }
-    return any ? out : null;
-  }
-  const soft = (v) => (Math.abs(v) < 0.18 ? 0 : Math.sign(v) * ((Math.abs(v) - 0.18) / 0.82) ** 1.8);
+  const { soft } = OCButtons, read = () => OCButtons.read(navigator.getGamepads?.() ?? []);
 
   let was = null, held = {}, tick = 0, hover = 0;
   function loop(t) {

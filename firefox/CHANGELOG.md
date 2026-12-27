@@ -2,6 +2,10 @@
 
 ## 2026-12-27
 
+- New: the tab Extensions. Add uBlock Origin, Bitwarden, SponsorBlock, Return YouTube Dislike and others with one switch. Your other computers get the same ones.
+- New: press ☰ in Firefox and choose Extensions to open the window of an extension, like Bitwarden's, with your controller.
+- Mozilla's store works with a controller too: choose *Add to Firefox* there, and press A once more.
+- Links in OpenClient open in this Firefox. This needs the newest OpenClient.
 - Fixed: your controller works right away when Firefox opens. Before, you had to click in the page first.
 - Fixed: the keyboard now opens for passwords too, also when the website itself jumps to the password box.
 - Steam Deck: X and Y were swapped. On the keyboard, X is Backspace and Y is Space, like the hints say.

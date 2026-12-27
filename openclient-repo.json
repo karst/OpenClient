@@ -1543,11 +1543,12 @@
         },
         "include": [
           "OpenClient/websites.json",
+          "OpenClient/extensions.json",
           "OpenClient/sites/**"
         ],
         "items": [
           {
-            "title": "Your list of websites",
+            "title": "Your lists of websites and extensions",
             "match": "OpenClient"
           }
         ]
@@ -1555,6 +1556,7 @@
       "module": {
         "entry": "firefox/index.js",
         "launch": "play",
+        "links": "link",
         "folders": [
           {
             "title": "Your websites",

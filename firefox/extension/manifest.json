@@ -29,6 +29,8 @@
       ],
       "js": [
         "keyboard.js",
+        "style.js",
+        "buttons.js",
         "page.js",
         "pad.js"
       ],
@@ -52,6 +54,9 @@
           [
             "pad"
           ]
+        ],
+        "events": [
+          "startup"
         ]
       }
     }

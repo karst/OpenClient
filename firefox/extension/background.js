@@ -4,6 +4,13 @@
 
 const HOME = browser.runtime.getURL("start.html"), OPEN = browser.runtime.getURL("open.html"), WRONG = browser.runtime.getURL("wrong.html");
 const real = browser.pad ?? null; // see api/api.js
+/** Tabs that we opened ourselves, so B may close them. And: a new extension often opens a page about itself, which we close. */
+const ours = new Set(), yours = new Set(); let adding = 0;
+const say = async (text) => { for (const t of await browser.tabs.query({ active: true })) browser.tabs.sendMessage(t.id, { ask: "say", text }, { frameId: 0 }).catch(() => {}); };
+async function add(job) {
+  for (const t of await browser.tabs.query({})) yours.add(t.id);
+  adding = Infinity; try { return await job(); } finally { adding = Date.now() + 8000; }
+}
 /** Opened from a tile with one website? Then { home, name }. */
 let locked = null;
 const was = new Map(), opened = Date.now();
@@ -62,11 +69,21 @@ const jobs = {
   async remember({ url, link }, from) { if (link) was.set(`${from.tab.id} ${url}`, link); },
   recall: async ({ url }, from) => was.get(`${from.tab.id} ${url}`) ?? null,
   /** Can this tab close, because a page opened it? Like a window to sign in. */
-  child: async (_, from) => from.tab.openerTabId !== undefined && (await browser.tabs.query({ windowId: from.tab.windowId })).length > 1,
+  child: async (_, from) => (ours.has(from.tab.id) || from.tab.openerTabId !== undefined) && (await browser.tabs.query({ windowId: from.tab.windowId })).length > 1,
   async places(_, from) {
     const tabs = (await browser.tabs.query({ windowId: from.tab.windowId })).map((t) => ({ id: t.id, title: t.title || t.url, here: t.id === from.tab.id }));
     const marks = locked ? [] : (await browser.bookmarks.search({})).filter((b) => /^https?:/.test(b.url ?? "")).slice(0, 60).map((b) => ({ id: b.id, title: b.title || b.url, url: b.url }));
     return { tabs, marks, mine: locked ? [] : (await config).mine };
+  },
+  /** The button "Add to Firefox" of Mozilla's store. Firefox would ask it in a small window that we can't show. */
+  async extend({ url }, from) {
+    if (new URL(from.url).host !== "addons.mozilla.org") return null;
+    try { return { name: await add(() => real.install(url)) }; } catch (e) { return { error: e.message }; }
+  },
+  windows: () => real?.windows() ?? [],
+  async show({ url }, from) {
+    await real.show(url);
+    for (const t of await browser.tabs.query({ active: true, windowId: from.tab.windowId })) ours.add(t.id);
   },
   async mark(_, from) {
     const old = await browser.bookmarks.search({ url: from.tab.url });
@@ -95,3 +112,25 @@ browser.webNavigation.onErrorOccurred.addListener(async ({ tabId, frameId, url, 
 // In a tile with one website there are no new empty tabs. Windows that the website itself opens, like to sign in, are fine.
 browser.tabs.onCreated.addListener((t) => { if (locked && t.openerTabId === undefined && /^(about:(newtab|home|privatebrowsing)|moz-extension:.*start\.html)/.test(t.url ?? "")) browser.tabs.remove(t.id); });
 browser.tabs.onUpdated.addListener((id, change) => { if (locked && (/^about:(?!blank|reader)/.test(change.url ?? "") || change.url === HOME)) browser.tabs.update(id, { url: locked.home }); }, { properties: ["url"] });
+browser.tabs.onCreated.addListener((t) => {
+  if (Date.now() >= adding || yours.has(t.id) || t.openerTabId !== undefined) return;
+  setTimeout(async () => {
+    const now = await browser.tabs.get(t.id).catch(() => null);
+    // Never your last tab, because Firefox closes with it. And a new tab that you opened yourself shows our start page.
+    if (!now || ours.has(t.id) || now.url.startsWith(browser.runtime.getURL("")) || (await browser.tabs.query({ windowId: now.windowId })).length < 2) return;
+    browser.tabs.remove(t.id).catch(() => {});
+  }, 400);
+});
+config.then(async ({ extensions }) => {
+  if (!real?.settle) return;
+  const list = await real.waiting(extensions ?? []);
+  if (!list.length) return;
+  // First let Firefox open its own first tab, so that one is never mixed up with a page of a new extension.
+  const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  for (let i = 0; i < 60 && !(await browser.tabs.query({ status: "complete" })).length; i++) await sleep(250);
+  await sleep(1500);
+  if (list.some((x) => x.on)) say(`Adding ${list.filter((x) => x.on).map((x) => x.title).join(", ")}...`);
+  const { added, failed } = await add(() => real.settle(list));
+  if (added.length) say(`Added: ${added.join(", ")}`);
+  if (failed.length) say(`Couldn't add ${failed.join(", ")}. OpenClient tries again the next time.`);
+}).catch(console.error);

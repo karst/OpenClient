@@ -10,6 +10,11 @@
       { "name": "key", "type": "function", "async": true, "parameters": [{ "name": "key", "type": "string" }] },
       { "name": "focus", "type": "function", "async": true, "parameters": [{ "name": "first", "type": "boolean" }] },
       { "name": "lock", "type": "function", "async": true, "parameters": [] },
+      { "name": "waiting", "type": "function", "async": true, "parameters": [{ "name": "list", "type": "array", "items": { "type": "object", "additionalProperties": { "type": "any" } } }] },
+      { "name": "settle", "type": "function", "async": true, "parameters": [{ "name": "list", "type": "array", "items": { "type": "object", "additionalProperties": { "type": "any" } } }] },
+      { "name": "install", "type": "function", "async": true, "parameters": [{ "name": "url", "type": "string" }] },
+      { "name": "windows", "type": "function", "async": true, "parameters": [] },
+      { "name": "show", "type": "function", "async": true, "parameters": [{ "name": "url", "type": "string" }] },
       { "name": "quit", "type": "function", "async": true, "parameters": [] }
     ]
   }

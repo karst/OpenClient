@@ -16,8 +16,9 @@ const SETTINGS = {
   // Our extension isn't in Mozilla's store. Only the long-term version of Firefox (ESR) lets you choose this.
   "xpinstall.signatures.required": false, "extensions.autoDisableScopes": 0, "extensions.experiments.enabled": true,
   "extensions.webextensions.uuids": JSON.stringify({ [ID]: UUID }),
-  // The controller also works on Mozilla's own websites.
-  "extensions.webextensions.restrictedDomains": "",
+  // Firefox's normal list of its own websites where extensions may not come. The first version of this module emptied it.
+  // Our extension may come there in another way, see onStartup in extension/api/api.js.
+  "extensions.webextensions.restrictedDomains": "accounts-static.cdn.mozilla.net,accounts.firefox.com,addons.cdn.mozilla.net,addons.mozilla.org,api.accounts.firefox.com,content.cdn.mozilla.net,discovery.addons.mozilla.org,oauth.accounts.firefox.com,profile.accounts.firefox.com,support.mozilla.org,sync.services.mozilla.com",
   // Protected videos, like on Netflix, and starting them without asking.
   "media.eme.enabled": true, "media.autoplay.default": 0, "media.autoplay.blocking_policy": 0,
   // Small windows of Firefox itself don't listen to a controller, so they stay away.
@@ -42,9 +43,24 @@ const IDEAS = [
   ["appletv", "Apple TV", "https://tv.apple.com/"], ["npo", "NPO Start", "https://npo.nl/start"], ["viaplay", "Viaplay", "https://viaplay.com/"], ["twitch", "Twitch", "https://www.twitch.tv/"],
 ].map(([id, title, url]) => ({ id, title, url }));
 
+/** Extensions that go well with a controller. `id` is the name that Mozilla's store uses. Facts checked there on 27 December 2026. */
+const EXTENSIONS = [
+  ["uBlock0@raymondhill.net", "uBlock Origin", "Blocks ads and trackers"],
+  ["{446900e4-71c2-419f-a6a7-df9c091e268b}", "Bitwarden", "Your passwords. Sign in once: press ☰ in Firefox and choose Extensions"],
+  ["sponsorBlocker@ajay.app", "SponsorBlock", "Skips sponsors inside YouTube videos"],
+  ["{762f9885-5a13-4abd-9c77-433dcd38b8fd}", "Return YouTube Dislike", "Shows the dislikes on YouTube again"],
+  ["NetflixPrime@Autoskip.io", "Streaming enhanced", "Skips intros and recaps by itself on Netflix, Disney+, Prime Video and more"],
+  ["{0d7cafdd-501c-49ca-8ebb-e3341caaa55e}", "YouTube NonStop", "Answers \"Continue watching?\" for you"],
+  ["gdpr@cavi.au.dk", "Consent-O-Matic", "Answers most questions about cookies for you"],
+  ["{9a3104a2-02c2-464c-b069-82344e5ed4ec}", "YouTube No Translation", "Keeps titles and voices in their own language"],
+  ["deArrow@ajay.app", "DeArrow", "Honest titles and pictures on YouTube"],
+  ["addon@darkreader.org", "Dark Reader", "Makes every website dark"],
+].map(([id, title, text]) => ({ id, title, text }));
+const STORE = "https://addons.mozilla.org/firefox/extensions/";
+
 const call = openclient.call;
 /** Everything the screen depends on. Change it, then call draw(). */
-const s = { busy: "", error: "", note: "", info: {}, mine: [], pinned: new Set(), server: "", form: { title: "", url: "" } };
+const s = { busy: "", error: "", note: "", info: {}, mine: [], pinned: new Set(), extra: [], there: [], done: {}, server: "", form: { title: "", url: "" } };
 
 async function work(text, job) {
   s.busy = text; s.error = ""; s.note = ""; draw();
@@ -88,7 +104,7 @@ async function ownSites() {
 /** Puts the extension and the settings in Firefox's folder, if something changed. */
 async function prepare() {
   if (!s.info.installed || s.info.running) return;
-  const config = JSON.stringify({ sites: [...(await ownSites()), ...SITES], mine: s.mine.map(({ title, url }) => ({ title, url })) });
+  const config = JSON.stringify({ extensions: s.extra, sites: [...(await ownSites()), ...SITES], mine: s.mine.map(({ title, url }) => ({ title, url })) });
   const settings = Object.entries(SETTINGS).map(([k, v]) => `user_pref(${JSON.stringify(k)}, ${JSON.stringify(v)});`).join("\n") + "\n";
   const files = Object.entries(FILES).map(([name, text]) => ({ name, text }));
   const print = await fingerprint([config, settings, ...files.map((f) => f.name + f.text)].join("\n"));
@@ -118,6 +134,7 @@ async function load() {
   const text = await read("OpenClient/websites.json");
   let list = []; try { list = JSON.parse(text ?? "[]"); } catch { throw new Error("The list with your websites is damaged. It's websites.json in the folder OpenClient, on the Folders tab."); }
   s.mine = (Array.isArray(list) ? list : []).filter((x) => x && typeof x.id === "string" && typeof x.title === "string" && /^https?:\/\//.test(x.url ?? ""));
+  await loadExtensions();
   s.pinned = new Set(s.mine.length ? await call("library.pins", { ids: s.mine.map((x) => x.id) }) : []);
   // Tiles from the first version of this module open in another way, so make them again once.
   if (s.pinned.size && (await read("OpenClient/tiles.txt")) !== TILES) {
@@ -125,6 +142,39 @@ async function load() {
     await write("OpenClient/tiles.txt", TILES);
   }
 }
+
+/**
+ * Your choices are in OpenClient/extensions.json: { id, title, on, at }. That file is in your backup, so your other
+ * computers get them too. Firefox adds or removes them when it starts (see "settle" in extension/api/api.js), and writes
+ * down which choices it did. After that, Firefox's own list tells what's really there.
+ */
+async function loadExtensions() {
+  const json = async (path, empty) => { try { return JSON.parse(await read(path)) ?? empty; } catch { return empty; } };
+  const extra = await json("OpenClient/extensions.json", []);
+  s.extra = (Array.isArray(extra) ? extra : []).filter((x) => x && typeof x.id === "string" && typeof x.title === "string" && typeof x.at === "number");
+  s.done = await json("profile/openclient-extensions.json", {});
+  s.there = ((await json("profile/extensions.json", {})).addons ?? []).filter((a) => a.type === "extension" && a.location === "app-profile" && a.id !== ID).map((a) => ({ id: a.id, title: a.defaultLocale?.name ?? a.id, text: a.defaultLocale?.description ?? "", on: a.active && !a.userDisabled }));
+  // Added on Mozilla's website? Then your other computers get it too.
+  const fresh = s.there.filter((a) => a.on && !s.extra.some((x) => x.id === a.id));
+  if (fresh.length) { s.extra.push(...fresh.map((a) => ({ id: a.id, title: a.title, on: true, at: Date.now() }))); await saveExtensions(); }
+}
+const saveExtensions = () => write("OpenClient/extensions.json", JSON.stringify(s.extra, null, 2));
+function extensionRows() {
+  const others = [...s.there, ...s.extra.filter((x) => x.on)].filter((x, i, all) => !EXTENSIONS.some((e) => e.id === x.id) && all.findIndex((y) => y.id === x.id) === i);
+  return [...EXTENSIONS, ...others.map((x) => ({ id: x.id, title: x.title, text: x.text?.slice(0, 120) || "Your own choice" }))].map((x) => {
+    const choice = s.extra.find((c) => c.id === x.id), waits = choice && s.done[x.id] !== choice.at, there = !!s.there.find((a) => a.id === x.id)?.on;
+    const on = waits ? choice.on : there;
+    return { ...x, on, note: waits && on !== there ? (on ? "Firefox adds it when you open it" : "Firefox removes it when you open it") : "" };
+  });
+}
+async function choose(id, on) {
+  const { title } = extensionRows().find((x) => x.id === id);
+  s.extra = [...s.extra.filter((x) => x.id !== id), { id, title, on, at: Date.now() }];
+  await saveExtensions();
+  await prepare();
+  if (s.info.running) s.note = "Firefox is still open. Close it and open it again to finish this.";
+}
+
 const TILES = "2";
 const save = () => write("OpenClient/websites.json", JSON.stringify(s.mine, null, 2));
 const pin = (x) => call("library.pin", { id: x.id, title: x.title, subtitle: host(x.url), args: options(x), artwork: x.title });
@@ -179,6 +229,13 @@ function draw() {
         { type: "input", id: "title", label: "Name", value: s.form.title },
         { type: "button", id: "own", label: "Add website" },
       ] },
+      { id: "extensions", title: "Extensions", blocks: [
+        ...top,
+        { type: "text", text: "They come from Mozilla's own store, and Firefox keeps them up to date. Your other computers get the same ones." },
+        { type: "list", id: "extensions", items: extensionRows().map((x) => ({ id: x.id, title: x.title, subtitle: x.note || x.text, on: x.on, onLabel: "In Firefox" })) },
+        { type: "text", text: "To open the window of an extension, press ☰ in Firefox and choose Extensions." },
+        { type: "button", id: "store", label: "Find more on addons.mozilla.org" },
+      ] },
       { id: "help", title: "Buttons", blocks: HELP.flatMap(([h, t]) => [{ type: "heading", text: h }, { type: "text", text: t }]) },
     ],
   });
@@ -194,6 +251,10 @@ openclient.on("action", ({ id, item, value, action }) => {
       if (action === "remove") return work("", async () => { await call("library.unpin", { id: item }).catch(() => {}); s.mine = s.mine.filter((x) => x.id !== item); await save(); await prepare(); });
       if (typeof value === "boolean") return work("", async () => { if (value) await pin(mine); else await call("library.unpin", { id: item }); value ? s.pinned.add(item) : s.pinned.delete(item); });
       return work(`Opening ${mine.title}...`, async () => { await prepare(); await call("process.launch", { args: options(mine), title: mine.title, artwork: mine.title }); });
+    case "extensions": return typeof value === "boolean" ? work("", () => choose(item, value)) : undefined;
+    // A link in OpenClient, see "links" in openclient-repo.json.
+    case "link": return work("Opening Firefox...", async () => { const url = address(String(value)); await prepare(); await call("process.launch", { args: [url], title: "Firefox" }); });
+    case "store": return work("Opening Firefox...", async () => { await prepare(); await call("process.launch", { args: [STORE], title: "Firefox" }); });
     case "ideas": { const x = IDEAS.find((i) => i.id === item); return work("", () => add(x.title, x.url, x.id)); }
     case "server": s.server = value; return draw();
     case "url": case "title": s.form[id] = value; return draw();
