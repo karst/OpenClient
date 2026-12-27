@@ -5,7 +5,8 @@ from selenium import webdriver
 from selenium.webdriver.firefox.options import Options
 from selenium.webdriver.firefox.service import Service
 from evdev import UInput,ecodes as e,AbsInfo
-IDS=["uBlock0@raymondhill.net","{446900e4-71c2-419f-a6a7-df9c091e268b}","sponsorBlocker@ajay.app","{762f9885-5a13-4abd-9c77-433dcd38b8fd}","NetflixPrime@Autoskip.io","{0d7cafdd-501c-49ca-8ebb-e3341caaa55e}","gdpr@cavi.au.dk","{9a3104a2-02c2-464c-b069-82344e5ed4ec}","deArrow@ajay.app"]
+IDS=["uBlock0@raymondhill.net","{446900e4-71c2-419f-a6a7-df9c091e268b}"]
+OLD=["x","sponsorBlocker@ajay.app","{762f9885-5a13-4abd-9c77-433dcd38b8fd}","NetflixPrime@Autoskip.io","{0d7cafdd-501c-49ca-8ebb-e3341caaa55e}","gdpr@cavi.au.dk","{9a3104a2-02c2-464c-b069-82344e5ed4ec}","deArrow@ajay.app"]
 cmds=["refresh"]+[{"id":"extensions","item":i,"value":True} for i in IDS]
 def mock(c): 
     r=subprocess.run(['node','check/mock.mjs','d',os.path.abspath('check/index.js'),json.dumps(c)],capture_output=True,text=True); 
@@ -29,30 +30,27 @@ def start():
 def ch(d,js,*a):
     with d.context('chrome'): return d.execute_script(js,*a)
 shot=lambda n:subprocess.run(['import','-window','root',f'shots/{n}.png']); os.makedirs('shots',exist_ok=True)
-d=start(); t0=time.time()
-for i in range(60):
+
+import http.server,threading
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(s): s.send_response(200);s.send_header('Content-Type','text/html');s.end_headers();s.wfile.write(b'<!doctype html><title>Sign in</title><body style="font:20px sans-serif;padding:80px"><h1>Sign in</h1><form><p><input id=u type=email name=email autocomplete=username placeholder=Email style="font-size:20px;width:300px"></p><p><input id=p type=password name=password autocomplete=current-password placeholder=Password style="font-size:20px;width:300px"></p><button>Sign in</button></form>')
+    def log_message(s,*a):pass
+threading.Thread(target=http.server.ThreadingHTTPServer(('',8099),H).serve_forever,daemon=True).start()
+X=lambda *a:subprocess.run(['xdotool',*map(str,a)])
+d=start()
+for i in range(40):
     time.sleep(2)
-    n=ch(d,'return arguments[0].filter(i=>WebExtensionPolicy.getByID(i)?.active).length',IDS)
-    if n==len(IDS): break
-print('ADDED',n,'of',len(IDS),'in',round(time.time()-t0),'s, tabs',ch(d,'return gBrowser.tabs.map(t=>t.linkedBrowser.currentURI.spec)')); time.sleep(3); print('TABS',ch(d,'return gBrowser.tabs.map(t=>t.linkedBrowser.currentURI.spec)')); 0
-# the store, with the normal button
-d.get('https://addons.mozilla.org/en-US/firefox/addon/darkreader/'); time.sleep(6); 0
-print('STORE pad there',d.execute_script('return [document.querySelector(".AMInstallButton-button")?.href, document.title, typeof navigator.mozAddonManager]'))
-press('A',wait=1.5); 0
-d.execute_script('document.querySelector(".AMInstallButton-button").focus()')
-press('B',wait=2); d.get('https://addons.mozilla.org/en-US/firefox/addon/darkreader/'); time.sleep(5); press('A',wait=1)
-for i in range(14 if False else 14):
-    if d.execute_script('return document.activeElement?.classList.contains("AMInstallButton-button")'): break
-    press('down',wait=.35)
-print('STORE chosen',d.execute_script('return document.activeElement?.className')); press('A',wait=1.5); 0; press('A',wait=12); 0
-print('STORE added',ch(d,'return !!WebExtensionPolicy.getByID("addon@darkreader.org")'),'tabs',ch(d,'return gBrowser.tabs.length'))
-# Bitwarden's window
-u=ch(d,'const p=WebExtensionPolicy.getByID("{446900e4-71c2-419f-a6a7-df9c091e268b}").extension; const u=p.manifest.browser_action?.default_popup??p.manifest.action?.default_popup; gBrowser.selectedTab=gBrowser.addTrustedTab(u); return u'); print('BIT',u); time.sleep(9); 0
-press('down',wait=.7); 0; press('down',wait=.7); 0; press('down',wait=.7); 0; press('down',wait=.7); shot('7d'); press('A',wait=5); shot('8a'); press('down','down',wait=.6); shot('8b'); press('A',wait=.8); press('A','right','A'); shot('8c')
-print('BIT',ch(d,'return [gBrowser.selectedBrowser.contentTitle,gBrowser.selectedBrowser.currentURI.spec]')); press('B',wait=.6); press('B',wait=1.5); print('BIT closed',ch(d,'return gBrowser.selectedBrowser.currentURI.spec'))
-print('LOG',ch(d,'return Services.console.getMessageArray().map(m=>m.message??String(m)).filter(x=>/0c1a5e0c/.test(x)&&!/Key event not/.test(x)).slice(-6).map(x=>x.slice(0,300))'))
-d.quit(); time.sleep(3)
-o=mock(["refresh"]); print('AFTER',tab(o))
-o=mock(["refresh",{"id":"extensions","item":"gdpr@cavi.au.dk","value":False}]); print('OFF',[x for x in tab(o) if 'Consent' in x[0]])
-d=start(); time.sleep(14); print('SECOND START',ch(d,'return [arguments[0].map(i=>!!WebExtensionPolicy.getByID(i)?.active).join(),!!WebExtensionPolicy.getByID("addon@darkreader.org")]',IDS)); d.quit(); time.sleep(2)
-print('END',tab(mock(["refresh"])))
+    if ch(d,'return arguments[0].filter(i=>WebExtensionPolicy.getByID(i)?.active).length',IDS)==2: break
+time.sleep(10); d.get('http://localhost:8099/'); time.sleep(4)
+O=lambda:ch(d,'return [...document.querySelectorAll("browser[webextension-view-type=popup]")].map(b=>b.currentURI.spec)')
+OPEN='const p=WebExtensionPolicy.getByID(arguments[0]).extension,m=p.manifest;openclientPad.open(p,(m.browser_action??m.action).default_popup)'
+for r in range(3):
+    X('mousemove',200,218); time.sleep(.2); X('mousemove',210,221,'click',1); time.sleep(2.5); shot(f'a{r}')
+    print('MENU',r,d.execute_script('return [document.activeElement.id,[...document.querySelectorAll(":popover-open")].map(e=>e.localName+"#"+e.id+" "+Math.round(e.getBoundingClientRect().width)+"x"+Math.round(e.getBoundingClientRect().height))]'))
+    X('mousemove',600,600,'click',1); time.sleep(.6)
+X('mousemove',210,221,'click',1); time.sleep(1.5); X('type','--delay','60','me at home'); time.sleep(.6); press('down',wait=1); X('key','a'); press('up',wait=1); X('key','b'); press('down',wait=1); time.sleep(1)
+try: print('ALERT',d.switch_to.alert.text)
+except Exception as e: print('NO ALERT',type(e).__name__)
+for n,i in (('ublock',IDS[0]),('bitwarden',IDS[1])):
+    ch(d,OPEN,i); time.sleep(6); shot('b_'+n); print('OVER',n,O(),'tabs',ch(d,'return gBrowser.tabs.length')); press('B',wait=1.5); print('CLOSED',O())
+print('LOG',ch(d,'return Services.console.getMessageArray().map(m=>m.message??String(m)).filter(x=>/0c1a5e0c|bitwarden|446900/i.test(x)&&!/Key event not/.test(x)).slice(-8).map(x=>x.slice(0,300))')); d.quit()
