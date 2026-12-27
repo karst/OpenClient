@@ -2,6 +2,9 @@
 
 ## 2026-12-27
 
+- New: a real keyboard works like the controller. Arrows to choose, Enter or Space for A, Esc for B, F1 for the menu, F6 for info and F7 for an address. In a text box it just types.
+- New: you can close Firefox without a controller. Hold Esc for a second, or move the mouse and click *Close Firefox*.
+- The hints at the bottom show keys when you use a mouse or keyboard, and you can click them. They go away when you don't do anything.
 - New: the tab Extensions. Add uBlock Origin, Bitwarden, SponsorBlock, Return YouTube Dislike and others with one switch. Your other computers get the same ones.
 - New: press ☰ in Firefox and choose Extensions to open the window of an extension, like Bitwarden's, with your controller.
 - Mozilla's store works with a controller too: choose *Add to Firefox* there, and press A once more.

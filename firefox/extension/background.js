@@ -40,7 +40,9 @@ const jobs = {
   tell: ({ frame, message }, from) => browser.tabs.sendMessage(from.tab.id, message, { frameId: frame }),
   mouse: ({ kind, x, y }) => real.mouse(kind, x, y),
   wheel: ({ x, y, dx, dy }) => real.wheel(x, y, dx, dy),
-  key: ({ key }) => real.key(key),
+  // The scripts in the page also listen to a real keyboard. This one is for the website, so tell them first.
+  async key({ key }, from) { await browser.tabs.sendMessage(from.tab.id, { ask: "fake", key }).catch(() => {}); await real.key(key); },
+  all: ({ message }, from) => { browser.tabs.sendMessage(from.tab.id, message).catch(() => {}); },
   focus: () => real?.focus(Date.now() - opened < 10000),
   async quit() {
     if (real) return real.quit();

@@ -2,7 +2,9 @@
 // Listens to the controller and moves over the page. The outer page (frame 0) reads the buttons and draws the menu and
 // the keyboard. Frames inside the page only do what the outer page asks them.
 //
-// Nothing here reacts to your mouse. As soon as you use a mouse or a real keyboard, everything disappears.
+// A real keyboard does the same as the controller: arrows, Enter or Space (A), Esc (B), F1 (menu), F6 (X) and F7 (Y), like
+// in OpenClient itself. In a text box it just types. With a mouse you only see the bar with keys, and you can click it.
+// The keyboard on the screen is only for a controller.
 
 (() => {
   if (window.openclientPad) return;
@@ -268,6 +270,8 @@
       case "write": return write(m);
       case "watch": return watch(m);
       case "drop": now = child = null; ring(false); return "ok";
+      case "outer": outer = { given: m.given, layer: m.layer }; return null;
+      case "fake": fake = { key: m.key, until: Date.now() + 500 }; return true;
       default: return isTop ? main(m, frame) : null;
     }
   }
@@ -275,14 +279,41 @@
 
   // A real mouse or keyboard. Our own clicks look the same, but those only come right after a press on the controller.
   let mx = null, my = null, told = 0;
+  /** What the outer page has open, and if the website gets everything. `fake`: a key that we press ourselves, for the website. */
+  let outer = { given: false, layer: "" }, fake = null;
+  const KEYS = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Enter: "A", " ": "A", Escape: "B", F1: "menu", F6: "X", F7: "Y" };
+  const held_ = new Map();
+  const stop = (e) => { e.preventDefault(); e.stopImmediatePropagation(); };
+  addEventListener("keydown", (e) => {
+    if (!e.isTrusted || e.isComposing) return;
+    if (fake && Date.now() < fake.until && fake.key === e.key) { fake = null; return; }
+    const alone = !e.ctrlKey && !e.altKey && !e.metaKey, t = P.focused(), text = P.isText(t);
+    if (outer.layer === "typing" && alone && (e.key.length === 1 || e.key === "Backspace")) { stop(e); toTop({ ask: "type", key: e.key === "Backspace" ? { back: true } : { type: e.key } }); return; }
+    const b = KEYS[e.key], own = b === "B" || b === "X" || b === "Y" || b === "menu";
+    // Boxes, lists and sliders need these keys themselves.
+    const theirs = !own && !outer.layer && (text || t?.matches?.('select,input[type="range"],[role="slider"],[role="spinbutton"]'));
+    if (!b || !alone || e.shiftKey || theirs || (outer.given && b !== "menu")) { if (!["Shift", "Control", "Alt", "Meta"].includes(e.key) && !outer.given) toTop({ ask: "human", typing: true }); return; }
+    stop(e);
+    if (e.repeat || held_.has(e.code)) return;
+    held_.set(e.code, b);
+    // Esc in a text box: only out of the box, and not also to the page before.
+    const leave = b === "B" && text && !outer.layer;
+    if (leave) t.blur();
+    toTop({ ask: "key", b, on: true, leave });
+  }, true);
+  const letGo = (code) => { const b = held_.get(code); if (!b) return false; held_.delete(code); toTop({ ask: "key", b, on: false }); return true; };
+  addEventListener("keyup", (e) => { if (e.isTrusted && letGo(e.code)) stop(e); }, true);
+  addEventListener("blur", (e) => { if (e.target === window) for (const code of [...held_.keys()]) letGo(code); }, true);
+  addEventListener("paste", (e) => { if (outer.layer !== "typing") return; const type = e.clipboardData?.getData("text").replace(/\s+/g, " ").trim(); stop(e); if (type) toTop({ ask: "type", key: { type } }); }, true);
+  if (!isTop) toTop({ ask: "outer?" }).then((o) => { if (o) outer = o; });
   const human = (e) => {
     if (!e.isTrusted) return;
     if (e.type === "mousemove") { const far = mx !== null && Math.abs(e.screenX - mx) + Math.abs(e.screenY - my) > 3; mx = e.screenX; my = e.screenY; if (!far) return; }
-    if (Date.now() - told < 250) return;
+    if (e.type === "mousemove" && Date.now() - told < 250) return;
     told = Date.now();
-    toTop({ ask: "human" });
+    toTop({ ask: "human", outside: e.type === "mousedown" && e.target?.id !== "openclient-pad" });
   };
-  for (const k of ["mousemove", "mousedown", "keydown"]) addEventListener(k, human, { capture: true, passive: true });
+  for (const k of ["mousemove", "mousedown"]) addEventListener(k, human, { capture: true, passive: true });
   // Chose a text box with the cursor? The outer page decides if a controller did that.
   addEventListener("click", (e) => { const t = e.composedPath()[0]; if (e.isTrusted && t instanceof Element && P.isText(t)) toTop({ ask: "clicked" }).then((pad) => { if (pad && P.isText(P.focused())) write_(P.focused()); }); }, true);
   // The website itself went to a text box, like to your password after you chose your name. For other boxes only if that
@@ -309,34 +340,58 @@
 
   // ---------------------------------------------------------------- the outer page: buttons, menu, keyboard
 
-  let mode = "mouse", pressed = 0, layer = null, controls = 0, cursor = null, given = false, busy = false, touched = 0;
+  // "pad", "keys" (a real keyboard) or "mouse"
+  let mode = "mouse", woke = 0, pressed = 0, layer = null, controls = 0, cursor = null, given = false, busy = false, touched = 0;
   let state_ = null; // of the video, from watch()
   const pad = () => mode === "pad";
+  /** The name of a button, on what you use now. */
+  const NAMES = { A: "Enter", B: "Esc", X: "F6", Y: "F7", "☰": "F1", "▲": "↑" };
+  const name_ = (b) => (pad() ? b : NAMES[b] ?? b);
+  /** Every frame has to know if the keys are for our menu, or for the website. */
+  const share = () => { outer = { given, layer: layer?.kind ?? "" }; send("all", { message: { ask: "outer", ...outer } }); };
+  const keysDown = new Map(); let leaving = false;
 
   async function main(m, frame) {
     switch (m.ask) {
-      case "human": if (Date.now() - pressed > 700) quiet(); return null;
+      case "human":
+        if (Date.now() - pressed < 700) return null; // that was our own click
+        if (m.outside && layer && !pad()) close();
+        quiet();
+        if (!m.typing) { woke = Date.now(); hints(); }
+        return null;
+      case "outer?": return outer;
+      case "type": if (layer?.kind === "typing") layer.type(m.key); return null;
+      case "key":
+        // Every press takes at least one drawing of the screen, or the loop below would miss a quick one.
+        if (!m.on) { const n = keysDown.get(m.b); setTimeout(() => { if (keysDown.get(m.b) === n) keysDown.delete(m.b); }, 50); return null; }
+        if (pad()) { cursor = null; show("dot", null); if (layer?.kind === "keyboard") close(); }
+        if (mode !== "keys") { mode = "keys"; above(); if (!given && !layer && now) ring(true); }
+        if (m.b === "B") leaving = !!m.leave;
+        keysDown.set(m.b, Date.now()); woke = Date.now();
+        return null;
       case "clicked": return pad() && Date.now() - pressed < 900 && !layer;
       case "jumped": return pad() && !layer && Date.now() - pressed < (m.secret ? 15000 : 2500);
-      case "keyboard": openKeyboard({ frame: m.frame, ...m }); return null;
+      case "keyboard": if (pad()) openKeyboard({ frame: m.frame, ...m }); return null;
       case "say": toast(m.text, 5000); return null;
       case "extend": {
         const go = async () => { toast(`Adding ${m.name}...`, 60000); const r = await send("extend", { url: m.url }); toast(r?.name ? `${r.name} is added` : `That didn't work. ${r?.error ?? ""}`, 5000); };
-        if (pad()) openMenu(`Add ${m.name}?`, [{ title: "Add to Firefox", note: "this page shows what it may do", go }, { title: "Cancel", go() {} }]);
-        else if (confirm(`Add ${m.name} to Firefox?`)) go();
+        openMenu(`Add ${m.name}?`, [{ title: "Add to Firefox", note: "this page shows what it may do", go }, { title: "Cancel", go() {} }]);
         return null;
       }
       case "pick": return new Promise((done) => openMenu(m.title, m.list.map((x, i) => ({ title: x.title, on: x.on, go: () => done(i) })), () => done(null)));
       default: return null;
     }
   }
-  /** You used the mouse: everything goes away. */
+  /** You used the mouse, or you typed: everything of the controller goes away. A menu that you opened without it stays. */
   function quiet() {
-    if (!pad()) return;
+    if (mode === "mouse") return;
+    const all = pad();
     mode = "mouse"; controls = 0; cursor = null;
-    layer?.gone?.(); layer = null;
     ring(false);
-    for (const k of ["dot", "pill", "panel", "hold", "toast"]) show(k, null);
+    for (const k of ["dot", "hold"]) show(k, null);
+    if (!all) return;
+    layer?.gone?.(); layer = null; share();
+    for (const k of ["pill", "panel", "toast"]) show(k, null);
   }
   let toastTimer = 0;
   function toast(text, ms = 2200) { show("toast", el("toast", text)); clearTimeout(toastTimer); toastTimer = setTimeout(() => show("toast", null), ms); }
@@ -344,7 +399,9 @@
 
   let hints_ = "";
   function hints() {
-    if (!pad() || given) { hints_ = ""; return show("pill", null); }
+    // Without a controller, the bar goes away when you don't do anything for a while.
+    if (given || (!pad() && !layer && Date.now() - woke > 4000)) { hints_ = ""; return show("pill", null); }
+    if (!pad()) return keyHints();
     const list = layer?.kind === "keyboard" ? [["X", "Backspace"], ["Y", "Space"], ["LT", "Capitals"], ["☰", "Done"], ["B", "Close"]]
       : layer ? [["A", "Choose"], ["B", "Close"]]
       : state_ && !controls ? (state_.skip ? [["Y", state_.skip]] : state_.paused ? [["A", "Play"], ["X", "Info"], ["▲", "Controls"], ["B", "Back"]] : [])
@@ -355,18 +412,41 @@
     show("pill", list.length ? el("pill", "", ...list.map(([b, t]) => { const s = document.createElement("span"), k = document.createElement("b"); k.textContent = b; s.append(k, t); return s; })) : null);
   }
 
+  /** The same bar with keys. You can click it too. During a video it's at the top, because the player's buttons are below. */
+  function keyHints() {
+    const keys = mode === "keys", quit = ["Hold Esc", "Close Firefox", () => send("quit")], can = (k, t, b) => [k, t, () => run(b)];
+    const list = layer?.kind === "typing" ? [can("Enter", "Go", "A"), can("Esc", "Close", "B")]
+      : layer ? [can("Enter", "Choose", "A"), can("Esc", "Close", "B")]
+      : state_ && !controls ? (keys && !state_.paused ? [] : [can("Space", state_.paused ? "Play" : "Pause", "A"), ...(state_.skip ? [can("F7", state_.skip, "Y")] : []), can("F1", "Menu", "menu"), can("Esc", "Back", "B"), quit])
+      : [...(keys ? [can("Enter", "Choose", "A"), can("F6", "Info", "X")] : []), can("F7", me.locked ? "Search" : "Address", "Y"), can("F1", "Menu", "menu"), can("Esc", "Back", "B"), quit];
+    const key = JSON.stringify([!!state_, list]);
+    if (key === hints_ && (parts.pill || !list.length)) return;
+    hints_ = key;
+    show("pill", list.length ? el(`pill live${state_ && !layer ? " top" : ""}`, "", ...list.map(([k, t, go]) => {
+      const s = document.createElement("span"), n = document.createElement("b");
+      n.textContent = k; s.append(n, t);
+      s.addEventListener("mousedown", (e) => e.preventDefault()); // the page keeps the focus
+      s.addEventListener("click", (e) => { if (!e.isTrusted) return; e.stopPropagation(); woke = Date.now(); go(); });
+      return s;
+    })) : null);
+  }
+
   // ---- menu
   function openMenu(title, items, gone) {
     const l = { kind: "menu", at: Math.max(0, items.findIndex((x) => x.on)), gone };
     if (items[l.at]?.head) l.at++;
     const draw = () => {
       const from = Math.max(0, Math.min(l.at - 5, items.length - 12));
-      show("panel", el("panel menu", "", Object.assign(document.createElement("h2"), { textContent: title }), ...items.slice(from, from + 12).map((x, i) => {
+      const panel = el("panel menu live", "", Object.assign(document.createElement("h2"), { textContent: title }), ...items.slice(from, from + 12).map((x, i) => {
         if (x.head) return el("head", x.head);
         const d = el(`item${from + i === l.at ? " on" : ""}`, x.title);
         if (x.note) d.append(Object.assign(document.createElement("small"), { textContent: x.note }));
+        d.addEventListener("click", (e) => { if (!e.isTrusted) return; e.stopPropagation(); l.at = from + i; draw(); l.press("A"); hints(); });
         return d;
-      })));
+      }));
+      panel.addEventListener("mousedown", (e) => e.preventDefault());
+      panel.addEventListener("wheel", (e) => { e.preventDefault(); e.stopPropagation(); const to = l.at + Math.sign(e.deltaY); if (to >= 0 && to < items.length) l.press(e.deltaY > 0 ? "down" : "up"); });
+      show("panel", panel);
     };
     l.press = (b) => {
       if (b === "up" || b === "down") { const step = b === "up" ? -1 : 1; do l.at = (l.at + step + items.length) % items.length; while (items[l.at].head); draw(); }
@@ -374,10 +454,10 @@
       else if (b === "B" || b === "menu") close();
     };
     layer?.gone?.();
-    layer = l;
+    layer = l; share();
     draw(); hints();
   }
-  function close() { const l = layer; layer = null; show("panel", null); l?.gone?.(); hints(); }
+  function close() { const l = layer; layer = null; share(); show("panel", null); l?.gone?.(); hints(); }
 
   async function mainMenu() {
     const { tabs = [], marks = [], mine = [] } = (await send("places")) ?? {};
@@ -389,7 +469,7 @@
       ...(me.locked ? [{ title: `Start of ${me.locked.name}`, go: () => send("home") }] : [{ title: "Address or search", go: address }, { title: "Start page", go: () => send("home") }]),
       { title: "Load this page again", go: () => send("reload") },
       { title: "Bigger", go: zoom(0.1), stay: true }, { title: "Smaller", go: zoom(-0.1), stay: true },
-      { title: "Let the website use the controller", note: "for games", go: give },
+      { title: pad() ? "Let the website use the controller" : "Let the website use all keys", note: "for games", go: give },
       ...(me.locked ? [] : [
         { title: marks.some((b) => b.url === location.href) ? "Remove this bookmark" : "Bookmark this page", go: async () => toast((await send("mark")) ? "Bookmarked" : "Bookmark removed") },
         { title: "New tab", go: () => send("tab", { fresh: true }) }, { title: "Close this tab", go: () => send("tab", { close: true }) },
@@ -401,17 +481,19 @@
       ...(marks.length ? [{ head: "Bookmarks" }, ...marks.map((x) => ({ title: x.title, go: go(x.url) }))] : []),
     ]);
   }
-  function give() { given = true; ring(false); cursor = null; show("dot", null); hints(); toast("The website has the controller now.\nHold ☰ to take it back.", 4000); }
+  function give() { given = true; ring(false); cursor = null; show("dot", null); share(); hints(); toast(pad() ? "The website has the controller now.\nHold ☰ to take it back." : "The website gets all keys now.\nHold F1 to take them back.", 4000); }
 
   // ---- keyboard
   function openKeyboard({ frame, value = "", kind = "text", name = "", done }) {
-    const k = new OCKeyboard(kind), l = { kind: "keyboard" };
+    const real = !!done && !pad(); // you have a real keyboard, so only show the box
+    const k = new OCKeyboard(kind), l = { kind: real ? "typing" : "keyboard" };
     let text = value;
     const draw = () => {
       const line = el("field", kind === "password" ? "•".repeat(text.length) : text.slice(-60));
       if (!text) line.append(Object.assign(document.createElement("i"), { textContent: name || "Type something" }));
-      show("panel", el("panel keys", "", line, ...k.rows().map((r, y) => el("line", "", ...r.map((c, x) => el(`key ${k.wide(c) ? c : ""}${y === k.at[0] && x === k.at[1] ? " on" : ""}`, k.label(c)))))));
+      show("panel", el("panel keys", "", line, ...(real ? [] : k.rows()).map((r, y) => el("line", "", ...r.map((c, x) => el(`key ${k.wide(c) ? c : ""}${y === k.at[0] && x === k.at[1] ? " on" : ""}`, k.label(c)))))));
     };
+    if (real) Object.assign(l, { type: (key) => use(key), pad: () => openKeyboard({ frame, value: text, kind, name, done }) });
     // One letter after the other, also when you press fast.
     let line = Promise.resolve();
     const use = (key) => {
@@ -430,7 +512,8 @@
       });
     };
     l.press = (b) => {
-      if (["up", "down", "left", "right"].includes(b)) { k.move(b); draw(); }
+      if (real) { if (b === "A") use({ done: true }); else if (b === "B" || b === "menu") close(); }
+      else if (["up", "down", "left", "right"].includes(b)) { k.move(b); draw(); }
       else if (b === "A") use(k.press());
       else if (b === "X") use({ back: true });
       else if (b === "Y") use({ type: " " });
@@ -441,7 +524,7 @@
       else if (b === "B") close();
     };
     layer?.gone?.();
-    layer = l;
+    layer = l; share();
     draw(); hints();
   }
   function address() { openKeyboard({ kind: "url", name: "Search or type an address", done: (text) => { if (text.trim()) send("go", { text }); } }); }
@@ -476,7 +559,7 @@
     if (history.length > 1) history.back();
     await sleep(900);
     // Still here? Then there was nothing to go back to.
-    if (location.href === url && document.visibilityState === "visible") { if (await send("child")) send("tab", { close: true }); else toast("This is the first page.\nHold B to go back to OpenClient."); }
+    if (location.href === url && document.visibilityState === "visible") { if (await send("child")) send("tab", { close: true }); else toast(`This is the first page.\nHold ${name_("B")} to go back to OpenClient.`); }
   }
 
   // ---- one press
@@ -497,6 +580,9 @@
     if (controls) controls = Date.now();
     if (dirs.includes(b)) { if (cursor) { cursor = null; show("dot", null); } await move(b); return; }
     if (b === "A") {
+      // With a real keyboard you can also go somewhere with Tab, or with a click.
+      const f = mode === "keys" ? P.focused() : null;
+      if (f && f !== now && f !== document.body && f.localName !== "iframe" && ok(f) && P.choices().includes(f)) { now = f; child = null; }
       if (cursor) return me.real ? void (await mouse("click", cursor.x, cursor.y)) : void document.elementFromPoint(cursor.x, cursor.y)?.click();
       if (!current() && !child) { const f = P.first(); if (f) await choose(f, "down"); return; }
       return press();
@@ -522,19 +608,22 @@
   // ---- the controller itself
   const { soft } = OCButtons, read = () => OCButtons.read(navigator.getGamepads?.() ?? []);
 
-  let was = null, held = {}, tick = 0, hover = 0;
+  let was = null, held = {}, tick = 0, hover = 0, there = false;
   function loop(t) {
     requestAnimationFrame(loop);
     const dt = Math.min(50, t - tick); tick = t;
-    const g = document.hasFocus() ? read() : null;
-    if (!g) { was = null; held = {}; if (parts.hold) show("hold", null); return; }
+    if (!document.hasFocus()) { was = null; held = {}; keysDown.clear(); if (parts.hold) show("hold", null); return; }
+    const p = read(), g = p ?? { down: new Set(), lx: 0, ly: 0, rx: 0, ry: 0 };
     // Buttons that were already down when this page opened don't count: that press was for the page before.
-    if (!was) { was = new Set(g.down); for (const b of was) held[b] = { at: Infinity }; }
+    if (!was || (p && !there)) { was ??= new Set(); for (const b of g.down) { was.add(b); held[b] = { at: Infinity }; } }
+    there = !!p;
     const lx = soft(g.lx), ly = soft(g.ly), rx = soft(g.rx), ry = soft(g.ry);
     if (g.down.size || lx || ly || rx || ry) {
       pressed = Date.now();
-      if (!pad()) { mode = "pad"; if (host?.isConnected) above(); if (!given && now) ring(true); hints(); }
+      if (!pad()) { mode = "pad"; if (host?.isConnected) above(); if (!given && now) ring(true); if (layer?.kind === "typing") layer.pad(); hints(); }
     }
+    // From here on, the keys of a real keyboard are the same as the buttons.
+    if (keysDown.size) { if (!pad()) pressed = Date.now(); for (const b of keysDown.keys()) g.down.add(b); }
     for (const b of g.down) if (!was.has(b)) { held[b] = { at: t, next: t + 380 }; if (!given && !["B", "menu", "RT", "view", "L3", "R3"].includes(b)) run(b); }
     for (const b of g.down) {
       const h = held[b];
@@ -550,14 +639,15 @@
           parts.hold.querySelector(".bar div").style.width = `${share * 100}%`;
         }
       }
-      if (b === "menu" && given && !h.used && t - h.at > 900) { h.used = true; given = false; toast("You have the controller again"); hints(); }
+      if (b === "menu" && given && !h.used && t - h.at > 900) { h.used = true; given = false; share(); toast(pad() ? "You have the controller again" : "Your keys work here again"); woke = Date.now(); hints(); }
     }
     // B and the menu button work when you let go, because holding them does something else.
     for (const b of was) if (!g.down.has(b)) {
       const h = held[b];
       delete held[b];
       if (b === "B" && parts.hold) show("hold", null);
-      if (!given && h && !h.used && (b === "menu" || (b === "B" && t - h.at < 600))) run(b);
+      if (!given && h && !h.used && (b === "menu" || (b === "B" && t - h.at < 600 && !leaving))) run(b);
+      if (b === "B") leaving = false;
     }
     was = new Set(g.down);
     if (given || layer) return;
@@ -586,7 +676,8 @@
     while (Date.now() - start < 7000) {
       await sleep(350);
       if (touched > start || url !== location.href) return;
-      if (!pad() || layer || state_) continue;
+      if (mode === "mouse" || layer || state_) continue;
+      if (mode === "keys" && P.isText(P.focused())) return; // you're typing
       const back_ = old && P.find("a[href]").find((a) => a.getAttribute("href") === old && P.usable(a));
       const here = put && put === P.focused() && P.usable(put) ? put : null; // the website chose this box itself
       const to = here ?? back_ ?? (old && Date.now() - start < 4000 ? null : P.first(true));
@@ -600,8 +691,8 @@
       if (!document.hasFocus()) send("focus");
       if (url !== location.href) { const fresh = !url; url = location.href; now = fresh ? now : null; child = null; controls = 0; settle(true); }
       const b = P.popup();
-      if (b !== box) { box = b; if (pad()) { above(); if (b) { now = null; last = null; settle(false); } } }
-      if (!pad()) return;
+      if (b !== box) { box = b; if (mode !== "mouse") { above(); if (b) { now = null; last = null; settle(false); } } }
+      if (mode === "mouse" && Date.now() - woke > 4500) return;
       if (Date.now() - was_ > 900) {
         was_ = Date.now();
         const before = !!state_;

@@ -7,6 +7,8 @@ var OCStyle = `
     .dot { position: fixed; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%; border: 3px solid #fff; background: #1a9fffcc; box-shadow: 0 0 10px #000a; }
     .pill, .toast, .panel { position: fixed; color: #eef3f8; font: 600 16px/1.3 "Figtree", "Segoe UI", system-ui, sans-serif; background: #171d26f2; border: 1px solid #2e3947; }
     .pill { right: 24px; bottom: 20px; display: flex; gap: 18px; padding: 9px 16px; border-radius: 99px; }
+    .live { pointer-events: auto; cursor: default; user-select: none; } .pill.live span { cursor: pointer; } .pill.live span:hover, .live .item:hover { color: #fff; } .live .item:not(.on):hover { background: #232c38; }
+    .pill.top { bottom: auto; top: 20px; }
     .toast { left: 50%; bottom: 90px; transform: translateX(-50%); max-width: 80vw; padding: 12px 22px; border-radius: 8px; text-align: center; white-space: pre-line; }
     b { display: inline-grid; place-items: center; min-width: 24px; height: 24px; margin-right: 7px; padding: 0 6px; border-radius: 99px; background: #eef3f8; color: #0b1017; font-size: 13px; }
     .panel { border-radius: 12px; box-shadow: 0 14px 60px #000b; }

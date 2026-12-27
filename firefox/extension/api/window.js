@@ -37,10 +37,12 @@ var OCWindow = (w, ours, { Cc, Ci, Services }) => {
     if (!tip.beginInputTransactionForTests(w)) return;
     const codes = { Enter: 13, Backspace: 8, Tab: 9, ArrowLeft: 37, ArrowRight: 39, " ": 32 };
     const hold = new w.KeyboardEvent("", { key: "Shift", code: "ShiftLeft", keyCode: 16 });
+    self = true;
     if (shift) tip.keydown(hold);
     const e = new w.KeyboardEvent("", { key: name, code: name.length > 1 ? name : "", keyCode: codes[name] ?? 0 }), kind = text ? 0 : tip.KEY_NON_PRINTABLE_KEY;
     tip.keydown(e, kind); tip.keyup(e, kind);
     if (shift) tip.keyup(hold);
+    self = false;
   }
   const mouse = (type) => w.synthesizeMouseEvent(type, cursor.x, cursor.y, { button: 0, buttons: type === "mousedown" ? 1 : 0, clickCount: type === "mousemove" ? 0 : 1, inputSource: 1 }, { isDOMEventSynthesized: false, isWidgetEventSynthesized: false, isAsyncEnabled: true });
   /** Which kind of box is chosen: "text", "password", or "" for a button. Only the kind: what's in it stays in the page. */
@@ -91,6 +93,32 @@ var OCWindow = (w, ours, { Cc, Ci, Services }) => {
     hinted = JSON.stringify(list);
     show("pill", el("pill", "", ...list.map(([b, t]) => { const s = doc.createElementNS(HTML, "span"), n = doc.createElementNS(HTML, "b"); n.textContent = b; s.append(n, t); return s; })));
   }
+  /** With a real mouse or keyboard: the same bar with keys, that you can click. Tab and Enter already work in these windows. */
+  let woke = 0;
+  function keyHints() {
+    if (w.performance.now() - woke > 4000) { if (parts.pill) { hinted = ""; show("pill", null); } return; }
+    if (hinted === "keys" && parts.pill) return;
+    hinted = "keys";
+    const item = (k, t, go) => {
+      const s = doc.createElementNS(HTML, "span"), n = doc.createElementNS(HTML, "b");
+      n.textContent = k; s.append(n, t);
+      s.addEventListener("mousedown", (e) => e.preventDefault());
+      s.addEventListener("click", (e) => { e.stopPropagation(); go(); });
+      return s;
+    };
+    show("pill", el("pill live", "", item("Tab", "Next", () => key("Tab")), item("Esc", "Close this window", () => press("B")), item("Hold Esc", "Close Firefox", quit)));
+  }
+  const quit = () => Services.startup.quit(Ci.nsIAppStartup.eForceQuit);
+  let esc = false, self = false;
+  w.addEventListener("keydown", (e) => {
+    if (!on || self) return;
+    if (parts.pill && hinted !== "keys") clear();
+    woke = w.performance.now(); keyHints();
+    if (e.key !== "Escape" || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (!e.repeat) esc = true;
+  }, true);
+  w.addEventListener("keyup", (e) => { if (e.key !== "Escape" || !esc) return; e.preventDefault(); e.stopImmediatePropagation(); w.setTimeout(() => { esc = false; }, 50); }, true);
   function clear() { board = null; cursor = null; for (const k of Object.keys(parts)) show(k, null); }
 
   function press(b) {
@@ -105,23 +133,26 @@ var OCWindow = (w, ours, { Cc, Ci, Services }) => {
   }
 
   // ---- the controller
-  let was = null, held = {}, tick = 0, on = false;
-  w.addEventListener("mousemove", () => { if (on && w.performance.now() - used > 700) clear(); }, true);
-  w.setInterval(() => { const now = mine(); if (now === on) return; on = now; was = null; held = {}; if (on) w.requestAnimationFrame(loop); else clear(); }, 200);
+  let was = null, held = {}, tick = 0, on = false, there = false;
+  w.addEventListener("mousemove", () => { if (!on || w.performance.now() - used < 700) return; if (hinted !== "keys") clear(); woke = w.performance.now(); keyHints(); }, true);
+  w.setInterval(() => { const now = mine(); if (now === on) return; on = now; was = null; held = {}; if (on) w.requestAnimationFrame(loop); else { esc = false; clear(); } }, 200);
+  w.setInterval(() => { if (on && hinted === "keys") keyHints(); }, 500);
   function loop(t) {
     if (!on) return;
     w.requestAnimationFrame(loop);
     const dt = Math.min(50, t - tick); tick = t;
-    const g = Services.focus.activeWindow === w && mine() ? OCButtons.read(w.navigator.getGamepads()) : null;
-    if (!g) { was = null; held = {}; return; }
-    if (!was) { was = new Set(g.down); for (const b of was) held[b] = { at: Infinity }; }
+    if (Services.focus.activeWindow !== w || !mine()) { was = null; held = {}; esc = false; return; }
+    const pad = OCButtons.read(w.navigator.getGamepads()), g = pad ?? { down: new Set(), lx: 0, ly: 0, rx: 0, ry: 0 };
+    if (!was || (pad && !there)) { was ??= new Set(); for (const b of g.down) { was.add(b); held[b] = { at: Infinity }; } }
+    there = !!pad;
     const [lx, ly, rx, ry] = [g.lx, g.ly, g.rx, g.ry].map(OCButtons.soft);
-    if (g.down.size || lx || ly || rx || ry) { used = w.performance.now(); hints(); }
+    if (g.down.size || lx || ly || rx || ry) { used = w.performance.now(); woke = 0; hints(); }
+    if (esc) g.down.add("B");
     for (const b of g.down) {
       if (!was.has(b)) { held[b] = { at: t, next: t + 380 }; if (b !== "B" && b !== "menu") press(b); }
       const h = held[b];
       if (h && t > h.next && (["up", "down", "left", "right"].includes(b) || (b === "X" && board))) { h.next = t + 110; press(b); }
-      if (b === "B" && h && !h.used && t - h.at > 1200) { h.used = true; Services.startup.quit(Ci.nsIAppStartup.eForceQuit); }
+      if (b === "B" && h && !h.used && t - h.at > 1200) { h.used = true; quit(); }
     }
     for (const b of was) if (!g.down.has(b)) { const h = held[b]; delete held[b]; if (h && !h.used && (b === "menu" ? board : b === "B" && t - h.at < 600)) press(b); }
     was = new Set(g.down);
@@ -135,6 +166,6 @@ var OCWindow = (w, ours, { Cc, Ci, Services }) => {
       mouse("mousemove");
     }
     if (rx || ry) { const at = cursor ?? { x: w.innerWidth / 2, y: w.innerHeight / 2 }; w.windowUtils.sendWheelEvent(at.x, at.y, rx * 1.4 * dt, ry * 1.4 * dt, 0, 0, 0, 0, 0, 0); }
-    hints();
+    if (woke === 0 && parts.pill) hints();
   }
 };
