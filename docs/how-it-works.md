@@ -157,6 +157,7 @@ When you change something that people notice, add a line under today's date. If 
 | `src-tauri/src/drive.rs` | The backup in Google Drive, without Google's app |
 | `src-tauri/src/updater.rs` | Updating OpenClient itself |
 | `src-tauri/src/steam.rs` | Adds OpenClient to your Steam library |
+| `src-tauri/src/start11.rs` | Puts those in a group in Start11, with pictures |
 | `src-tauri/src/startmenu.rs` | Puts OpenClient and your Steam games in the Windows Start menu |
 | `src-tauri/src/layouts.rs` | Adds one app to Steam, and uses its own controller layout while you play |
 | `src-tauri/src/discord.rs` | Shows in Discord what you play |
@@ -196,6 +197,8 @@ A game with its own entry in Steam's library isn't started by OpenClient but by 
 ## The Windows Start menu
 
 `src-tauri/src/startmenu.rs`. Windows makes the Start menu from the shortcuts in one folder. Steam puts links there, like `steam://rungameid/440`, but Start11 leaves those out. So OpenClient makes real shortcuts, to a tiny program (`src-tauri/starter/main.rs`) that opens such a link. That program is inside OpenClient, and every game gets its own copy, because Start looks for the picture of a tile next to the program: in `440.VisualElementsManifest.xml`. The program knows from its own name which game to start. The pictures are square covers from SteamGridDB, or else the cover or icon that Steam has. Everything for one game is in `start-menu/<number>/` in the data folder.
+
+Start11 is another program, with no official way in. It keeps its menu in the registry, Windows' big list of settings. `src-tauri/src/start11.rs` adds a line for each tile there, and a line for its picture, and leaves all other lines alone. Start11 only reads that list when Windows' desktop (`explorer.exe`) starts. Until then it can write its old list over ours. So OpenClient remembers which desktop was running, and adds its tiles again if they're gone. After a restart, a tile that's gone is one that you took out yourself, so it stays out. Before the first change, a copy of the menu goes to `start-menu/start11-before.json`.
 
 The list of games comes from Steam's own files: `appmanifest_<number>.acf` for what Steam installed, and `shortcuts.vdf` for what you added yourself. OpenClient can't pin things to Start: Windows leaves that to you.
 

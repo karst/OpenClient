@@ -71,9 +71,11 @@ pub async fn images(http: &Client, key: &str, game: i64, kind: &str) -> R<Vec<Im
     get(http, key, &[part, "game", &game.to_string()], &q).await
 }
 
-/// Square covers for a game that Steam sells. SteamGridDB knows Steam's own numbers, so there's nothing to guess.
-pub async fn steam_squares(http: &Client, key: &str, steam_id: &str) -> R<Vec<Image>> {
-    get(http, key, &["grids", "steam", steam_id], &[("types", "static"), ("nsfw", "false"), ("dimensions", "512x512,1024x1024")]).await
+/// Square covers or icons for a game that Steam sells. SteamGridDB knows Steam's own numbers, so there's nothing to guess.
+pub async fn steam_images(http: &Client, key: &str, steam_id: &str, kind: &str) -> R<Vec<Image>> {
+    let mut q = vec![("types", "static"), ("nsfw", "false")];
+    if kind == "square" { q.push(("dimensions", "512x512,1024x1024")) }
+    get(http, key, &[if kind == "icon" { "icons" } else { "grids" }, "steam", steam_id], &q).await
 }
 
 /// Looks at the first bytes, because a file name can lie about what's inside.

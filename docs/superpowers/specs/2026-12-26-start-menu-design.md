@@ -14,3 +14,7 @@ Not chosen: `.lnk` files (need more Windows code for the same result), and pinni
 ## Changed on 27 December 2026
 
 Karst uses Start11 v2, and it showed nothing. On his PC it also left out the `.url` files that Steam itself made, so the kind of file was the problem. Now they are `.lnk` files to a tiny program per game. He uses Start11's own tiles and asked for art, and that only works with a program per game: Start11 reads `<program>.VisualElementsManifest.xml` next to it, if `LoadTiles` is `1` in `HKCU\SOFTWARE\Stardock\Start8\Start8.ini\Start8`. Karst turns that on himself with a switch on the page.
+
+## The Steam group in Start11, 27 December 2026
+
+Asked by Karst. He chose: the group follows what's turned on, and tiles that he moved or resized stay as they are. The format comes from exports of his own Start11 v2 (MenuMode 2, its Windows 10 style): `Groups`, `GroupContents\\<group>` and `Start8\\CustomTiles`. Tested on his PC with a script: Start11 showed our tiles only after `explorer.exe` restarted, and the file next to the program gave no pictures there, but `CustomTiles` did. Other styles use `Groups11` and get no group. A tile in the group is medium. OpenClient never restarts the desktop by itself: there's a button, because open folder windows close.

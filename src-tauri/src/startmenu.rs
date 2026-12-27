@@ -8,7 +8,8 @@
 //!   440.exe                           the tiny program. It knows from its name which game to start
 //!   440.VisualElementsManifest.xml    tells Start which pictures belong on the tile
 //!   tile-270.png, tile-126.png        those pictures, for a big and a small tile
-//!   icon.ico                          only if the icon had to be converted
+//!   tile-512.png                      the same one for Start11, see start11.rs
+//!   icon.ico                          only if we had to convert or find the icon
 //!   place.txt                         where the shortcut is
 //! Windows doesn't let programs pin something to Start: only you can do that.
 
@@ -33,7 +34,8 @@ const STARTER: &[u8] = b"only on Windows";
 /// `id`: its number in Steam, or "me". `number`: what comes after steam://rungameid/. `options`: how Steam starts it.
 struct Item { id: String, number: String, name: String, icon: Icon, added: bool, options: String }
 /// Where the icon comes from: a file that Windows can use as it is, or a picture that we have to convert.
-enum Icon { File(PathBuf), Convert(Vec<u8>) }
+/// `Find`: Steam doesn't say, so we look for one. Until then it's Steam's own.
+enum Icon { File(PathBuf), Convert(Vec<u8>), Find(PathBuf) }
 /// What's in the Start menu now: number -> shortcut.
 type On = HashMap<String, PathBuf>;
 
@@ -91,6 +93,7 @@ fn put(programs: &Path, home: &Path, on: &mut On, i: &Item, again: bool) -> R<()
     if !fs::read(&exe).is_ok_and(|old| old == STARTER) { fs::write(&exe, STARTER).map_err(bad)?; }
     let icon = match &i.icon {
         Icon::File(p) => p.clone(),
+        Icon::Find(p) => Some(own.join("icon.ico")).filter(|i| i.is_file()).unwrap_or(p.clone()),
         Icon::Convert(data) => {
             let to = own.join("icon.ico");
             if !to.exists() { fs::write(&to, ico(data).ok_or("That picture can't be an icon.")?).map_err(bad)?; }
@@ -179,7 +182,7 @@ enum Fits { Full, Cover, Icon }
 /// Makes the pictures for a tile, and the file that Start and Start11 look for next to the program.
 fn tile(own: &Path, number: &str, data: &[u8], fits: Fits) -> Option<()> {
     let p = open(data)?;
-    for n in [270, 126] {
+    for n in [512, 270, 126] {
         let t = if fits == Fits::Icon { on_square(&p, n, 60, DARK) } else { p.resize_to_fill(n, n, FilterType::Lanczos3).into_rgba8() };
         t.save(own.join(format!("tile-{n}.png"))).ok()?;
     }
@@ -200,21 +203,6 @@ fn steam_cover(steam: &[PathBuf], id: &str) -> Option<Vec<u8>> {
     });
     mine.chain(cache).find_map(|p| fs::read(p).ok().filter(|d| open(d).is_some()))
 }
-
-/// Start11 only looks for these pictures if you turn that on. None = no Start11 here.
-#[cfg(windows)]
-fn start11() -> Option<bool> { stardock().map(|k| k.get_value::<String, _>("LoadTiles").is_ok_and(|v| v == "1")) }
-#[cfg(windows)]
-fn stardock() -> Option<winreg::RegKey> {
-    use winreg::{enums::*, RegKey};
-    RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags("SOFTWARE\\Stardock\\Start8\\Start8.ini\\Start8", KEY_READ | KEY_WRITE).ok()
-}
-#[cfg(windows)]
-pub fn set_start11(on: bool) -> R<()> { stardock().ok_or("Start11 isn't on this computer.")?.set_value("LoadTiles", &if on { "1" } else { "0" }).map_err(|e| e.to_string()) }
-#[cfg(not(windows))]
-fn start11() -> Option<bool> { there().then_some(false) }
-#[cfg(not(windows))]
-pub fn set_start11(_on: bool) -> R<()> { Err("Start11 isn't on this computer.".into()) }
 
 /// Steam tells Windows about each game that it installs, with its icon.
 #[cfg(windows)]
@@ -262,7 +250,7 @@ fn games() -> Vec<Item> {
     let steam = layouts::program().unwrap_or_default();
     let folders: Vec<_> = find::steam_folders().iter().flat_map(|s| find::libraries(s)).collect();
     let mut out: Vec<Item> = installed(&folders).into_iter()
-        .map(|(id, name)| Item { number: id.clone(), icon: Icon::File(steam_icon(&id).unwrap_or(steam.clone())), id, name, added: false, options: String::new() }).collect();
+        .map(|(id, name)| Item { number: id.clone(), icon: steam_icon(&id).map_or(Icon::Find(steam.clone()), Icon::File), id, name, added: false, options: String::new() }).collect();
     for e in layouts::others() {
         let number = number_of(e.id);
         if e.name.trim().is_empty() || out.iter().any(|i| i.number == number) { continue }
@@ -279,7 +267,7 @@ fn me() -> Option<Item> {
 /// Only one search for pictures at a time.
 static LOOKING: AtomicBool = AtomicBool::new(false);
 /// This file says that we don't have to look for a picture again.
-const DONE: &str = "art-done";
+const DONE: &str = "art-done-2"; // 2: with a picture for Start11, and icons
 
 impl Core {
     fn start_home(&self) -> PathBuf { self.data.join("start-menu") }
@@ -294,7 +282,7 @@ impl Core {
         let mut list: Vec<Value> = games().into_iter().map(|i| json!({ "id": i.id, "name": i.name, "added": i.added, "on": on.remove(&i.number).is_some(), "gone": false })).collect();
         // Still in the Start menu, but not in Steam anymore. So you can take it out.
         list.extend(on.into_iter().map(|(number, file)| json!({ "id": format!("gone:{number}"), "name": file.file_stem().unwrap_or_default().to_string_lossy(), "added": false, "on": true, "gone": true })));
-        Ok(json!({ "me": me, "behind": self.steam_is_behind(), "looking": LOOKING.load(Ordering::Relaxed), "start11": start11(), "key": self.key(SGDB_KEY).is_some(), "games": list }))
+        Ok(json!({ "me": me, "behind": self.steam_is_behind(), "looking": LOOKING.load(Ordering::Relaxed), "start11": self.start11(), "key": self.key(SGDB_KEY).is_some(), "games": list }))
     }
 
     /// `ids`: from the list, or "me" for OpenClient itself.
@@ -334,7 +322,7 @@ impl Core {
         let Some(programs) = programs() else { return };
         let home = self.start_home();
         let (mut on, old) = (present(&home), old_ones(&programs));
-        if on.is_empty() && old.is_empty() { return }
+        if on.is_empty() && old.is_empty() { let _ = self.tell_start11(); return }
         for i in games().iter().chain(me().iter()) {
             let before: Vec<_> = old.iter().filter(|o| o.0 == i.number).collect();
             if !on.contains_key(&i.number) && before.is_empty() { continue }
@@ -365,12 +353,44 @@ impl Core {
                     // Did you turn it off in the meantime?
                     let mut on = present(&home);
                     if !on.contains_key(&i.number) { continue }
-                    if art.is_some_and(|(data, fits)| tile(&own, &i.number, &data, fits).is_some()) { let _ = put(&programs, &home, &mut on, &i, true); }
+                    let made = art.is_some_and(|(data, fits)| tile(&own, &i.number, &data, fits).is_some());
+                    let icon = matches!(i.icon, Icon::Find(_)) && match c.find_icon(&i, &own).await { Some(x) => fs::write(own.join("icon.ico"), x).is_ok(), None => false };
+                    if made || icon { let _ = put(&programs, &home, &mut on, &i, true); }
                     if done { let _ = fs::write(own.join(DONE), ""); }
                 }
             }
             LOOKING.store(false, Ordering::SeqCst);
+            // Now the pictures are there too.
+            let _ = c.tell_start11();
         });
+    }
+
+    /// Start11 shows the same things, if you want that.
+    pub fn tell_start11(&self) -> R<()> {
+        let home = self.start_home();
+        let mine = programs().map(|p| my_file(&p));
+        let text = |p: PathBuf| p.to_string_lossy().into_owned();
+        let mut on: Vec<_> = present(&home).into_iter().map(|(n, file)| (Some(&file) != mine.as_ref(), file.file_name().unwrap_or_default().to_string_lossy().to_lowercase(), n, file)).collect();
+        on.sort(); // OpenClient first, and then by name
+        let on: Vec<_> = on.into_iter().map(|(_, _, n, file)| { let own = home.join(&n); (text(file), text(own.join(format!("{n}.exe"))), Some(own.join("tile-512.png")).filter(|p| p.is_file()).map(text)) }).collect();
+        self.update_start11(&on, &home)
+    }
+    pub fn set_start11(&self, what: &str, on: bool) -> R<()> {
+        match what { "group" => self.set_start11_group(on, &self.start_home())?, _ => self.set_start11_pictures(on)? }
+        self.tell_start11()
+    }
+
+    /// An icon for a game when Steam doesn't tell Windows which one it has.
+    async fn find_icon(&self, i: &Item, own: &Path) -> Option<Vec<u8>> {
+        if let Some(key) = self.key(SGDB_KEY) {
+            for p in steamgriddb::steam_images(&self.http, &key, &i.id, "icon").await.unwrap_or_default().iter().take(3) {
+                if let Some(x) = steamgriddb::fetch(&self.http, &p.url).await.ok().and_then(|d| ico(&d)) { return Some(x) }
+            }
+        }
+        // Steam's own small one, or else the picture of the tile.
+        let small = find::steam_folders().iter().flat_map(|s| fs::read_dir(s.join("appcache/librarycache").join(&i.id)).into_iter().flatten().flatten()).map(|e| e.path())
+            .find(|p| p.extension().is_some_and(|e| e == "jpg") && p.file_stem().is_some_and(|n| n.len() == 40)).and_then(|p| ico(&fs::read(p).ok()?));
+        small.or_else(|| ico(&fs::read(own.join("tile-270.png")).ok()?))
     }
 
     /// The best picture for a tile, and if we can stop looking. Without internet or a key, we try again next time.
@@ -386,6 +406,7 @@ impl Core {
         }
         let own = steam_cover(&find::steam_folders(), &i.id).map(|d| (d, Fits::Cover));
         let icon = || match &i.icon {
+            Icon::Find(_) => None,
             Icon::Convert(d) => Some((d.clone(), Fits::Icon)),
             Icon::File(p) => fs::read(p).ok().filter(|d| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("ico")) && open(d).is_some()).map(|d| (d, Fits::Icon)),
         };
@@ -394,7 +415,7 @@ impl Core {
 
     /// A square cover from SteamGridDB. For a game that you added yourself, only if we're sure which one it is.
     async fn square_art(&self, key: &str, i: &Item) -> R<Option<Vec<u8>>> {
-        let images = if !i.added { steamgriddb::steam_squares(&self.http, key, &i.id).await? } else {
+        let images = if !i.added { steamgriddb::steam_images(&self.http, key, &i.id, "square").await? } else {
             // Is it one of OpenClient's own? Then you may have chosen already.
             let own = self.db.boxes()?.into_iter().find(|b| layouts::starts(&i.options, &b.id));
             let game = match own {

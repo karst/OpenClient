@@ -5,7 +5,7 @@ import { attempt, toast } from "../state/store";
 import { Btn, Confirm, Row, Toggle } from "./ui";
 
 export function StartMenuTab({ found }: { found: boolean }) {
-  const [menu, setMenu] = useState<StartMenu | null>(null), [find, setFind] = useState(""), [busy, setBusy] = useState(false), [all, setAll] = useState<boolean | null>(null);
+  const [menu, setMenu] = useState<StartMenu | null>(null), [find, setFind] = useState(""), [busy, setBusy] = useState(false), [all, setAll] = useState<boolean | null>(null), [restart, setRestart] = useState(false);
   const look = async () => { const m = await attempt(api.startMenu()); if (m) setMenu(m); };
   useEffect(() => { look(); }, []);
   // Pictures come in one by one, in the background.
@@ -19,6 +19,7 @@ export function StartMenuTab({ found }: { found: boolean }) {
     setBusy(false);
     if (ok && ids.length > 1) toast(on ? `Added ${ids.length} games to the Start menu` : `Took ${ids.length} games out of the Start menu`);
   };
+  const start11 = async (what: "pictures" | "group", on: boolean) => { await attempt(api.setStart11(what, on)); look(); };
   if (!found) return <p className="text-dim">Steam wasn't found on this computer. Log in to Steam once, then come back.</p>;
   if (!menu) return <p className="text-dim">Looking through your Steam library...</p>;
   const words = find.trim().toLowerCase(), games = menu.games.filter((g) => g.name.toLowerCase().includes(words));
@@ -31,7 +32,12 @@ export function StartMenuTab({ found }: { found: boolean }) {
       <Row title="Pictures for tiles" hint={menu.key ? "OpenClient looks for a square cover on SteamGridDB, and else uses the one from Steam." : "Now they come from Steam. For better ones, add a SteamGridDB API key under Repositories."}>
         <Btn disabled={menu.looking || !(menu.me || menu.games.some((g) => g.on))} onClick={async () => { await attempt(api.startTiles()); setTimeout(look, 500); }}>{menu.looking ? "Looking..." : "Look again"}</Btn>
       </Row>
-      {menu.start11 !== null && <Row title="Show those pictures in Start11" hint="Turns on the setting for your own tile pictures in Start11, for its Windows 10 style. Sign out of Windows and back in after changing this. Pinned something before that? Then take it off Start and pin it again."><Toggle label="Show those pictures in Start11" on={menu.start11} onChange={async (x) => { await attempt(api.setStart11(x)); look(); }} /></Row>}
+      {menu.start11 && <>
+        <h3 className="mt-7 mb-2 text-lg font-bold">Start11</h3>
+        {menu.start11.restart && <Row title="Start11 needs a fresh start" hint="It only sees the changes when Windows' desktop restarts. That takes a few seconds. Don't change tiles in Start11 before that, or it can undo them."><Btn kind="main" onClick={() => setRestart(true)}>Restart the desktop</Btn></Row>}
+        {menu.start11.group !== null && <Row title="Put everything in a group" hint="Makes a group called Steam in Start11, or uses the one you have. Games you turn on or off here come and go. Tiles that you move, resize or take out in Start11 stay that way."><Toggle label="Put everything in a group in Start11" on={menu.start11.group} onChange={(x) => start11("group", x)} /></Row>}
+        <Row title="Show pictures on the tiles" hint="A picture that you chose yourself in Start11 stays."><Toggle label="Show pictures on the tiles in Start11" on={menu.start11.pictures} onChange={(x) => start11("pictures", x)} /></Row>
+      </>}
       <h3 className="mt-7 mb-2 text-lg font-bold">Your Steam library</h3>
       <p className="mb-3 text-sm text-dim">Games that are installed, and games that you added to Steam yourself. In Start they're together in the folder Steam library.</p>
       <div className="mb-2 flex flex-wrap items-center gap-2">
@@ -41,6 +47,11 @@ export function StartMenuTab({ found }: { found: boolean }) {
       </div>
       {games.length === 0 && <p className="text-dim">{words ? "Nothing found." : "No games yet. Install one in Steam, then come back."}</p>}
       {games.map((g) => <Row key={g.id} title={g.name} hint={g.gone ? "Not in your Steam library anymore" : g.added ? "Added to Steam by you" : undefined}><Toggle label={`${g.name} in the Start menu`} on={g.on} onChange={(x) => change([g.id], x)} /></Row>)}
+      {restart && (
+        <Confirm title="Restart Windows' desktop?" yes="Restart" onClose={() => setRestart(false)} onYes={async () => { await attempt(api.restartDesktop()); setTimeout(look, 4000); }}>
+          <p>The taskbar and Start disappear for a moment, and open folder windows close. If you're copying files in Windows, wait until that's done. Your programs stay open.</p>
+        </Confirm>
+      )}
       {all !== null && (
         <Confirm title={all ? `Add ${off.length} to the Start menu?` : `Take ${on.length} out of the Start menu?`} yes={all ? "Add" : "Remove"} onClose={() => setAll(null)} onYes={() => change((all ? off : on).map((g) => g.id), all)}>
           <p>{all ? "They get their own folder there, so your other programs stay easy to find." : "The games themselves stay in Steam."}</p>

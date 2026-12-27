@@ -5,6 +5,9 @@ Changed something that people notice? Add a line under today's date (year-month-
 
 ## 2026-12-27
 
+- Start11: OpenClient can put everything that you turned on under Settings > Start menu in a group called Steam, and keeps it up to date. Tiles that you move, resize or take out stay that way.
+- Start11: tiles really show their pictures now. After a change, there's a button to restart Windows' desktop, because Start11 only looks then.
+- Windows Start menu: games that showed Steam's logo get their own icon.
 - Windows Start menu: Start11 shows OpenClient and your Steam games now. It left out the kind of file that we used before. OpenClient is called OpenClient (Steam) there.
 - Windows Start menu: tiles get a picture, from SteamGridDB or else from Steam. For Start11 there's a switch for it on the same page.
 - Modules can show boxes with pictures that you switch on and off, with an explanation next to the one you're on. PrismLauncher uses it for Vanilla Tweaks.

@@ -112,7 +112,8 @@ export const DRIVE = "gdrive:";
 
 /** `behind`: Steam has to restart before it knows the newest games. `added`: you added it to Steam yourself. `gone`: not in Steam anymore. */
 export interface StartMenu {
-  me: boolean; behind: boolean; /** Still finding pictures for the tiles. */ looking: boolean; /** Does Start11 show those pictures? null = no Start11 here. */ start11: boolean | null; /** Is there a SteamGridDB key? */ key: boolean;
+  me: boolean; behind: boolean; /** Still finding pictures for the tiles. */ looking: boolean; /** null = no Start11 here. `group`: null = this style of Start11 has no groups. `restart`: Start11 sees the changes after the desktop restarts. */
+  start11: { pictures: boolean; group: boolean | null; restart: boolean } | null; /** Is there a SteamGridDB key? */ key: boolean;
   games: { id: string; name: string; added: boolean; on: boolean; gone: boolean }[];
 }
 
@@ -204,7 +205,8 @@ export const api = {
   startMenu: () => invoke<StartMenu>("start_menu"),
   /** "me" is OpenClient itself. */
   startTiles: () => invoke<void>("start_tiles"),
-  setStart11: (on: boolean) => invoke<void>("set_start11", { on }),
+  setStart11: (what: "pictures" | "group", on: boolean) => invoke<void>("set_start11", { what, on }),
+  restartDesktop: () => invoke<void>("restart_desktop"),
   setStartMenu: (ids: string[], on: boolean) => invoke<void>("set_start_menu", { ids, on }),
   setSteamLayer: (on: boolean) => invoke<void>("set_steam_layer", { on }),
   setInSteam: (on: boolean) => invoke<void>("set_in_steam", { on }),
