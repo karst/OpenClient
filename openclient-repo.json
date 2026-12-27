@@ -1544,11 +1544,12 @@
         "include": [
           "OpenClient/websites.json",
           "OpenClient/extensions.json",
+          "OpenClient/shared/**",
           "OpenClient/sites/**"
         ],
         "items": [
           {
-            "title": "Your lists of websites and extensions",
+            "title": "Your websites, extensions, their settings and bookmarks",
             "match": "OpenClient"
           }
         ]

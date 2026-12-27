@@ -12,6 +12,7 @@ const CODES = { " ": "Space", f: "KeyF", k: "KeyK" };
 
 const STORE = "https://addons.mozilla.org/firefox/downloads/";
 /** Which choices from OpenClient are done already: { id: number }. OpenClient reads this file too. */
+const SHARED = () => PathUtils.join(PathUtils.parent(PathUtils.profileDir), "OpenClient", "shared");
 const DONE = () => PathUtils.join(PathUtils.profileDir, "openclient-extensions.json");
 
 const loaded = {};
@@ -162,6 +163,38 @@ this.pad = class extends ExtensionAPI {
             } catch (e) { Cu.reportError(e); }
           }
           return false;
+        },
+        /** For share.js. The folder is next to Firefox's own one, and OpenClient puts it in your backup. */
+        async readShared() {
+          const mine = await IOUtils.readJSON(PathUtils.join(PathUtils.profileDir, "openclient-shared.json")).catch(() => null), others = [];
+          for (const path of await IOUtils.getChildren(SHARED()).catch(() => [])) {
+            if (!path.endsWith(".json") || (mine && PathUtils.filename(path) === `${mine.id}.json`)) continue;
+            try { others.push((await IOUtils.readJSON(path)).items); } catch (e) { Cu.reportError(e); }
+          }
+          return { mine, others };
+        },
+        async writeShared(mine) {
+          if (!/^[\w-]{8,40}$/.test(mine.id)) throw new Error("This computer has no good name.");
+          await IOUtils.makeDirectory(SHARED(), { createAncestors: true, ignoreExisting: true });
+          const out = PathUtils.join(SHARED(), `${mine.id}.json`);
+          await IOUtils.writeJSON(out, { items: mine.items }, { tmpPath: `${out}.tmp` });
+          const own = PathUtils.join(PathUtils.profileDir, "openclient-shared.json");
+          await IOUtils.writeJSON(own, mine, { tmpPath: `${own}.tmp` });
+        },
+        /** The settings that extensions keep in "storage.sync". That's the place for settings that may go to your other
+         *  computers. Everything else that they keep stays here. */
+        async settings() {
+          const { extensionStorageSync } = ChromeUtils.importESModule("resource://gre/modules/ExtensionStorageSync.sys.mjs"), out = {};
+          for (const a of await others()) {
+            const x = WebExtensionPolicy.getByID(a.id)?.extension;
+            if (x?.hasPermission("storage")) out[a.id] = await extensionStorageSync.get(x, null).catch(() => ({}));
+          }
+          return out;
+        },
+        async setSetting(id, name, value) {
+          const { extensionStorageSync } = ChromeUtils.importESModule("resource://gre/modules/ExtensionStorageSync.sys.mjs"), x = WebExtensionPolicy.getByID(id)?.extension;
+          if (!x) return;
+          if (value === null) await extensionStorageSync.remove(x, name); else await extensionStorageSync.set(x, { [name]: value });
         },
         async quit() { Services.startup.quit(Ci.nsIAppStartup.eForceQuit); },
       },

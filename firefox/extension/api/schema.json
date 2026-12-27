@@ -16,6 +16,10 @@
       { "name": "windows", "type": "function", "async": true, "parameters": [] },
       { "name": "show", "type": "function", "async": true, "parameters": [{ "name": "url", "type": "string" }] },
       { "name": "icon", "type": "function", "async": true, "parameters": [{ "name": "urls", "type": "array", "items": { "type": "string" } }, { "name": "site", "type": "string" }] },
+      { "name": "readShared", "type": "function", "async": true, "parameters": [] },
+      { "name": "writeShared", "type": "function", "async": true, "parameters": [{ "name": "mine", "type": "object", "additionalProperties": { "type": "any" } }] },
+      { "name": "settings", "type": "function", "async": true, "parameters": [] },
+      { "name": "setSetting", "type": "function", "async": true, "parameters": [{ "name": "id", "type": "string" }, { "name": "name", "type": "string" }, { "name": "value", "type": "any" }] },
       { "name": "quit", "type": "function", "async": true, "parameters": [] }
     ]
   }

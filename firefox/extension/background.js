@@ -52,6 +52,7 @@ const jobs = {
   },
   focus: () => real?.focus(Date.now() - opened < 10000),
   async quit() {
+    await Promise.race([share(), new Promise((ok) => setTimeout(ok, 1500))]);
     if (real) return real.quit();
     for (const w of await browser.windows.getAll()) await browser.windows.remove(w.id);
   },
@@ -103,6 +104,32 @@ const jobs = {
 };
 
 
+/** Brings your bookmarks and settings together with those of your other computers. See share.js. */
+let shared = null, sharing = null;
+const young = new Map(); // extensions that were just added write their first settings, so wait for that
+const share = () => (sharing ??= share_().catch((e) => console.error("OpenClient:", e)).finally(() => { sharing = null; }));
+async function share_() {
+  if (!real?.readShared) return;
+  const first = !shared;
+  if (first) shared = await real.readShared();
+  shared.mine ??= { id: crypto.randomUUID(), known: [], items: {} };
+  const settings = await real.settings();
+  for (const id of Object.keys(settings)) if (!shared.mine.known.includes(id)) { if (!young.has(id)) young.set(id, Date.now()); if (Date.now() - young.get(id) < 20000) delete settings[id]; }
+  const marks = (await browser.bookmarks.search({})).filter((b) => b.url);
+  const before = JSON.stringify(shared.mine);
+  const { mine, todo } = OCShare.merge(shared.mine, shared.others, OCShare.collect(marks, settings), ["marks", ...Object.keys(settings)], Date.now());
+  for (const { key, value } of todo) {
+    if (key.startsWith("mark ")) {
+      const url = key.slice(5), old = marks.filter((b) => b.url === url);
+      if (value === null) for (const b of old) await browser.bookmarks.remove(b.id);
+      else if (old.length) await browser.bookmarks.update(old[0].id, { title: String(value.title ?? "") });
+      else await browser.bookmarks.create({ url, title: String(value.title ?? url) });
+    } else { const [, id, ...name] = key.split(" "); await real.setSetting(id, name.join(" "), value); }
+  }
+  shared.mine = { id: shared.mine.id, ...mine };
+  if (first || JSON.stringify(shared.mine) !== before) await real.writeShared(shared.mine);
+}
+
 browser.runtime.onMessage.addListener((m, from) => {
   const job = Object.hasOwn(jobs, m?.job) ? jobs[m.job] : null;
   // open.html is the only page that may choose the website of a tile.
@@ -143,3 +170,6 @@ config.then(async ({ extensions }) => {
   if (added.length) say(`Added: ${added.join(", ")}`);
   if (failed.length) say(`Couldn't add ${failed.join(", ")}. OpenClient tries again the next time.`);
 }).catch(console.error);
+setTimeout(share, 3000);
+setInterval(share, 10000);
+for (const e of ["onCreated", "onRemoved", "onChanged"]) browser.bookmarks[e].addListener(() => setTimeout(share, 800));

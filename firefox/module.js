@@ -15,7 +15,6 @@ const UUID = "0c1a5e0c-2f5b-4b52-9d1e-6f70656e636c", OURS = `moz-extension://${U
 const SETTINGS = {
   // Our extension isn't in Mozilla's store. Only the long-term version of Firefox (ESR) lets you choose this.
   "xpinstall.signatures.required": false, "extensions.autoDisableScopes": 0, "extensions.experiments.enabled": true,
-  "extensions.webextensions.uuids": JSON.stringify({ [ID]: UUID }),
   // Firefox's normal list of its own websites where extensions may not come. The first version of this module emptied it.
   // Our extension may come there in another way, see onStartup in extension/api/api.js.
   "extensions.webextensions.restrictedDomains": "accounts-static.cdn.mozilla.net,accounts.firefox.com,addons.cdn.mozilla.net,addons.mozilla.org,api.accounts.firefox.com,content.cdn.mozilla.net,discovery.addons.mozilla.org,oauth.accounts.firefox.com,profile.accounts.firefox.com,support.mozilla.org,sync.services.mozilla.com",
@@ -101,6 +100,23 @@ async function ownSites() {
   return out;
 }
 
+/**
+ * Firefox keeps a list with a number for every extension, in prefs.js. We add ours, and leave the others alone: an extension
+ * that gets another number doesn't start anymore, and has lost everything it kept, like where you're signed in.
+ * That's why this can't be in SETTINGS: Firefox would then put back our list on every start.
+ */
+async function ourNumber() {
+  const name = "extensions.webextensions.uuids", start = `user_pref("${name}", `, there = await call("fs.list", { root: "user", path: "profile" }).catch(() => null);
+  const text = there?.some((f) => f.name === "prefs.js") ? await call("fs.readText", { root: "user", path: "profile/prefs.js" }) : "";
+  const lines = text.split("\n"), at = lines.findIndex((l) => l.startsWith(start));
+  let all = {};
+  if (at >= 0) all = JSON.parse(JSON.parse(lines[at].slice(start.length, lines[at].lastIndexOf(")"))));
+  if (all[ID] === UUID) return;
+  const line = `${start}${JSON.stringify(JSON.stringify({ ...all, [ID]: UUID }))});`;
+  if (at >= 0) lines[at] = line; else lines.splice(-1, 0, line);
+  await write("profile/prefs.js", lines.join("\n"));
+}
+
 /** Puts the extension and the settings in Firefox's folder, if something changed. */
 async function prepare() {
   if (!s.info.installed || s.info.running) return;
@@ -117,6 +133,9 @@ async function prepare() {
   // Firefox's own memory of its extensions. If it still knows the old one, Firefox can close itself on the next start.
   // It makes a new one by itself.
   await call("fs.rename", { root: "user", from: "profile/addonStartup.json.lz4", to: `profile/addonStartup-${now}.old` }).catch(() => {});
+  // The same for what it remembers of each extension. It can still have an old number in there.
+  await call("fs.rename", { root: "user", from: "profile/startupCache/webext.sc.lz4", to: `profile/startupCache/webext-${now}.old` }).catch(() => {});
+  await ourNumber();
   await write("profile/user.js", settings);
   await write("OpenClient/ready.txt", print);
 }
@@ -141,6 +160,7 @@ async function load() {
     for (const x of s.mine) if (s.pinned.has(x.id)) await pin(x);
     await write("OpenClient/tiles.txt", TILES);
   }
+  await sameTiles();
 }
 
 /**
@@ -176,6 +196,27 @@ async function choose(id, on) {
 }
 
 const TILES = "2";
+/**
+ * Your tiles are the same on all your computers: `tile` in websites.json goes along with your backup. here.json stays on this
+ * computer, and tells which tiles it already did. So a tile that you remove here in another way counts too.
+ */
+async function sameTiles() {
+  if (!s.info.installed) return;
+  let here = {}; try { here = JSON.parse(await read("OpenClient/here.json")) ?? {}; } catch { /* the first time */ }
+  const before = JSON.stringify([s.mine, here]);
+  for (const x of s.mine) {
+    const on = s.pinned.has(x.id);
+    if (typeof x.tile !== "boolean") x.tile = on;
+    else if (here[x.id] !== x.tile && on !== x.tile) { if (x.tile) { await pin(x); s.pinned.add(x.id); } else { await call("library.unpin", { id: x.id }).catch(() => {}); s.pinned.delete(x.id); } }
+    else if (on !== x.tile) x.tile = on;
+    here[x.id] = x.tile;
+  }
+  // Removed on another computer.
+  for (const id of Object.keys(here)) if (!s.mine.some((x) => x.id === id)) { if (here[id]) await call("library.unpin", { id }).catch(() => {}); delete here[id]; }
+  if (JSON.stringify([s.mine, here]) === before) return;
+  await save();
+  await write("OpenClient/here.json", JSON.stringify(here));
+}
 const save = () => write("OpenClient/websites.json", JSON.stringify(s.mine, null, 2));
 const pin = (x) => call("library.pin", { id: x.id, title: x.title, subtitle: host(x.url), args: options(x), artwork: x.title });
 
@@ -189,6 +230,7 @@ async function add(title, url, id) {
   await save();
   await pin(x);
   s.pinned.add(id);
+  await sameTiles();
   await prepare();
   s.note = `${title} is on your main page now.`;
 }
@@ -231,7 +273,7 @@ function draw() {
       ] },
       { id: "extensions", title: "Extensions", blocks: [
         ...top,
-        { type: "text", text: "They come from Mozilla's own store, and Firefox keeps them up to date. Your other computers get the same ones." },
+        { type: "text", text: "They come from Mozilla's own store, and Firefox keeps them up to date. With a backup, your other computers get the same ones, and most of their settings and your bookmarks too. Where you're signed in stays on each computer, because a copy of that would be as good as your password." },
         { type: "list", id: "extensions", items: extensionRows().map((x) => ({ id: x.id, title: x.title, subtitle: x.note || x.text, on: x.on, onLabel: "In Firefox" })) },
         { type: "text", text: "To open the window of an extension, press ☰ in Firefox (F1 on a keyboard) and choose Extensions." },
         { type: "button", id: "store", label: "Find more on addons.mozilla.org" },
@@ -248,8 +290,8 @@ openclient.on("action", ({ id, item, value, action }) => {
     // The Launch button of OpenClient, see "launch" in openclient-repo.json.
     case "play": return work("Opening Firefox...", async () => { await load(); await prepare(); await call("process.launch", { args: BROWSER }); });
     case "mine":
-      if (action === "remove") return work("", async () => { await call("library.unpin", { id: item }).catch(() => {}); s.mine = s.mine.filter((x) => x.id !== item); await save(); await prepare(); });
-      if (typeof value === "boolean") return work("", async () => { if (value) await pin(mine); else await call("library.unpin", { id: item }); value ? s.pinned.add(item) : s.pinned.delete(item); });
+      if (action === "remove") return work("", async () => { await call("library.unpin", { id: item }).catch(() => {}); s.mine = s.mine.filter((x) => x.id !== item); s.pinned.delete(item); await save(); await sameTiles(); await prepare(); });
+      if (typeof value === "boolean") return work("", async () => { if (value) await pin(mine); else await call("library.unpin", { id: item }); value ? s.pinned.add(item) : s.pinned.delete(item); await sameTiles(); });
       return work(`Opening ${mine.title}...`, async () => { await prepare(); await call("process.launch", { args: options(mine), title: mine.title, artwork: mine.title }); });
     case "extensions": return typeof value === "boolean" ? work("", () => choose(item, value)) : undefined;
     // A link in OpenClient, see "links" in openclient-repo.json.

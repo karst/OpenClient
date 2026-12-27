@@ -19,6 +19,7 @@
   ],
   "background": {
     "scripts": [
+      "share.js",
       "background.js"
     ]
   },

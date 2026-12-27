@@ -2,6 +2,9 @@
 
 ## 2026-12-27
 
+- Fixed: Bitwarden's window stayed white after you started Firefox again, and other extensions stopped working too. They also lost their settings on every start. Sign in to Bitwarden once more; after that it's remembered.
+- New: your computers share more through your backup: bookmarks, most settings of your extensions, and which websites are tiles on your main page. Your chosen extensions and websites already did.
+- Where you're signed in stays on each computer, and so does everything in Bitwarden. A copy of that would be as good as your password.
 - Fixed: Bitwarden can fill in your passwords. Its window opened as a page of its own, so it didn't see the website. Now it opens over the website.
 - New: *Fill in your password* in the menu (☰ or F1) on pages where you sign in, and RT on the keyboard on the screen.
 - Windows of other extensions, like uBlock Origin, also open over the website, so they show things about that page.
