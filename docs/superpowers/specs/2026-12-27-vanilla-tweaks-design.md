@@ -12,7 +12,9 @@ Asked and approved by Karst on 27 December 2026.
 - Data packs and crafting tweaks go in the worlds you choose. *Also in worlds that I make later* adds them the next time OpenClient looks at the instance with the game closed.
 - The resource pack is turned on in `options.txt` once after a download. Turning it off in the game stays.
 
-**The site:** its terms allow use in other projects, with credit. `robots.txt` asks robots to skip the folders with lists and downloads. So: lists only when an instance opens, kept for half a day; pictures only when a tweak is opened; packs only after *Download*. Never in a batch, and never around a block.
+- Boxes with the site's own icons, like on the site (asked by Karst later the same day): choose one to switch it on or off. The box you're on shows its explanation, with in red what it doesn't work with. Its larger picture loads after a moment. Smaller categories show below the big one they belong to.
+
+**The site:** its terms allow use in other projects, with credit. `robots.txt` asks robots to skip the folders with lists and downloads. So: lists only when an instance opens, kept for half a day; only the pictures that you can see; packs only after *Download*. Never in a batch, and never around a block.
 
 **Approaches**
 

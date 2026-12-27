@@ -4,7 +4,7 @@ import { Btn, Choice, Confirm, Dialog, Row, TextField, Toggle } from "../compone
 import { attempt, toast, useStore } from "../state/store";
 import { tell } from "./ModuleHost";
 import { LongList } from "./LongList";
-import type { Block, Item, Picture as Src, Shot } from "./ui";
+import type { Block, Hint, Item, Picture as Src, Shot } from "./ui";
 
 /** Pictures we already have, so scrolling back doesn't load them again. */
 const seen = new Map<string, string>();
@@ -139,6 +139,47 @@ function Images({ box, items, onMore }: { box: string; items: Shot[]; onMore: (i
   );
 }
 
+/** The explanation of a box, above or below it. It follows the box while the page scrolls, and never takes a click. */
+function HintBox({ box, at, hint }: { box: string; at: HTMLElement; hint: NonNullable<Hint> }) {
+  const [r, setRect] = useState(() => at.getBoundingClientRect()), [calm, setCalm] = useState(false);
+  useEffect(() => {
+    const follow = () => setRect(at.getBoundingClientRect());
+    const wait = setTimeout(() => setCalm(true), 400); // walking past boxes doesn't load all their pictures
+    follow();
+    addEventListener("scroll", follow, true); addEventListener("resize", follow);
+    return () => { clearTimeout(wait); removeEventListener("scroll", follow, true); removeEventListener("resize", follow); };
+  }, [at]);
+  const wide = 288, left = Math.min(innerWidth - wide - 8, Math.max(8, r.left + r.width / 2 - wide / 2)), above = r.top > innerHeight - r.bottom;
+  return (
+    <div role="tooltip" className="pointer-events-none fixed z-50 rounded bg-[#0a0e14] p-3 text-sm whitespace-pre-line shadow-2xl ring-1 ring-line" style={{ left, width: wide, ...(above ? { bottom: innerHeight - r.top + 8 } : { top: r.bottom + 8 }) }}>
+      {hint.text}
+      {hint.warn && <p className={`text-bad ${hint.text ? "mt-1" : ""}`}>{hint.warn}</p>}
+      {calm && hint.image && <Picture box={box} src={hint.image} whole className="mt-2 aspect-video w-full" />}
+    </div>
+  );
+}
+
+/** Boxes with a picture. The mouse gives a box the focus too, so one way to show the explanation is enough for everything. */
+function Tiles({ box, b, onPick }: { box: string; b: Extract<Block, { type: "tiles" }>; onPick: (item: string) => void }) {
+  const [on, setOn] = useState<{ id: string; at: HTMLElement } | null>(null), hint = on && b.items.find((x) => x.id === on.id)?.hint;
+  return (
+    <div className={`my-3 grid gap-3 ${b.columns ? "" : b.wrap ? "grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))]" : "grid-cols-[repeat(auto-fill,minmax(7rem,1fr))]"}`} style={b.columns ? { gridTemplateColumns: `repeat(${b.columns}, minmax(0, 1fr))` } : undefined} onBlur={() => setOn(null)} onMouseLeave={() => setOn(null)}>
+      {b.items.map((x, j) => (x.id
+        ? <button key={x.id} data-f type="button" aria-label={[x.title, x.subtitle].filter(Boolean).join(", ")} aria-pressed={b.wrap ? x.on : undefined} aria-description={x.hint ? `${x.hint.text} ${x.hint.warn}`.trim() : undefined}
+            onClick={() => onPick(x.id)} onFocus={(e) => setOn({ id: x.id, at: e.currentTarget })} onMouseEnter={(e) => { if (document.activeElement === e.currentTarget) setOn({ id: x.id, at: e.currentTarget }); }}
+            className={`relative flex min-w-0 flex-col items-center rounded p-2 text-center ${b.wrap ? "gap-1.5 py-3" : ""} ${b.wrap && x.on ? "bg-accent/30" : "bg-raised"} ${x.on ? "ring-2 ring-accent" : ""}`}>
+            {x.image && <Picture box={box} src={x.image} whole className="size-16" />}
+            {x.badge && <span className="absolute top-1 right-2">{x.badge}</span>}
+            {x.bad && <span className="absolute top-2 left-2 size-2 rounded-full bg-bad" />}
+            <span className={`w-full text-sm font-semibold ${b.wrap ? "line-clamp-3" : "truncate"}`}>{x.title}</span>
+            {x.subtitle && <span className="w-full truncate text-xs text-dim">{x.subtitle}</span>}
+          </button>
+        : <div key={j} className="min-h-28 rounded bg-raised/30" />))}
+      {on && hint && <HintBox key={on.id} box={box} at={on.at} hint={hint} />}
+    </div>
+  );
+}
+
 /** Draws what a module asked for, in OpenClient's own style. `tile`: which tile this screen belongs to. */
 export function Blocks({ box, tile, blocks }: { box: string; tile?: string; blocks: Block[] }) {
   const [sure, setSure] = useState<{ text: string; label: string; go: () => void } | null>(null);
@@ -162,19 +203,7 @@ export function Blocks({ box, tile, blocks }: { box: string; tile?: string; bloc
           case "input": return <Row key={id} title={b.label}><TextField label={b.label} value={b.value} onSave={(value) => act(b.id, { value })} /></Row>;
           case "select": return <Row key={id} title={b.label}><Choice title={b.label} value={b.value} options={b.options.map((o) => ({ id: o.id, name: o.title }))} onPick={(value) => act(b.id, { value })} /></Row>;
           case "editor": return <Editor key={id} label={b.label} value={b.value} save={b.save} onSave={(value) => act(b.id, { value })} />;
-          case "tiles": return (
-            <div key={id} className={`my-3 grid gap-3 ${b.columns ? "" : "grid-cols-[repeat(auto-fill,minmax(7rem,1fr))]"}`} style={b.columns ? { gridTemplateColumns: `repeat(${b.columns}, minmax(0, 1fr))` } : undefined}>
-              {b.items.map((x, j) => (x.id
-                ? <button key={x.id} data-f type="button" aria-label={[x.title, x.subtitle].filter(Boolean).join(", ")} onClick={() => act(b.id, { item: x.id })} className={`relative flex min-w-0 flex-col items-center rounded bg-raised p-2 text-center ${x.on ? "ring-2 ring-accent" : ""}`}>
-                    {x.image && <Picture box={box} src={x.image} whole className="size-16" />}
-                    {x.badge && <span className="absolute top-1 right-2">{x.badge}</span>}
-                    {x.bad && <span className="absolute top-2 left-2 size-2 rounded-full bg-bad" />}
-                    <span className="w-full truncate text-sm font-semibold">{x.title}</span>
-                    {x.subtitle && <span className="w-full truncate text-xs text-dim">{x.subtitle}</span>}
-                  </button>
-                : <div key={j} className="min-h-28 rounded bg-raised/30" />))}
-            </div>
-          );
+          case "tiles": return <Tiles key={id} box={box} b={b} onPick={(item) => act(b.id, { item })} />;
           case "numbers": return <Numbers key={id} label={b.label} min={b.min} max={b.max} items={b.items} onSave={(value) => act(b.id, { value })} />;
           case "tabs": return (
             <div key={id} role="tablist" className="my-2 flex flex-wrap gap-1">

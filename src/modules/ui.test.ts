@@ -48,3 +48,11 @@ test("B presses the back button that you see, and otherwise the one on the first
   expect(backFrom(tabs, "settings", false)).toBeNull();
   expect(backFrom([], "overview", true)).toBeNull();
 });
+
+test("boxes can have an explanation", () => {
+  const image = { url: "https://a.b/i.png" };
+  const [t] = cleanUi({ tabs: [{ id: "t", title: "T", blocks: [{ type: "tiles", id: "x", wrap: true, items: [{ id: "a", title: "A", on: true, hint: { text: "Hi", warn: "Not with B", image } }, { id: "b", hint: {} }, { id: "c", hint: "x" }] }] }] }).tabs[0].blocks;
+  if (t.type !== "tiles") throw new Error("no tiles");
+  expect(t.wrap).toBe(true);
+  expect(t.items.map((x) => x.hint)).toEqual([{ text: "Hi", warn: "Not with B", image }, null, null]);
+});

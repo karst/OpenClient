@@ -5,6 +5,7 @@ Changed something that people notice? Add a line under today's date (year-month-
 
 ## 2026-12-27
 
+- Modules can show boxes with pictures that you switch on and off, with an explanation next to the one you're on. PrismLauncher uses it for Vanilla Tweaks.
 - Artwork: OpenClient no longer takes the first result of SteamGridDB. Isn't there exactly one with the same name? Then it asks which one it is, and you can say that it isn't there. *Find artwork* on the Appearance tab opens the same window.
 - An app that isn't on SteamGridDB keeps the default box, and Discord doesn't show a wrong picture for it.
 - Modules can use websites that put a pack together for you. PrismLauncher uses it for its new Vanilla Tweaks tab.

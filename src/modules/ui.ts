@@ -11,8 +11,8 @@ export type Block =
   | { type: "images"; id: string; items: Shot[] }
   | { type: "editor"; id: string; label: string; value: string; save: string }
   | { type: "log"; text: string }
-  /** Small pictures next to each other, like a team. `columns` 0: as many as fit. Without an id a place is empty. */
-  | { type: "tiles"; id: string; columns: number; items: { id: string; title: string; subtitle: string; badge: string; bad: boolean; on: boolean; image: Picture }[] }
+  /** Small pictures next to each other, like a team. `columns` 0: as many as fit. Without an id a place is empty. `wrap`: boxes to switch on and off, with room for a longer name. */
+  | { type: "tiles"; id: string; columns: number; items: { id: string; title: string; subtitle: string; badge: string; bad: boolean; on: boolean; image: Picture; hint: Hint }[]; wrap: boolean }
   /** A few numbers in one row. All of them come back at once. */
   | { type: "numbers"; id: string; label: string; min: number; max: number; items: { label: string; value: number }[] }
   | { type: "secret"; id: string }
@@ -24,6 +24,8 @@ export type Block =
   | { type: "select"; id: string; label: string; value: string; options: { id: string; title: string }[] };
 /** A picture in one of the module's folders, on a site it may use, or a PNG that it made itself (base64). */
 export type Picture = { root: string; path: string } | { url: string } | { data: string } | null;
+/** Shows next to a box while you're on it. `warn` is in red. The picture only loads when you stay there for a moment. */
+export type Hint = { text: string; warn: string; image: Picture } | null;
 /** `confirm`: ask this first, for things that can't be undone. */
 type More = { id: string; label: string; confirm: string };
 /** `full`: a larger version, for when you open the picture. */
@@ -52,6 +54,12 @@ function details(v: unknown): Item["details"] {
   return { text: text(d.text, 2000), images: shots(d.images, 30) };
 }
 
+function hint(v: unknown): Hint {
+  if (!v || typeof v !== "object") return null;
+  const h = v as Record<string, unknown>, out = { text: text(h.text, 600), warn: text(h.warn, 400), image: picture(h.image) };
+  return out.text || out.warn || out.image ? out : null;
+}
+
 const count = (v: unknown, max: number) => (typeof v === "number" && Number.isInteger(v) && v >= 0 ? Math.min(v, max) : null);
 function block(b: Record<string, unknown>): Block | null {
   const id = text(b.id), label = text(b.label);
@@ -70,7 +78,7 @@ function block(b: Record<string, unknown>): Block | null {
     case "tabs": return id ? { type: "tabs", id, value: text(b.value, 500), options: list(b.options, 20).map((o) => ({ id: text(o.id, 500), title: text(o.title, 40) })) } : null;
     case "images": return id ? { type: "images", id, items: shots(b.items, 200) } : null;
     case "editor": return id ? { type: "editor", id, label, value: text(b.value, 100_000), save: text(b.save, 30) } : null;
-    case "tiles": return id ? { type: "tiles", id, columns: Math.min(12, Math.max(0, Math.round(Number(b.columns)) || 0)), items: list(b.items, 100).map((x) => ({ id: text(x.id), title: text(x.title), subtitle: text(x.subtitle), badge: text(x.badge, 4), bad: x.bad === true, on: x.on === true, image: picture(x.image) })) } : null;
+    case "tiles": return id ? { type: "tiles", id, wrap: b.wrap === true, columns: Math.min(12, Math.max(0, Math.round(Number(b.columns)) || 0)), items: list(b.items, 100).map((x) => ({ id: text(x.id), title: text(x.title), subtitle: text(x.subtitle), badge: text(x.badge, 4), bad: x.bad === true, on: x.on === true, image: picture(x.image), hint: hint(x.hint) })) } : null;
     case "numbers": return id ? { type: "numbers", id, label, min: Number(b.min) || 0, max: Number(b.max) || 0, items: list(b.items, 8).map((x) => ({ label: text(x.label, 20), value: Number(x.value) || 0 })) } : null;
     case "log": return { type: "log", text: text(b.text, 1_000_000) };
     case "colors": return id ? { type: "colors", id, label, items: (Array.isArray(b.items) ? b.items : []).slice(0, 64).map((c) => (typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) ? c.toLowerCase() : "#000000")) } : null;
