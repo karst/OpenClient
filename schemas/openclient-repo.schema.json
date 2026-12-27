@@ -496,6 +496,10 @@
           "type": "string",
           "description": "The Launch button sends this action to the module, which starts the app itself with process.launch. For an app that first needs something from the module."
         },
+        "links": {
+          "type": "string",
+          "description": "For a browser. OpenClient sends every link that you open to the module with this action, with the address as value."
+        },
         "permissions": {
           "type": "array",
           "items": {

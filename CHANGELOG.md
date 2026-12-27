@@ -8,6 +8,8 @@ Changed something that people notice? Add a line under today's date (year-month-
 - Artwork: OpenClient no longer takes the first result of SteamGridDB. Isn't there exactly one with the same name? Then it asks which one it is, and you can say that it isn't there. *Find artwork* on the Appearance tab opens the same window.
 - An app that isn't on SteamGridDB keeps the default box, and Discord doesn't show a wrong picture for it.
 - Modules can use websites that put a pack together for you. PrismLauncher uses it for its new Vanilla Tweaks tab.
+- Links in OpenClient open in the Firefox module now, so you can read them with your controller. Isn't it installed yet? Then OpenClient offers to do that. You can go back to your normal browser in Settings > OpenClient.
+- Signing in to Google Drive also works in the Steam Deck's Gaming Mode, if you have the Firefox module.
 - Windows: a game or app that you start gets the focus, also when OpenClient wasn't opened through Steam. So your controller works in it right away.
 - The B button (and Esc) goes one step back inside a module's page, instead of closing the whole window. PrismLauncher uses it: from browsing mods you go back to the mods you have.
 - Modules can show a short message. PrismLauncher uses it to tell which other mods were installed along.

@@ -272,6 +272,8 @@ Every app has a tab that shows where its files are, with a button to open them. 
 
 Does your module have to get something ready before the app can start? Then add `"launch": "play"` to `module`. The Launch button of the app then sends the action `play` to your module, and your module starts the app with `process.launch`. Older versions of OpenClient start the app directly.
 
+Is your app a browser? Then add `"links": "link"` to `module`. OpenClient then sends every link that you open to your module, as the action `link` with the address in `value`. Isn't the app installed yet, then OpenClient offers to install it. You can turn this off in Settings > OpenClient.
+
 After the app closed, `system.info` tells how: `ended: { how, code, signal, secs, last }`. `last` has the last lines that it wrote, for example to show why it stopped.
 
 ## One thing at a time

@@ -1079,7 +1079,7 @@ fn get_state(c: St) -> R<Value> {
     Ok(json!({
         "boxes": boxes?, "repos": repos, "os": OS,
         "keys": { "sgdb": c.key(SGDB_KEY).is_some(), "github": c.key(GITHUB_KEY).is_some() },
-        "checkOnStart": c.auto_check(), "discord": c.in_discord(),
+        "checkOnStart": c.auto_check(), "discord": c.in_discord(), "links": c.db.setting("links").as_deref() != Some("0"),
         "home": { "path": c.data, "usual": c.data == c.usual },
         "libraries": c.libraries(), "libraryDefault": c.default_library(),
         "syncing": *c.sync_step.lock().unwrap(), "backupLimit": c.backup_limit(), "backupKeys": c.backs_up_keys(), "canResume": cfg!(windows), "containedChoice": c.db.setting("contained_choice").as_deref() == Some("ask"),
@@ -1220,11 +1220,11 @@ async fn search_sites(c: St<'_>, query: String) -> R<Value> {
 
 /// Search on the site itself, in your browser. For when it doesn't let OpenClient search.
 #[tauri::command]
-fn open_search(site: String, query: String) -> R<()> { open_url(&sites::search_page(&site, query.trim())?) }
+fn open_search(c: St, site: String, query: String) -> R<()> { c.open_web(&sites::search_page(&site, query.trim())?) }
 
 /// The project's own page, for when its site doesn't let OpenClient in.
 #[tauri::command]
-fn open_page(input: String) -> R<()> { let r = RepoRef::parse(&input)?; open_url(&if r.host.is_some() { r.full() } else { format!("https://github.com/{}", r.full()) }) }
+fn open_page(c: St, input: String) -> R<()> { let r = RepoRef::parse(&input)?; c.open_web(&if r.host.is_some() { r.full() } else { format!("https://github.com/{}", r.full()) }) }
 
 /// What changed in an app you installed, according to the project itself.
 #[tauri::command]
@@ -1234,8 +1234,8 @@ async fn release_notes(c: St<'_>, id: String) -> R<Vec<notes::Note>> { notes::of
 #[tauri::command]
 fn open_project(c: St, id: String) -> R<()> {
     let b = c.db.get(&id)?;
-    if let Some(f) = b.feed.as_ref().filter(|f| f.page.starts_with("https://")) { return open_url(&f.page) }
-    open_page(b.source.ok_or("This app has no page.")?)
+    if let Some(f) = b.feed.as_ref().filter(|f| f.page.starts_with("https://")) { return c.open_web(&f.page) }
+    open_page(c, b.source.ok_or("This app has no page.")?)
 }
 
 #[tauri::command]
@@ -1707,7 +1707,7 @@ async fn module_rpc(c: St<'_>, id: String, method: String, params: Value) -> R<V
         rpc::Reply::Import(i) => c.module_import(&b, m, i).await,
         rpc::Reply::Files => Ok(c.module_files(&b, m)),
         rpc::Reply::Remove { root, paths } => c.module_remove(&b, m, &root, &paths),
-        rpc::Reply::OpenUrl(u) => open_url(&u).map(|_| json!(true)),
+        rpc::Reply::OpenUrl(u) => c.open_web(&u).map(|_| json!(true)),
         rpc::Reply::Spawn(args) => {
             if b.installed.is_none() { return Err(format!("Install {} first.", b.name)) }
             if !b.trusted { return Err("untrusted".into()) } // our page then asks you, see ModuleHost.tsx
@@ -1821,7 +1821,39 @@ fn module_page(c: &Core, path: &str) -> Option<String> {
     Some(format!("<!doctype html><meta charset=utf-8><script>{}</script><script>{code}\n</script>", include_str!("module_bridge.js")))
 }
 
-/// Opens a web page in your normal browser.
+impl Core {
+    /// The app that opens links, if there is one: a browser that you can use with a controller. See `links` in ModuleDef.
+    fn link_app(&self) -> Option<AppBox> {
+        if self.db.setting("links").as_deref() == Some("0") { return None }
+        let mut all: Vec<_> = self.db.boxes().unwrap_or_default().into_iter().filter(|b| b.module.as_ref().is_some_and(|m| !m.def.links.is_empty())).collect();
+        all.sort_by_key(|b| b.installed.is_none());
+        all.into_iter().next()
+    }
+    /// Opens a web page. Our own page passes it on to that app, or offers to install it (Links.tsx).
+    fn open_web(&self, url: &str) -> R<()> {
+        match self.link_app() {
+            Some(b) => self.app.emit("open_link", json!({ "url": url, "box": b.id })).map_err(|e| e.to_string()),
+            None => open_url(url),
+        }
+    }
+}
+
+/// "In my normal browser": when you don't want that app, or when it isn't ready.
+#[tauri::command]
+fn open_link(url: String) -> R<()> {
+    let u = reqwest::Url::parse(&url).map_err(|_| "That isn't a web address.".to_string())?;
+    if !matches!(u.scheme(), "http" | "https") { return Err("That isn't a web address.".into()) }
+    open_url(u.as_str())
+}
+
+#[tauri::command]
+fn set_links(c: St, on: bool) -> R<()> {
+    c.db.set_setting("links", if on { "1" } else { "0" })?;
+    c.changed();
+    Ok(())
+}
+
+/// Opens a web page in your normal browser, or a folder in your file manager.
 fn open_url(url: &str) -> R<()> {
     for mut c in open::commands(url) {
         runner::clean_env(&mut c);
@@ -2047,14 +2079,14 @@ fn contained_choice(c: St, switch: bool) -> R<()> {
 #[tauri::command]
 fn cloud_apps() -> Vec<cloud::App> { cloud::available() }
 #[tauri::command]
-fn cloud_page(id: String) -> R<()> { open_url(cloud::page(&id)?) }
+fn cloud_page(c: St, id: String) -> R<()> { c.open_web(cloud::page(&id)?) }
 #[tauri::command]
 async fn cloud_install(id: String) -> R<()> { tokio::task::spawn_blocking(move || cloud::install(&id)).await.map_err(|e| e.to_string())? }
 
 /// Opens Google's page, and waits until you signed in there.
 #[tauri::command]
 async fn google_sign_in(c: St<'_>) -> R<String> {
-    if gaming_mode() { return Err("Signing in needs a web browser. Switch to Desktop Mode, sign in there once, and it keeps working in Gaming Mode.".into()) }
+    if gaming_mode() && !c.link_app().is_some_and(|b| b.installed.is_some()) { return Err("Signing in needs a web browser. Switch to Desktop Mode, sign in there once, and it keeps working in Gaming Mode.".into()) }
     let account = c.drive.sign_in(|page| {
         let _ = c.app.emit("google_page", page); // for the "Copy link" button
         // Our tests have no browser. They ask the pretend Google directly.
@@ -2063,7 +2095,7 @@ async fn google_sign_in(c: St<'_>) -> R<String> {
             tauri::async_runtime::spawn(async move { let _ = http.get(page).send().await; });
             return Ok(())
         }
-        open_url(page)
+        c.open_web(page)
     }).await?;
     if c.db.setting("google_account").is_some_and(|a| a != account) {
         let _one_at_a_time = c.syncing.lock().await;
@@ -2197,7 +2229,7 @@ async fn app_check(c: St<'_>) -> R<()> { c.check_app().await }
 #[tauri::command]
 async fn app_update(c: St<'_>) -> R<()> {
     let (rel, asset) = c.app_update.lock().unwrap().clone().ok_or("OpenClient is already up to date.")?;
-    if updater::kind() == updater::Kind::Deb { return open_url(&rel.page) }
+    if updater::kind() == updater::Kind::Deb { return c.open_web(&rel.page) }
     let idle = || if c.busy.lock().unwrap().is_empty() && c.running.lock().unwrap().is_empty() { Ok(()) } else { Err("Close your apps and wait for downloads to finish first.".to_string()) };
     idle()?;
     let want = asset.digest.as_deref().and_then(|d| d.strip_prefix("sha256:")).ok_or("GitHub gives no fingerprint for this file, so it can't be checked.")?.to_string();
@@ -2353,7 +2385,7 @@ pub fn run() {
             install_box, update_all, rollback_box, uninstall_box, launch_box, resume_box, force_close, folders, open_folder, own_add, own_locate, program_info, program_folder, program_keep, program_save, program_get, choose_file, launch_options,
             art_choose, art_search, art_images, art_set, module_enable, module_rpc, get_ffmpeg, music, run_script,
             set_develop, before_look, before_scan, before_later, before_rules, before_move, before_settings, before_redo, before_reset, missing_home, missing_home_solve, move_home, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, cloud_want, cloud_game, cloud_games_folder, backup_set, backup_scan, backup_now, backup_forget_lost, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,
-            play_sound, set_sound, remove_shortcut, set_test_builds, set_in_steam, set_steam_layer, start_menu, set_start_menu, set_steam_names, set_discord, trust_box, module_delete, set_module_key, agree_own_games, app_check, app_update
+            play_sound, set_sound, remove_shortcut, set_test_builds, set_in_steam, set_steam_layer, start_menu, set_start_menu, set_steam_names, set_discord, set_links, open_link, trust_box, module_delete, set_module_key, agree_own_games, app_check, app_update
         ])
         .run(tauri::generate_context!())
         .expect("OpenClient couldn't start");

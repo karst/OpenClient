@@ -13,6 +13,7 @@ import { FILTERS, TopBar, type Filter } from "./components/TopBar";
 import { Btn, Confirm, Dialog, Gear, size } from "./components/ui";
 import { Layer, useInput, type Action } from "./input/input";
 import { LikeElsewhere } from "./components/Modules";
+import { Links } from "./components/Links";
 import { ModuleHost } from "./modules/ModuleHost";
 import { OldApp } from "./components/OldApp";
 import { InstallWhere } from "./components/Folders";
@@ -167,6 +168,7 @@ export function App() {
         </Dialog>
       )}
       {note && <div role="status" className={`fixed bottom-16 left-1/2 z-50 max-w-xl -translate-x-1/2 rounded break-words px-5 py-3 font-semibold whitespace-pre-line shadow-xl ${note.bad ? "bg-[#4a1f1c] text-[#ffd9d4]" : "bg-ink text-bg"}`}>{note.text}</div>}
+      <Links />
       <Player />
       <ModuleHost boxes={data.boxes} />
     </>

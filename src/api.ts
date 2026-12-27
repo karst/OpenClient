@@ -7,7 +7,7 @@ export type Appearance = { tint: string | null; radius: number; show_badges: boo
 export type ArtKind = "grid" | "hero" | "logo" | "icon";
 type Installed = { version: string; asset: string; sha256: string; verified: boolean; executable: string | null; develop: boolean };
 type ModuleInfo = {
-  def: { permissions: string[]; settings_schema: unknown; sounds: Record<string, string>; launch?: string };
+  def: { permissions: string[]; settings_schema: unknown; sounds: Record<string, string>; launch?: string; /** The action for a link, if this app is a browser. */ links?: string };
   code_sha256: string;
   enabled: boolean;
   changed: boolean;
@@ -72,7 +72,7 @@ export type Repo = { id: string; /** null = GitHub */ host: string | null; owner
 export type Suggested = { repo: string; name: string; author: string; about: string; here: boolean };
 /** One line in the module browser. `id` is the box that it becomes. */
 export type Offered = { id: string; name: string; author: string; about: string; module: boolean; here: boolean };
-export type State = { boxes: Box[]; repos: Repo[]; os: string; keys: { sgdb: boolean; github: boolean }; checkOnStart: boolean; /** Show what you play in Discord. */ discord: boolean; lastCheck: number | null;
+export type State = { boxes: Box[]; repos: Repo[]; os: string; keys: { sgdb: boolean; github: boolean }; checkOnStart: boolean; /** Show what you play in Discord. */ discord: boolean; /** Open links with a browser from a module, if there is one. */ links: boolean; lastCheck: number | null;
   syncing: SyncStep; backupLimit: number; backupKeys: boolean; containedChoice: boolean;
   /** Can OpenClient bring an open game back to the front on this system? */
   canResume: boolean; oldRules: { same: "ask" | "newest" | "mine"; folder: "ask" | "bin" | "delete" | "leave" };
@@ -193,6 +193,9 @@ export const api = {
   trust: (id: string) => invoke<void>("trust_box", { id }),
   removeShortcut: (id: string) => invoke<void>("remove_shortcut", { id }),
   setTestBuilds: (on: boolean) => invoke<void>("set_test_builds", { on }),
+  /** In your normal browser. */
+  openLink: (url: string) => invoke<void>("open_link", { url }),
+  setLinks: (on: boolean) => invoke<void>("set_links", { on }),
   setDiscord: (on: boolean) => invoke<void>("set_discord", { on }),
   setSteamNames: (on: boolean) => invoke<void>("set_steam_names", { on }),
   startMenu: () => invoke<StartMenu>("start_menu"),
