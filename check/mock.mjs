@@ -1,5 +1,5 @@
 // A pretend OpenClient for the Firefox module. node mock.mjs <data folder> <index.js> <commands as JSON> -> prints what the module asked
-import { readFileSync, writeFileSync, mkdirSync, readdirSync, existsSync, rmSync } from "node:fs";
+import { renameSync, readFileSync, writeFileSync, mkdirSync, readdirSync, existsSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { execFileSync } from "node:child_process";
 import vm from "node:vm";
@@ -9,6 +9,7 @@ const P = (p) => join(data, p), W = (p, d) => { mkdirSync(dirname(P(p)), { recur
 const H = {
   "system.info": () => ({ os: "x", installed: true, running: false }), "ui.install": () => 1,
   "fs.readText": ({ path }) => readFileSync(P(path), "utf8"), "fs.writeText": ({ path, text }) => W(path, text),
+  "fs.rename": ({ from, to }) => renameSync(P(from), P(to)),
   "fs.list": ({ path }) => (existsSync(P(path)) ? readdirSync(P(path), { withFileTypes: true }).map((e) => ({ name: e.name, dir: e.isDirectory() })) : null),
   "fs.pack": ({ path, files }) => { const t = P("packtmp"); rmSync(t, { recursive: true, force: true }); for (const f of files) W("packtmp/" + f.name, f.text); mkdirSync(dirname(P(path)), { recursive: true }); rmSync(P(path), { force: true }); execFileSync(process.env.PY || "python3", ["-c", "import shutil,sys;shutil.make_archive(sys.argv[1],'zip',sys.argv[2]);import os;os.replace(sys.argv[1]+'.zip',sys.argv[1])", P(path), t]); rmSync(t, { recursive: true }); },
   "library.pin": (p) => { out.pins[p.id] = p; }, "library.unpin": ({ id }) => { delete out.pins[id]; }, "library.pins": ({ ids }) => ids.filter((i) => out.pins[i]),

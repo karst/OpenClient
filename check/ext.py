@@ -34,21 +34,21 @@ for i in range(60):
     time.sleep(2)
     n=ch(d,'return arguments[0].filter(i=>WebExtensionPolicy.getByID(i)?.active).length',IDS)
     if n==len(IDS): break
-print('ADDED',n,'of',len(IDS),'in',round(time.time()-t0),'s, tabs',ch(d,'return gBrowser.tabs.map(t=>t.linkedBrowser.currentURI.spec)')); time.sleep(10); print('TABS',ch(d,'return gBrowser.tabs.map(t=>t.linkedBrowser.currentURI.spec)')); shot('1')
+print('ADDED',n,'of',len(IDS),'in',round(time.time()-t0),'s, tabs',ch(d,'return gBrowser.tabs.map(t=>t.linkedBrowser.currentURI.spec)')); time.sleep(3); print('TABS',ch(d,'return gBrowser.tabs.map(t=>t.linkedBrowser.currentURI.spec)')); 0
 # the store, with the normal button
-d.get('https://addons.mozilla.org/en-US/firefox/addon/darkreader/'); time.sleep(6); shot('2')
+d.get('https://addons.mozilla.org/en-US/firefox/addon/darkreader/'); time.sleep(6); 0
 print('STORE pad there',d.execute_script('return [document.querySelector(".AMInstallButton-button")?.href, document.title, typeof navigator.mozAddonManager]'))
-press('A',wait=1.5); shot('3')
+press('A',wait=1.5); 0
 d.execute_script('document.querySelector(".AMInstallButton-button").focus()')
 press('B',wait=2); d.get('https://addons.mozilla.org/en-US/firefox/addon/darkreader/'); time.sleep(5); press('A',wait=1)
-for i in range(14):
+for i in range(14 if False else 14):
     if d.execute_script('return document.activeElement?.classList.contains("AMInstallButton-button")'): break
     press('down',wait=.35)
 print('STORE chosen',d.execute_script('return document.activeElement?.className')); press('A',wait=1.5); shot('4'); press('A',wait=12); shot('5')
 print('STORE added',ch(d,'return !!WebExtensionPolicy.getByID("addon@darkreader.org")'),'tabs',ch(d,'return gBrowser.tabs.length'))
 # Bitwarden's window
 u=ch(d,'const p=WebExtensionPolicy.getByID("{446900e4-71c2-419f-a6a7-df9c091e268b}").extension; const u=p.manifest.browser_action?.default_popup??p.manifest.action?.default_popup; gBrowser.selectedTab=gBrowser.addTrustedTab(u); return u'); print('BIT',u); time.sleep(9); shot('6')
-press('down',wait=.7); press('down',wait=.7); shot('7'); press('Y',wait=.8); press('A','right','A'); shot('8')
+press('down',wait=.7); shot('7a'); press('down',wait=.7); shot('7b'); press('down',wait=.7); shot('7c'); press('down',wait=.7); shot('7d'); press('A',wait=5); shot('8a'); press('down','down',wait=.6); shot('8b'); press('A',wait=.8); press('A','right','A'); shot('8c')
 print('BIT',ch(d,'return [gBrowser.selectedBrowser.contentTitle,gBrowser.selectedBrowser.currentURI.spec]')); press('B',wait=.6); press('B',wait=1.5); print('BIT closed',ch(d,'return gBrowser.selectedBrowser.currentURI.spec'))
 print('LOG',ch(d,'return Services.console.getMessageArray().map(m=>m.message??String(m)).filter(x=>/0c1a5e0c/.test(x)&&!/Key event not/.test(x)).slice(-6).map(x=>x.slice(0,300))'))
 d.quit(); time.sleep(3)
