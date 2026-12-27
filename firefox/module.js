@@ -240,7 +240,7 @@ async function add(title, url, id) {
 const HELP = [
   ["On every website", "D-pad: choose something. Left stick: move the cursor. Right stick: scroll. A: choose. X: info. B: back, or close a window in the page. Y: type an address, or search on a tile's website. LB and RB: other tab. ☰: menu."],
   ["While you watch", "A: play and pause. Left and right: 10 seconds back or forward. Up or down: the buttons of the player. X: title and time. Y: skip the intro, when the website offers that. B: back."],
-  ["Typing", "Choose a text box, and a keyboard shows. X: backspace. Y: space. LT: capitals. RT: Bitwarden, if you have it. ☰: done."],
+  ["Typing", "Choose a text box, and a keyboard shows. X: backspace. Y: space. LT: capitals. ⧉ (View, left of the middle): paste. RT: Bitwarden, if you have it. ☰: done."],
   ["Back to OpenClient", "Hold B for a second."],
   ["Mouse and keyboard", "Arrows: choose something. Enter or Space: A. Esc: B. Hold Esc for a second: back to OpenClient. F1: menu. F6: info. F7: address or search. In a text box your keyboard just types, and Esc leaves the box. Move the mouse to see the bar with these keys. You can click it too."],
 ];

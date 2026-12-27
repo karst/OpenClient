@@ -7,14 +7,14 @@ var OCKeyboard = (() => {
     abc: ["1234567890", "qwertyuiop", "asdfghjkl'", "zxcvbnm,.-"],
     sym: ["!?@#$%&*()", "+=/\\_:;\"~^", "[]{}<>|`€£", "éèëêïöüçñß"],
   };
-  const WIDE = { shift: "⇧", sym: "#+=", space: "Space", left: "◀", right: "▶", back: "⌫", done: "Done", com: ".com" };
+  const WIDE = { shift: "⇧", sym: "#+=", space: "Space", left: "◀", right: "▶", back: "⌫", done: "Done", com: ".com", paste: "Paste" };
 
   return class {
     /** `kind`: "url" also has .com, "password" hides what you typed. */
     constructor(kind = "text") { this.kind = kind; this.page = "abc"; this.shift = false; this.at = [1, 0]; }
     rows() {
       const letters = PAGES[this.page].map((r) => [...r].map((c) => (this.shift ? c.toUpperCase() : c)));
-      return [...letters, ["shift", "sym", ...(this.kind === "url" ? ["com"] : []), "space", "left", "right", "back", "done"]];
+      return [...letters, ["shift", "sym", ...(this.kind === "url" ? ["com"] : []), "space", "paste", "left", "right", "back", "done"]];
     }
     get key() { return this.rows()[this.at[0]][this.at[1]]; }
     move(dir) {

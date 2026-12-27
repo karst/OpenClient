@@ -102,11 +102,18 @@ var OCWindow = (w, ours, { Cc, Ci, Services, ExtensionParent }) => {
     const draw = () => {
       const line = el("field", kind === "password" ? "•".repeat(text.length) : text.slice(-60));
       if (!text) line.append(el("", kind === "password" ? "Password" : "Type something"));
-      show("panel", el("panel keys", "", line, ...k.rows().map((r, y) => el("line", "", ...r.map((c, x) => el(`key ${k.wide(c) ? c : ""}${y === k.at[0] && x === k.at[1] ? " on" : ""}`, k.label(c)))))));
+      const panel = el("panel keys live", "", line, ...k.rows().map((r, y) => el("line", "", ...r.map((c, x) => {
+        const d = el(`key ${k.wide(c) ? c : ""}${y === k.at[0] && x === k.at[1] ? " on" : ""}`, k.label(c));
+        d.addEventListener("click", (e) => { e.stopPropagation(); k.at = [y, x]; use(k.press()); });
+        return d;
+      }))));
+      panel.addEventListener("mousedown", (e) => e.preventDefault()); // the text box keeps the focus
+      show("panel", panel);
     };
     const use = (x) => {
       if (x.type) { for (const c of x.type) key(c, { text: true }); text += x.type; }
       else if (x.back) { key("Backspace"); text = text.slice(0, -1); }
+      else if (x.paste) { page().focus(); w.goDoCommand("cmd_paste"); text += kind === "password" ? "••••" : " (pasted)"; }
       else if (x.left) key("ArrowLeft"); else if (x.right) key("ArrowRight");
       else if (x.done) { closeBoard(); key("Enter", { text: true }); return; }
       draw();
@@ -116,6 +123,7 @@ var OCWindow = (w, ours, { Cc, Ci, Services, ExtensionParent }) => {
       else if (b === "A") use(k.press());
       else if (b === "X") use({ back: true });
       else if (b === "Y") use({ type: " " });
+      else if (b === "view") use({ paste: true });
       else if (b === "LT") { k.shift = !k.shift; draw(); }
       else if (b === "menu") use({ done: true });
       else if (b === "B") closeBoard();
@@ -125,7 +133,7 @@ var OCWindow = (w, ours, { Cc, Ci, Services, ExtensionParent }) => {
   function closeBoard() { board = null; show("panel", null); }
 
   function hints() {
-    const list = board ? [["X", "Backspace"], ["Y", "Space"], ["LT", "Capitals"], ["☰", "Enter"], ["B", "Close"]]
+    const list = board ? [["X", "Backspace"], ["Y", "Space"], ["LT", "Capitals"], ["⧉", "Paste"], ["☰", "Enter"], ["B", "Close"]]
       : [["A", cursor ? "Click" : "Choose"], ["X", "Tick"], ["Y", "Keyboard"], ["B", "Close this window"]];
     if (hinted === JSON.stringify(list) && parts.pill) return;
     hinted = JSON.stringify(list);
@@ -174,7 +182,7 @@ var OCWindow = (w, ours, { Cc, Ci, Services, ExtensionParent }) => {
 
   // ---- the controller
   let was = null, held = {}, tick = 0, on = false, there = false;
-  w.addEventListener("mousemove", () => { if (!on || w.performance.now() - used < 700) return; if (hinted !== "keys") clear(); woke = w.performance.now(); keyHints(); }, true);
+  w.addEventListener("mousemove", (e) => { if (board && e.target === host) return; if (!on || w.performance.now() - used < 700) return; if (hinted !== "keys") clear(); woke = w.performance.now(); keyHints(); }, true);
   w.setInterval(() => { const now = mine(); if (now === on) return; on = now; was = null; held = {}; if (on) w.requestAnimationFrame(loop); else { esc = false; clear(); } }, 200);
   w.setInterval(() => { if (on && hinted === "keys") keyHints(); }, 500);
   function loop(t) {

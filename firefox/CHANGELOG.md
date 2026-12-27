@@ -2,6 +2,8 @@
 
 ## 2026-12-27
 
+- New: *Paste* on the keyboard on the screen, or press ⧉ (the View button). For example for the 2FA code that Bitwarden copies.
+- Fixed: the keyboard on the screen disappeared when you tapped on it with a touchscreen. Now you can type and use the menu with your finger.
 - "Firefox Can't Open This Page" inside a website, like while you change your payment details: you now get a menu to open that page on its own. Nothing happens until you choose.
 - Fixed: Bitwarden's window stayed white after you started Firefox again, and other extensions stopped working too. They also lost their settings on every start. Sign in to Bitwarden once more; after that it's remembered.
 - New: your computers share more through your backup: bookmarks, most settings of your extensions, and which websites are tiles on your main page. Your chosen extensions and websites already did.

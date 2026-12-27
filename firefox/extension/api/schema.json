@@ -21,6 +21,8 @@
       { "name": "settings", "type": "function", "async": true, "parameters": [] },
       { "name": "setSetting", "type": "function", "async": true, "parameters": [{ "name": "id", "type": "string" }, { "name": "name", "type": "string" }, { "name": "value", "type": "any" }] },
       { "name": "refused", "type": "function", "async": true, "parameters": [] },
+      { "name": "paste", "type": "function", "async": true, "parameters": [] },
+      { "name": "copied", "type": "function", "async": true, "parameters": [] },
       { "name": "quit", "type": "function", "async": true, "parameters": [] }
     ]
   }

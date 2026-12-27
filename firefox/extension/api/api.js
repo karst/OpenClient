@@ -177,6 +177,10 @@ this.pad = class extends ExtensionAPI {
           };
           return look(top().gBrowser.selectedBrowser.browsingContext);
         },
+        /** Pastes in the text box, the way Ctrl+V does. The page gets the text, and we don't look at it. */
+        async paste() { const w = top(); w.gBrowser.selectedBrowser.focus(); w.goDoCommand("cmd_paste"); },
+        /** What you copied, only for our own box for an address. */
+        async copied() { return (await top().navigator.clipboard.readText().catch(() => "")).slice(0, 4000); },
         /** For share.js. The folder is next to Firefox's own one, and OpenClient puts it in your backup. */
         async readShared() {
           const mine = await IOUtils.readJSON(PathUtils.join(PathUtils.profileDir, "openclient-shared.json")).catch(() => null), others = [];

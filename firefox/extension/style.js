@@ -21,7 +21,7 @@ var OCStyle = `
     .keys { left: 50%; bottom: 76px; transform: translateX(-50%); width: min(880px, 94vw); padding: 16px; }
     .line { display: flex; gap: 7px; margin-top: 7px; }
     .key { flex: 1 1 0; padding: 11px 0; border-radius: 6px; background: #232c38; text-align: center; font-size: 19px; }
-    .key.space { flex-grow: 4; } .key.done { flex-grow: 1.7; } .key.on { background: #1a9fff; }
+    .key.space { flex-grow: 4; } .key.done, .key.paste { flex-grow: 1.7; } .key.on { background: #1a9fff; }
     .field { min-height: 46px; padding: 10px 16px; border-radius: 6px; background: #0b1017; border: 1px solid #2e3947; font-size: 19px; font-weight: 400; overflow: hidden; white-space: pre; direction: ltr; }
     .field i { color: #9aa9ba; }
     .hold { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 320px; padding: 18px 22px; text-align: center; }

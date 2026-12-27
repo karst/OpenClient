@@ -52,6 +52,8 @@ const jobs = {
   /** A page that refused to open inside a frame, see "refused" in pad.js. Only of the same website. */
   async refused(_, from) { const url = await real?.refused?.(); return url && sameSite(from.tab.url, url) ? url : null; },
   open: ({ url }, from) => (sameSite(from.tab.url, url) ? browser.tabs.update(from.tab.id, { url }).then(() => true) : false),
+  paste: () => real?.paste(),
+  copied: () => real?.copied() ?? "",
   focus: () => real?.focus(Date.now() - opened < 10000),
   async quit() {
     await Promise.race([share(), new Promise((ok) => setTimeout(ok, 1500))]);
