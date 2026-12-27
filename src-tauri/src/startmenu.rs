@@ -359,9 +359,9 @@ impl Core {
                     if done { let _ = fs::write(own.join(DONE), ""); }
                 }
             }
-            LOOKING.store(false, Ordering::SeqCst);
-            // Now the pictures are there too.
+            // Now the pictures are there too. The page looks again until we're done, so this goes first.
             let _ = c.tell_start11();
+            LOOKING.store(false, Ordering::SeqCst);
         });
     }
 
