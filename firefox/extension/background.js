@@ -46,10 +46,12 @@ const jobs = {
   /** Only for a tile, and only from its own website. Not from a page to sign in somewhere else, for example. */
   async icon({ urls }, from) {
     if (!locked || iconDone || !real?.icon) return;
-    const name = (u) => new URL(u).hostname, base = (h) => (/^[\d.]+$/.test(h) ? h : h.split(".").slice(-2).join("."));
-    if (base(name(from.url)) !== base(name(locked.home))) return;
-    iconDone = await real.icon(urls.filter((u) => /^https?:/.test(u)).slice(0, 6), name(locked.home));
+    if (!sameSite(from.url, locked.home)) return;
+    iconDone = await real.icon(urls.filter((u) => /^https?:/.test(u)).slice(0, 6), new URL(locked.home).hostname);
   },
+  /** A page that refused to open inside a frame, see "refused" in pad.js. Only of the same website. */
+  async refused(_, from) { const url = await real?.refused?.(); return url && sameSite(from.tab.url, url) ? url : null; },
+  open: ({ url }, from) => (sameSite(from.tab.url, url) ? browser.tabs.update(from.tab.id, { url }).then(() => true) : false),
   focus: () => real?.focus(Date.now() - opened < 10000),
   async quit() {
     await Promise.race([share(), new Promise((ok) => setTimeout(ok, 1500))]);
@@ -144,6 +146,10 @@ browser.webNavigation.onErrorOccurred.addListener(async ({ tabId, frameId, url, 
   const here = await browser.tabs.sendMessage(tabId, { ask: "there" }, { frameId: 0 }).catch(() => null);
   if (!here) browser.tabs.update(tabId, { url: `${WRONG}?u=${encodeURIComponent(url)}`, loadReplace: true });
 });
+
+/** "www.crunchyroll.com" and "sso.crunchyroll.com" belong together. */
+const base = (u) => { const h = new URL(u).hostname; return /^[\d.]+$/.test(h) ? h : h.split(".").slice(-2).join("."); };
+const sameSite = (a, b) => { try { return base(a) === base(b); } catch { return false; } };
 
 // In a tile with one website there are no new empty tabs. Windows that the website itself opens, like to sign in, are fine.
 browser.tabs.onCreated.addListener((t) => { if (locked && t.openerTabId === undefined && /^(about:(newtab|home|privatebrowsing)|moz-extension:.*start\.html)/.test(t.url ?? "")) browser.tabs.remove(t.id); });

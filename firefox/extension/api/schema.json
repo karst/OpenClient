@@ -20,6 +20,7 @@
       { "name": "writeShared", "type": "function", "async": true, "parameters": [{ "name": "mine", "type": "object", "additionalProperties": { "type": "any" } }] },
       { "name": "settings", "type": "function", "async": true, "parameters": [] },
       { "name": "setSetting", "type": "function", "async": true, "parameters": [{ "name": "id", "type": "string" }, { "name": "name", "type": "string" }, { "name": "value", "type": "any" }] },
+      { "name": "refused", "type": "function", "async": true, "parameters": [] },
       { "name": "quit", "type": "function", "async": true, "parameters": [] }
     ]
   }

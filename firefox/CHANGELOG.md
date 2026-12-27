@@ -2,6 +2,7 @@
 
 ## 2026-12-27
 
+- "Firefox Can't Open This Page" inside a website, like while you change your payment details: you now get a menu to open that page on its own. Nothing happens until you choose.
 - Fixed: Bitwarden's window stayed white after you started Firefox again, and other extensions stopped working too. They also lost their settings on every start. Sign in to Bitwarden once more; after that it's remembered.
 - New: your computers share more through your backup: bookmarks, most settings of your extensions, and which websites are tiles on your main page. Your chosen extensions and websites already did.
 - Where you're signed in stays on each computer, and so does everything in Bitwarden. A copy of that would be as good as your password.

@@ -692,7 +692,23 @@
       if (to) { await choose(to, "down"); return; }
     }
   }
+  // Some pages refuse to open inside a frame, like after you paid somewhere. Firefox then says "Firefox Can't Open This Page",
+  // and you're stuck. We ask first: opening a page again could do something twice.
+  const asked = new Set();
+  async function refused() {
+    if (layer || !P.find("iframe").some((f) => { const r = rect(f); return P.usable(f) && r.width * r.height > 0.3 * innerWidth * innerHeight; })) return;
+    const url = await send("refused");
+    if (!url || asked.has(url) || layer) return;
+    asked.add(url);
+    openMenu("This page can't open here", [
+      { title: "Open it on its own", note: new URL(url).host, go: () => send("open", { url }) },
+      { title: "Load the whole page again", go: () => send("reload") },
+      { title: "Leave it like this", note: "maybe it already worked", go() {} },
+    ]);
+  }
+
   hello.then(() => {
+    if (me.real) setInterval(() => { if (document.visibilityState === "visible") refused(); }, 2500);
     // The icon for the taskbar. Websites have a few: the one for a phone's home screen is mostly large and looks best.
     if (me.locked) for (const ms of [500, 6000]) setTimeout(() => {
       const size = (l) => Math.max(0, ...(l.getAttribute("sizes") ?? "").split(/\s+/).map((s) => parseInt(s, 10) || 0)) + (/apple/.test(l.rel) ? 150 : 0);

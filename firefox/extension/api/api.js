@@ -164,6 +164,19 @@ this.pad = class extends ExtensionAPI {
           }
           return false;
         },
+        /** The address of a page that refused to open inside a frame of this tab. */
+        async refused() {
+          const look = (bc) => {
+            for (const c of bc?.children ?? []) {
+              const u = c.currentWindowGlobal?.documentURI?.spec ?? "";
+              if (/^about:(neterror|blockedframe)\?/.test(u) && /[?&]e=(xfoBlocked|cspBlocked)/.test(u)) return new (top().URLSearchParams)(u.slice(u.indexOf("?") + 1)).get("u");
+              const deeper = look(c);
+              if (deeper) return deeper;
+            }
+            return null;
+          };
+          return look(top().gBrowser.selectedBrowser.browsingContext);
+        },
         /** For share.js. The folder is next to Firefox's own one, and OpenClient puts it in your backup. */
         async readShared() {
           const mine = await IOUtils.readJSON(PathUtils.join(PathUtils.profileDir, "openclient-shared.json")).catch(() => null), others = [];
