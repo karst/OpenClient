@@ -591,7 +591,7 @@ const made = (c, kind) => (c.tweaks?.made[kind]?.packs ? c.tweaks.made[kind] : n
 /** Reads what you made, and gets the lists in the background: opening an instance never waits for the site. */
 async function loadTweaks(c) {
   if (c.root !== "instances" || !s.info.form) return;
-  const t = (c.tweaks = tweaking[c.key] ??= { made: {}, picks: {}, lists: {}, version: null, away: false, kind: "resource", at: {}, query: "" });
+  const t = (c.tweaks = tweaking[c.key] ??= { made: {}, picks: {}, lists: {}, version: null, away: false, kind: "resource", shut: {}, query: "" });
   try { t.made = await readNoted(c); } catch { return void (c.tweaks = null); } // never write over a note that we can't read
   for (const kind in TWEAK_KINDS) t.picks[kind] ??= Object.fromEntries((made(c, kind)?.packs ?? []).map((p) => [p.id, true]));
   await newWorlds(c).catch(() => {}); // it tries again the next time
@@ -754,42 +754,60 @@ function tweakBlocks(c) {
     B("vt:retry", "Try again"), B("vt:remove", "Remove it"), ...worlds,
   ];
   const { packs, gone } = chosenTweaks(c, kind), bad = clashes(packs), cats = t.lists[kind], same = m && m.version === version && m.packs.length === packs.length && packs.every((p) => m.packs.some((x) => x.id === p.id));
-  // Big categories in the menu, and the smaller ones in them below each other, like on the site.
-  const top = (x) => x.path.split(".")[0], tops = [...new Map(cats.map((x) => [top(x), x.title.split(" › ")[0]]))];
-  const at = t.at[kind] === "chosen" || tops.some(([id]) => id === t.at[kind]) ? t.at[kind] : tops[0][0], q = t.query.trim().toLowerCase();
-  const fits = (p, x) => (q ? `${p.title} ${p.about} ${p.warn}`.toLowerCase().includes(q) : at === "chosen" ? t.picks[kind][p.id] : top(x) === at);
-  const all = cats.map((x) => ({ ...x, packs: x.packs.filter((p) => fits(p, x)) })).filter((x) => x.packs.length), found = all.reduce((n, x) => n + x.packs.length, 0);
-  let room = q ? 100 : Infinity;
-  const boxes = all.flatMap((x) => {
-    const show = x.packs.slice(0, room);
-    room -= show.length;
-    if (!show.length) return [];
-    const groups = Array.from({ length: Math.ceil(show.length / 100) }, (_, i) => show.slice(i * 100, i * 100 + 100)); // OpenClient draws 100 boxes per block
-    return [{ type: "heading", text: x.title }, ...(x.warning ? [T(`⚠ ${x.warning}`)] : []), ...groups.map((g) => ({ type: "tiles", id: "vt:pick", columns: 0, wrap: true, items: g.map((p) => ({
-      id: p.id, title: p.title, on: !!t.picks[kind][p.id], badge: t.picks[kind][p.id] ? "✓" : "",
-      image: { url: `${TWEAKS}/assets/resources/icons/${k.icons}/${version}/${encodeURIComponent(p.id)}.png` },
-      hint: { text: p.about, warn: p.warn, image: k.previews ? { url: `${TWEAKS}/assets/resources/previews/${k.icons}/${version}/${encodeURIComponent(p.picture)}` } : null },
-    })) }))];
-  });
+  const q = t.query.trim().toLowerCase(), shut = (t.shut[kind] ??= { chosen: true }), on = (list) => list.filter((p) => t.picks[kind][p.id]).length;
+  const drawer = (item, label, note, inside = false) => (s.info.drawers ? { type: "drawer", id: "vt:drawer", item, label, note, inside, open: !shut[item] } : { type: "heading", text: label });
+  const isOpen = (item) => !s.info.drawers || !shut[item], counted = (list) => (on(list) ? `${on(list)} of ${list.length} chosen` : `${list.length}`);
+  const boxes = (list) => Array.from({ length: Math.ceil(list.length / 100) }, (_, i) => ({ type: "tiles", id: "vt:pick", columns: 0, wrap: true, items: list.slice(i * 100, i * 100 + 100).map((p) => ({ // OpenClient draws 100 boxes per block
+    id: p.id, title: p.title, on: !!t.picks[kind][p.id], badge: t.picks[kind][p.id] ? "✓" : "",
+    image: { url: `${TWEAKS}/assets/resources/icons/${k.icons}/${version}/${encodeURIComponent(p.id)}.png` },
+    hint: { text: p.about, warn: p.warn, image: k.previews ? { url: `${TWEAKS}/assets/resources/previews/${k.icons}/${version}/${encodeURIComponent(p.picture)}` } : null },
+  })) }));
+  const filled = (x) => [...(x.warning ? [T(`⚠ ${x.warning}`)] : []), ...boxes(x.packs)];
+
+  // All categories below each other, like on the site. Each one is a drawer, and smaller categories are drawers in there.
+  const tops = [...new Map(cats.map((x) => [x.path.split(".")[0], x.title.split(" › ")[0]]))];
+  function drawers() {
+    return [
+      drawer("chosen", "What you chose", `${packs.length}`), ...(isOpen("chosen") ? (packs.length ? boxes(packs) : [T("You didn't choose anything yet.")]) : []),
+      ...tops.flatMap(([id, title]) => {
+        const all = cats.filter((x) => x.path.split(".")[0] === id);
+        return [drawer(id, title, counted(all.flatMap((x) => x.packs))), ...(isOpen(id) ? all.flatMap((x) => (x.path === id ? filled(x) : [drawer(x.path, x.title.slice(title.length + 3), counted(x.packs), true), ...(isOpen(x.path) ? filled(x) : [])])) : [])];
+      }),
+    ];
+  }
+  /** Searching looks in every category, also in closed ones. */
+  function results() {
+    let room = 100;
+    const all = cats.map((x) => ({ ...x, packs: x.packs.filter((p) => `${p.title} ${p.about} ${p.warn}`.toLowerCase().includes(q)) })).filter((x) => x.packs.length), found = all.reduce((n, x) => n + x.packs.length, 0);
+    const out = all.flatMap((x) => { const show = x.packs.slice(0, room); room -= show.length; return show.length ? [{ type: "heading", text: x.title }, ...filled({ ...x, packs: show })] : []; });
+    return [...out, ...(found ? [] : [T("Nothing found.")]), ...(found > 100 ? [T(`And ${found - 100} more. Type a longer word to find them.`)] : [])];
+  }
+  const get = B("vt:get", same ? "Download again" : "Download", { main: true, confirm: bad.length ? `These don't work together: ${bad.slice(0, 3).join("; ")}. Do you want to download it anyway?`.slice(0, 390) : "" });
+  const news = m && m.version !== version ? ` You made this for Minecraft ${m.version}. Press Download to get it for ${version}.` : m && !same ? " You changed your choice. Press Download to use it." : "";
   return [
     ...head,
-    T(`Made by vanillatweaks.net, for Minecraft ${version}. ${packs.length ? `${packs.length} chosen.` : "Choose what you like, and press Download."}`),
-    ...lost, ...(m && m.version !== version ? [T(`You made this for Minecraft ${m.version}. Press Download to get it for ${version}.`)] : m && !same ? [T("You changed your choice. Press Download to use it.")] : []),
+    T(`Made by vanillatweaks.net, for Minecraft ${version}. ${packs.length ? `${packs.length} chosen.` : "Choose what you like, and press Download."}${news}`), // one line, so the page doesn't jump at your first choice
+    ...lost,
     ...(gone.length ? [T(`Not there for Minecraft ${version}: ${gone.join(", ")}.`)] : []), ...(bad.length ? [T(`⚠ These don't work together: ${bad.slice(0, 5).join("; ")}.`)] : []),
-    B("vt:get", same ? "Download again" : "Download", { main: true, confirm: bad.length ? `These don't work together: ${bad.slice(0, 3).join("; ")}. Do you want to download it anyway?`.slice(0, 390) : "" }),
+    get,
     ...(packs.length ? [B("vt:clear", "Choose nothing")] : []), ...(m ? [B("vt:remove", "Remove it")] : []), B("vt:site", "Open vanillatweaks.net"), ...worlds,
     { type: "heading", text: "Tweaks" }, { type: "input", id: "vt:search", label: "Search", value: t.query },
-    ...(q ? [] : [{ type: "select", id: "vt:cat", label: "Category", value: at, options: [{ id: "chosen", title: `What you chose (${packs.length})` }, ...tops.map(([id, title]) => ({ id, title }))] }]),
-    ...boxes, ...(found ? [] : [T(q ? "Nothing found." : "You didn't choose anything yet.")]), ...(found > 100 && q ? [T(`And ${found - 100} more. Type a longer word to find them.`)] : []),
+    ...(q ? results() : [...(s.info.drawers ? [B("vt:all", tops.every(([id]) => shut[id]) ? "Open all categories" : "Close all categories")] : []), ...drawers()]),
+    get, // the page is long, so you don't have to go back up
   ];
 }
 
-function tweakAction(c, what, { item, value }) {
+function tweakAction(c, what, { item, value, open }) {
   const t = c.tweaks, tabs = tweakTabs(c), kind = tabs.includes(t.kind) ? t.kind : tabs[0];
   if (!kind) return;
   switch (what) {
     case "kind": Object.assign(t, { kind: value, query: "" }); s.note = s.error = ""; return draw();
-    case "cat": t.at[kind] = value; return draw();
+    case "drawer": t.shut[kind][item] = !open; return draw();
+    case "all": {
+      const tops = [...new Set(t.lists[kind].map((x) => x.path.split(".")[0]))], close = !tops.every((id) => t.shut[kind][id]);
+      for (const id of tops) t.shut[kind][id] = close;
+      return draw();
+    }
     case "search": t.query = value; return draw();
     case "pick":
       if (t.picks[kind][item]) delete t.picks[kind][item]; else t.picks[kind][item] = true;
@@ -1008,7 +1026,7 @@ const remove = (c, ...paths) => call("fs.delete", { root: c.root, paths });
 /** A mod or pack, with PrismLauncher's note about it. False if you changed your mind. */
 const removeItem = (c, kind, i) => remove(c, place(c, kind, i.file), ...(i.from ? [place(c, kind, `.index/${i.from.slug}`)] : []));
 
-openclient.on("action", ({ id, item, value, action, tile }) => {
+openclient.on("action", ({ id, item, value, action, open, tile }) => {
   const [what, arg = ""] = id.split(/:(.*)/s), c = s.cur;
   switch (what) {
     // Start screen
@@ -1054,7 +1072,7 @@ openclient.on("action", ({ id, item, value, action, tile }) => {
       return work(`Installing ${hit.title}...`, () => getHit(item));
     }
 
-    case "vt": return tweakAction(c, arg, { item, value });
+    case "vt": return tweakAction(c, arg, { item, value, open });
 
     // Mods, packs, shaders
     case "check": return work("Checking...", () => checkUpdates(c, arg));

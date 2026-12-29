@@ -1,5 +1,10 @@
 # PrismLauncher module
 
+## 2026-12-29
+
+- Vanilla Tweaks: all categories are below each other now, so you can scroll through everything. Each one is a drawer that you open and close with its chevron, and shows how many you chose. This needs the newest OpenClient.
+- Vanilla Tweaks: there's a Download button at the bottom too.
+
 ## 2026-12-27
 
 - Vanilla Tweaks shows boxes with pictures, like on the website. Choose a box to switch it on or off, and stay on it to read what it does. This needs the newest OpenClient.
