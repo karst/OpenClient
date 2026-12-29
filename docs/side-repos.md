@@ -292,6 +292,8 @@ List items can have an `image` (`{ root, path }` or `{ url }`), a switch (`on`, 
 
 For a list with hundreds of lines or more, give `total` (how many there are), `from` (the number of the first line in `items`) and `what` (a text that changes when it's another list, like after a search). OpenClient then only draws the lines close to the screen, plus one full screen above and below. You get an `action` event with `{ id, near: { from, to } }` when that changes: render those lines, load their pictures, and forget the others. Also needs `player: true`.
 
+A `drawer` block is a line with a chevron: `{ type: "drawer", id, item, label, note, open, inside }`. Put what's in it right after it, only while it's open. You get an `action` event with `{ item, open }` when the user presses it. `inside: true` makes it a smaller one, for in another drawer. Only if `system.info` has `drawers: true`.
+
 A `tiles` block shows small boxes: `{ type: "tiles", id, columns, items: [{ id, title, image, badge, on }] }`, at most 100. With `wrap: true` they are switches with room for a longer name: change `on` yourself when you get the `action` event with `{ item }`. An item can have `hint: { text, warn, image }`, which shows next to the box that the user is on, with `warn` in red.
 
 Give an item `open: false` and it gets a chevron. When the user presses it you get an `action` event with `{ item, open: true }`. Render again with `open: true` and `details: { text, images }` to show more below the line. That's the moment to load those details, not before. Pictures in `images` can have a `full` version, which shows when the user opens one. A picture can also be `{ data }`: a PNG that you made yourself, as base64.

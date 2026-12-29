@@ -190,7 +190,7 @@ export function Blocks({ box, tile, blocks }: { box: string; tile?: string; bloc
     <>
       {blocks.map((b, i) => {
         // Keys that stay the same when other lines appear above. Otherwise React makes a new button, and you lose your place.
-        const name = "id" in b ? `${b.type}:${b.id}` : `${b.type}${i}`, before = times.get(name) ?? 0;
+        const name = b.type === "drawer" ? `drawer:${b.id}:${b.item}` : "id" in b ? `${b.type}:${b.id}` : `${b.type}${i}`, before = times.get(name) ?? 0;
         // The same button twice on one screen? Then they still need different keys, or React leaves old ones behind.
         times.set(name, before + 1);
         const id = before ? `${name}#${before}` : name;
@@ -199,6 +199,13 @@ export function Blocks({ box, tile, blocks }: { box: string; tile?: string; bloc
           case "text": return <p key={i} className="py-1 whitespace-pre-wrap text-dim">{b.text}</p>;
           case "button": return <Btn key={id} kind={b.main ? "main" : ""} className="my-2 mr-2" onClick={() => press(b, () => act(b.id))}>{b.label}</Btn>;
           case "toggle": return <Row key={id} title={b.label}><Toggle label={b.label} on={b.value} onChange={(value) => act(b.id, { value })} /></Row>;
+          case "drawer": return (
+            <button key={id} data-f type="button" aria-expanded={b.open} onClick={() => act(b.id, { item: b.item, open: !b.open })} className={`mt-3 flex items-center gap-3 rounded bg-raised px-4 text-left ${b.inside ? "ml-6 w-[calc(100%-1.5rem)] py-2" : "w-full py-3 text-lg"}`}>
+              <span className="min-w-0 flex-1 truncate font-bold">{b.label}</span>
+              {b.note && <span className="text-sm text-dim">{b.note}</span>}
+              <Chevron up={b.open} />
+            </button>
+          );
           case "progress": return <div key={i} className="py-2">{b.label}<div className="mt-1 h-1.5 rounded bg-line"><div className="h-full rounded bg-accent" style={{ width: `${b.value * 100}%` }} /></div></div>;
           case "input": return <Row key={id} title={b.label}><TextField label={b.label} value={b.value} onSave={(value) => act(b.id, { value })} /></Row>;
           case "select": return <Row key={id} title={b.label}><Choice title={b.label} value={b.value} options={b.options.map((o) => ({ id: o.id, name: o.title }))} onPick={(value) => act(b.id, { value })} /></Row>;

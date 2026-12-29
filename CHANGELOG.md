@@ -3,6 +3,10 @@
 What changed in OpenClient, in plain words. You also see this list in the app: Settings > Changelog.
 Changed something that people notice? Add a line under today's date (year-month-day), one line per change.
 
+## 2026-12-29
+
+- Modules can put things in drawers that you open and close with a chevron. PrismLauncher uses it for the categories of Vanilla Tweaks.
+
 ## 2026-12-27
 
 - Start11: OpenClient can put everything that you turned on under Settings > Start menu in a group called Steam, and keeps it up to date. Tiles that you move, resize or take out stay that way.

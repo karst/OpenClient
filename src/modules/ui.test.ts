@@ -56,3 +56,8 @@ test("boxes can have an explanation", () => {
   expect(t.wrap).toBe(true);
   expect(t.items.map((x) => x.hint)).toEqual([{ text: "Hi", warn: "Not with B", image }, null, null]);
 });
+
+test("drawers", () => {
+  const { blocks } = cleanUi({ tabs: [{ id: "t", title: "T", blocks: [{ type: "drawer", id: "d", item: "a", label: "A", note: 3, open: true }, { type: "drawer", id: "d", open: "yes", inside: true }, { type: "drawer" }] }] }).tabs[0];
+  expect(blocks).toEqual([{ type: "drawer", id: "d", item: "a", label: "A", note: "3", open: true, inside: false }, { type: "drawer", id: "d", item: "", label: "", note: "", open: false, inside: true }]);
+});

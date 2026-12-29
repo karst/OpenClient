@@ -6,6 +6,8 @@ export type Block =
   | { type: "button"; back: boolean; id: string; label: string; main: boolean; confirm: string }
   | { type: "toggle"; id: string; label: string; value: boolean }
   | { type: "progress"; label: string; value: number }
+  /** A line with a chevron. The module sends what's in it as the next blocks, but only while it's open. `inside`: a smaller one in the one above. */
+  | { type: "drawer"; id: string; item: string; label: string; note: string; open: boolean; inside: boolean }
   /** `total`: a long list, with only the lines close to your screen in `items`, starting at line `from`. null = these are all of them. */
   | { type: "list"; id: string; items: Item[]; total: number | null; from: number; what: string }
   | { type: "images"; id: string; items: Shot[] }
@@ -67,6 +69,7 @@ function block(b: Record<string, unknown>): Block | null {
     case "heading": case "text": return { type: b.type, text: text(b.text, 2000) };
     case "button": return id ? { type: "button", id, label, main: b.main === true, back: b.back === true, confirm: text(b.confirm, 400) } : null;
     case "toggle": return id ? { type: "toggle", id, label, value: b.value === true } : null;
+    case "drawer": return id ? { type: "drawer", id, item: text(b.item, 500), label, note: text(b.note, 60), open: b.open === true, inside: b.inside === true } : null;
     case "progress": return { type: "progress", label, value: Math.min(1, Math.max(0, Number(b.value) || 0)) };
     case "list": return id ? {
       type: "list", id, total: count(b.total, 200_000), from: count(b.from, 200_000) ?? 0, what: text(b.what, 1000),
@@ -89,7 +92,7 @@ function block(b: Record<string, unknown>): Block | null {
 
 const tabs = (v: unknown): Tab[] => list(v, 14).map((t) => ({
   id: text(t.id), title: text(t.title, 30),
-  blocks: list(t.blocks, 200).map(block).filter((b): b is Block => b !== null),
+  blocks: list(t.blocks, 500).map(block).filter((b): b is Block => b !== null),
 })).filter((t) => t.id && t.title);
 
 export function cleanUi(raw: unknown): ModuleUi {
