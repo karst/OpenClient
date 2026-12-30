@@ -175,7 +175,10 @@ fn run(b: &AppBox, dir: &Path, program: &Path) -> R<()> {
         use std::os::windows::process::CommandExt;
         let _ = (b, dir);
         let mut c = std::process::Command::new("cmd");
-        c.raw_arg(format!("/D /C start \"\" /WAIT \"{}\"", program.display())).current_dir(program.parent().ok_or("Strange path.")?).creation_flags(0x0800_0000);
+        c.current_dir(program.parent().ok_or("Strange path.")?);
+        // "start" leaves the window of a .bat open when it's done, so then we would wait forever. Those can do without.
+        if program.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) { c.raw_arg(format!("/D /S /C \"start \"\" /WAIT \"{}\"\"", program.display())).creation_flags(0x0800_0000); }
+        else { c.raw_arg(format!("/D /S /C \"\"{}\"\"", program.display())); }
         c.spawn().map_err(|e| format!("Can't start the installer: {e}"))?
     };
     #[cfg(not(windows))]
@@ -344,9 +347,15 @@ mod tests {
     fn waits_for_an_installer_with_a_difficult_name() {
         let t = tempfile::tempdir().unwrap();
         let p = t.path().join("Setup & Go (1).bat");
-        fs::write(&p, "@ping -n 3 127.0.0.1 >nul\r\n@echo done> here.txt\r\n@exit\r\n").unwrap();
+        fs::write(&p, "@ping -n 3 127.0.0.1 >nul\r\n@echo done> here.txt\r\n").unwrap();
         run(&AppBox::default(), t.path(), &p).unwrap();
         assert!(t.path().join("here.txt").exists(), "started in its own folder, and we waited for it");
+        // A real program: this one only says a name and stops. In the folder of a disc with a difficult name too.
+        let dir = t.path().join("Disc & Co (2)");
+        fs::create_dir(&dir).unwrap();
+        let p = dir.join("Setup & Go (1).exe");
+        fs::copy(Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32/hostname.exe"), &p).unwrap();
+        run(&AppBox::default(), t.path(), &p).unwrap();
     }
 
     #[test]
