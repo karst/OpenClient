@@ -8,6 +8,12 @@ Changed something that people notice? Add a line under today's date (year-month-
 - Collections: put games that belong together, like all parts of a series, behind one cover on your main page. Choose *Collection* in the settings of a game. *Edit* in the collection changes its name, shelf, cover, games and order. Your collections go to your other computers.
 - Modules can put their own series in a collection. What you change yourself always wins.
 - Search, *Updates* and *Favorites* still show the games themselves.
+- Adding a game that you already have asks more now: move it to the OpenClient folder, back up the whole game, and add it to Steam. You find it in Settings > Repositories.
+- A Windows game that you backed up on your PC can be downloaded on a Steam Deck too. It starts with Proton, and its saves go to the right place on both.
+- Flash games (.swf): OpenClient plays them with Ruffle, and gets that by itself. They can't reach the internet, and their saves go in your backup.
+- Games on a disc image (.iso, or .cue with .bin): OpenClient unpacks the disc, runs the installer and adds the game.
+- Games in OpenClient's folder can be moved out again, or deleted from one computer while the copy in your backup stays. Removing the tile first asks if you want to keep the game.
+- On Linux, a new Windows game takes Proton Experimental or the newest Proton that you have, instead of the first one it finds.
 
 ## 2026-12-29
 

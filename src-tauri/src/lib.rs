@@ -17,6 +17,9 @@ mod model;
 mod music;
 mod modnet;
 mod own;
+mod moving;
+mod flash;
+mod disc;
 mod programs;
 mod repos;
 mod rpc;
@@ -749,7 +752,7 @@ impl Core {
             let fill = (overlay::by_steam() || gaming_mode()) && whole_screen(&b.settings.window, game);
             // The app's own way is the nicest. It's only for this time, so it changes nothing in your settings.
             let args = if fill { with_fullscreen(&b.data, extra) } else { extra.to_vec() };
-            let mut command = runner::command(&b, &self.dir(id).current(), &args)?;
+            let mut command = self.command_for(&b, &args, fill)?;
             if OS == "linux" { command.env(family::MARK, &mark); let _ = self.db.set_setting(&format!("mark:{id}"), &mark); }
             // A job, like making a game, has no window and needs no controller. And we want to know how it ended.
             let job = self.jobs.lock().unwrap().contains_key(id);
@@ -1052,6 +1055,11 @@ fn get_state(c: St) -> R<Value> {
         v["played"] = json!(b.played());
         // Where your own program is. None for a copy from your backup, that's in OpenClient's own folder.
         v["program"] = json!(b.own_program());
+        // Is the game itself in OpenClient's folder? And which copy in the backup works here?
+        v["inside"] = json!(c.own_inside(b));
+        v["saves_inside"] = json!(b.is_own() && ["flash", "proton-prefix"].iter().any(|d| c.dir(&b.id).0.join(d).is_dir()));
+        v["program_kind"] = json!(b.program_kind());
+        v["copy_here"] = json!(own::copy_for(&b.programs, OS).map(|(from, p)| json!({ "from": from, "by": p.value.by, "size": p.value.size, "kind": p.value.kind, "mine": p.value.device == c.device })));
         let data = c.dir(&b.id).data();
         v["contained"] = json!(b.is_contained());
         v["data_folder"] = json!(data);
@@ -1121,7 +1129,7 @@ fn edit_box(c: St, id: String, patch: Patch) -> R<()> {
         if s.env.keys().any(|k| k.is_empty() || k.contains(['=', '\0'])) { return Err("Environment variables look like NAME=value.".into()) }
     }
     let shelf = patch.shelf.map(|s| shelves::check(&s)).transpose()?;
-    let copy_dir = c.dir(&id).current();
+    let (copy_dir, box_dir) = (c.dir(&id).current(), c.dir(&id).0);
     c.db.edit(&id, |b| {
         if shelf.is_some() { b.own_shelf = shelf }
         if let Some(x) = patch.settings { b.settings = x }
@@ -1133,7 +1141,9 @@ fn edit_box(c: St, id: String, patch: Patch) -> R<()> {
         if let Some(mut x) = patch.save_dirs {
             // Your other computers may have another user name, or the program in another place.
             let app = b.own_folder().or_else(|| (b.is_own() && b.installed.is_some()).then(|| copy_dir.clone()));
-            for p in x.values_mut().filter_map(|p| p.get_mut(OS)) { *p = own::portable(p, app.as_deref()); }
+            for d in x.values_mut() {
+                if let Some(p) = d.remove(OS) { let (os, p) = own::remember_saves(b, &p, app.as_deref(), &box_dir); d.insert(os, p); }
+            }
             b.save_dirs = x;
         }
         b.changed_at = now();
@@ -1179,7 +1189,7 @@ fn steam_has(c: St, id: String) -> R<&'static str> {
 }
 
 #[tauri::command]
-async fn add_to_steam(c: St<'_>, id: String, restart: bool) -> R<()> { c.add_to_steam(&id, restart).await }
+async fn add_to_steam(c: St<'_>, id: String, restart: bool) -> R<()> { if layouts::by_file() { c.add_to_steam(&id, restart).await } else { c.hand_to_steam(&id).await } }
 
 #[tauri::command]
 async fn open_layout(c: St<'_>, id: String) -> R<()> { c.open_layout(&id).await }
@@ -1270,7 +1280,9 @@ async fn add_repo(c: St<'_>, input: String, asset: Option<String>, name: Option<
 }
 
 #[tauri::command]
-async fn remove_repo(c: St<'_>, id: String) -> R<()> {
+async fn remove_repo(c: St<'_>, id: String, delete_game: Option<bool>) -> R<()> {
+    // You moved this game here, or installed it here. It may be your only copy, so never by accident.
+    if delete_game != Some(true) && c.db.boxes()?.iter().any(|b| b.repo_id == id && c.own_inside(b) && (b.moved_in || b.own_program().is_some())) { return Err("The game itself is in OpenClient's folder. Say first if it may be deleted too.".into()) }
     // Make sure the newest saves are in the backup before they're deleted here.
     c.sync(None).await?;
     let boxes: Vec<_> = c.db.boxes()?.into_iter().filter(|b| b.repo_id == id).collect();
@@ -1448,7 +1460,7 @@ async fn rollback_box(c: St<'_>, id: String) -> R<()> {
 #[tauri::command]
 /// `wipe` also deletes its saves and settings. Otherwise they wait for the next install.
 async fn uninstall_box(c: St<'_>, id: String, wipe: bool) -> R<()> {
-    if c.db.get(&id)?.is_own() { return Err("You added this program yourself, so OpenClient doesn't uninstall it.".into()) }
+    if c.db.get(&id)?.is_own() { return c.own_free(&id).await }
     c.sync(Some(&id)).await?;
     let _busy = c.claim(&id)?;
     if wipe { delete_dirs(&[c.dir(&id).0])?; } else { c.dir(&id).uninstall()?; }
@@ -1501,6 +1513,9 @@ async fn force_close(c: St<'_>, id: String) -> R<()> {
 async fn own_add(c: St<'_>, path: String, name: String, shelf: String, saves: Option<String>) -> R<String> {
     let id = c.own_add(&name, Some(&PathBuf::from(path)), Some(shelves::check(&shelf)?), saves)?;
     c.sync_later(None);
+    // Get Ruffle for a Flash game now, so you don't have to wait for it when you want to play.
+    let (me, game) = (c.inner().clone(), id.clone());
+    tauri::async_runtime::spawn(async move { if let Err(e) = me.ready_to_play(&game).await { let _ = me.app.emit("problem", e); } });
     Ok(id)
 }
 
@@ -1510,6 +1525,27 @@ async fn own_locate(c: St<'_>, id: String, path: String) -> R<()> {
     c.sync_later(Some(id)); // its saves may be waiting in the backup
     Ok(())
 }
+
+/// Moves the game into OpenClient's folder. Returns a remark if something is left to do.
+#[tauri::command]
+async fn own_move_in(c: St<'_>, id: String) -> R<Option<String>> { let r = c.own_move_in(&id).await; c.sync_later(Some(id)); r }
+/// And out of it again. Returns where it is now.
+#[tauri::command]
+async fn own_move_out(c: St<'_>, id: String, folder: String) -> R<String> { let r = c.own_move_out(&id, &PathBuf::from(folder)).await; c.sync_later(Some(id)); r }
+/// What belongs to a program that you're about to add, and can it be moved?
+#[tauri::command]
+fn own_look(path: String) -> Value {
+    let p = PathBuf::from(path);
+    let dir = own::whole_folder(&p);
+    json!({ "kind": own::kind_of(&p), "folder": dir, "broad": dir.as_ref().is_none_or(|d| own::too_broad(d)) })
+}
+
+#[tauri::command]
+async fn disc_open(c: St<'_>, name: String, path: String) -> R<Value> { c.disc_open(&name, &PathBuf::from(path)).await }
+#[tauri::command]
+async fn disc_run(c: St<'_>, name: String, program: String) -> R<()> { c.disc_run(&name, &program).await }
+#[tauri::command]
+async fn disc_close(c: St<'_>, name: String) -> R<()> { let c = c.inner().clone(); tokio::task::spawn_blocking(move || c.disc_close(&name)).await.map_err(|e| e.to_string())? }
 
 #[tauri::command]
 async fn program_info(c: St<'_>, id: String) -> R<Value> {
@@ -2423,7 +2459,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_state, battery, screen_keyboard, edit_box, own_layout, open_layout, steam_has, add_to_steam, set_check_on_start, set_key, preview_repo, search_sites, open_search, open_page, release_notes, open_project, add_repo, remove_repo, pick_module, unpick_module, check_updates,
-            install_box, update_all, rollback_box, uninstall_box, launch_box, resume_box, force_close, folders, open_folder, own_add, own_locate, program_info, program_folder, program_keep, program_save, program_get, choose_file, launch_options,
+            install_box, update_all, rollback_box, uninstall_box, launch_box, resume_box, force_close, folders, open_folder, own_add, own_locate, own_look, own_move_in, own_move_out, disc_open, disc_run, disc_close, program_info, program_folder, program_keep, program_save, program_get, choose_file, launch_options,
             art_choose, art_search, art_images, art_set, module_enable, module_rpc, get_ffmpeg, music, run_script,
             set_develop, before_look, before_scan, before_later, before_rules, before_move, before_settings, before_redo, before_reset, missing_home, missing_home_solve, move_home, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, cloud_want, cloud_game, cloud_games_folder, backup_set, backup_scan, backup_now, backup_forget_lost, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,
             play_sound, set_sound, remove_shortcut, collection_add, collection_place, collection_change, collection_cover, collection_remove, set_test_builds, set_in_steam, set_steam_layer, start_menu, set_start_menu, start_tiles, set_start11, restart_desktop, set_steam_names, set_discord, set_links, open_link, trust_box, module_delete, set_module_key, agree_own_games, app_check, app_update

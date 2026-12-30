@@ -36,6 +36,15 @@ pub fn runners() -> Vec<Runner> {
     v
 }
 
+/// The best one for a Windows program: Proton Experimental, or else the newest Proton, or else Wine.
+pub fn for_windows(all: Vec<Runner>) -> Option<String> {
+    let rank = |r: &Runner| {
+        let n: Vec<u64> = r.name.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse().ok()).collect();
+        (r.id != "wine", r.name.starts_with("Proton") && r.name.contains("Experimental"), r.name.starts_with("Proton "), n)
+    };
+    all.into_iter().filter(|r| r.id != "native").max_by_key(rank).map(|r| r.id)
+}
+
 pub fn steam_dirs() -> Vec<PathBuf> {
     let Some(h) = std::env::var_os("HOME").map(PathBuf::from) else { return vec![] };
     [".local/share/Steam", ".steam/steam", ".var/app/com.valvesoftware.Steam/.local/share/Steam"]
@@ -140,6 +149,9 @@ pub fn command(b: &AppBox, dir: &Path, extra_args: &[String]) -> R<Command> {
             c
         }
         "native" => {
+            if OS == "linux" && crate::own::kind_of(&exe) == "windows" && runners().len() == 1 {
+                return Err("This is a Windows program, and there is no Proton or Wine on this computer yet. In Steam's library, search for Proton Experimental and install it. Then try again.".into());
+            }
             if OS != "windows" && exe.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) {
                 return Err("This is a Windows program. Choose Proton or Wine in Settings > Runner.".into());
             }

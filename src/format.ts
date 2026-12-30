@@ -19,7 +19,7 @@ export function latestSave(s: { time: number; device: string | null }, now = Dat
 /** A name for a program, from its path. Many games just call theirs "game" or "start", so then the folder says more. */
 export function programName(path: string) {
   const parts = path.split(/[\\/]/).filter(Boolean);
-  const clean = (s: string) => s.replace(/\.(exe|bat|cmd|sh|app|appimage|x86_64|x86)$/i, "").replace(/[-_ ](v?\d+(\.\d+)+|x64|x86_64|win64|win32|linux|setup|portable)\b.*$/i, "").replace(/[_-]+/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").trim();
+  const clean = (s: string) => s.replace(/\.(exe|bat|cmd|sh|app|appimage|x86_64|x86|swf|iso|cue|img|bin|mdf)$/i, "").replace(/[-_ ](v?\d+(\.\d+)+|x64|x86_64|win64|win32|linux|setup|portable)\b.*$/i, "").replace(/[_-]+/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").trim();
   let name = "";
   for (let i = parts.length - 1; i >= Math.max(parts.length - 4, 0); i--) {
     name = clean(parts[i]);

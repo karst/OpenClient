@@ -101,8 +101,10 @@ impl Core {
             // Proton gives each Windows game its own pretend user folder.
             let user = dir.0.join("proton-prefix/pfx/drive_c/users/steamuser");
             if user.is_dir() {
+                // A save folder that you chose yourself has its own place in the backup, which Windows also uses. Never the same file twice.
+                let chosen = b.save_dirs.values().filter_map(|d| crate::own::saves_here(b, d, &at, &dir.0)).filter_map(|p| Some(glob(&format!("{}/**", p.strip_prefix(&user).ok()?.to_string_lossy())))).collect::<Vec<_>>();
                 let include = ["Documents/**", "Saved Games/**", "AppData/Roaming/**", "AppData/LocalLow/**"].map(glob).to_vec();
-                out.push(Folder { key: "proton".into(), root: user, include, exclude: vec![glob("AppData/Roaming/Microsoft/**"), glob("**/*.exe"), glob("**/*.dll")], only: None, items: vec![], by_hand: vec![], depth: 3 });
+                out.push(Folder { key: "proton".into(), root: user, include, exclude: [glob("AppData/Roaming/Microsoft/**"), glob("**/*.exe"), glob("**/*.dll")].into_iter().chain(chosen).collect(), only: None, items: vec![], by_hand: vec![], depth: 3 });
             }
         }
         // The app's own data folder, unless the manifest says exactly where to look.
@@ -120,10 +122,11 @@ impl Core {
         }
         for (name, per_os) in &b.save_dirs {
             // Without the program there's no {app} yet.
-            if let Some(root) = per_os.get(OS).filter(|p| b.installed.is_some() || !p.starts_with("{app}")).and_then(|p| rpc::expand(p, &at)).and_then(save_root) {
+            if let Some(root) = Some(per_os).filter(|p| b.installed.is_some() || !p.get(OS).is_some_and(|p| p.starts_with("{app}"))).and_then(|p| crate::own::saves_here(b, p, &at, &dir.0)).and_then(save_root) {
                 out.push(Folder { key: format!("own-{}", crate::repos::slug(name)), root, include: vec![], exclude: vec![], only: None, items: vec![], by_hand: vec![], depth: 1 });
             }
         }
+        out.extend(crate::flash::save_folders(b, &dir));
         out
     }
 
@@ -635,6 +638,7 @@ impl Core {
 
     /// Gets the newest saves just before you play. Doesn't hold you up for long if the backup is slow.
     pub async fn sync_before_play(self: &Arc<Self>, id: &str) {
+        if let Err(e) = self.ready_to_play(id).await { self.log(id, e); }
         if self.backup_folder().is_none() { return }
         let (me, box_id) = (self.clone(), id.to_string());
         let job = tauri::async_runtime::spawn(async move { me.sync(Some(&box_id)).await });
@@ -666,7 +670,7 @@ pub fn inspect(folder: &Path) -> R<Value> {
     let m = merge(&all);
     let apps: Vec<Value> = m.boxes.iter().filter(|(id, b)| b.app && (m.repos.contains_key(*id) || b.picked.value || (b.picked.time == 0 && (b.installed || !b.files.is_empty()))) && m.repos.iter().any(|(r, e)| e.value.present && (belongs(id, r)))).map(|(id, b)| {
         let files: Vec<&Entry> = b.files.values().map(|f| &f.value).filter(|f| f.sha.is_some()).collect();
-        json!({ "id": id, "name": b.name, "playtime": b.playtime.values().sum::<u64>(), "installed": b.installed, "own": crate::own::is_id(id), "program": b.programs.get(OS).filter(|c| !c.value.device.is_empty()).map(|c| c.value.size), "latest_save": b.show_save(|id| all.iter().find(|d| d.device.id == id).map(|d| d.device.name.clone())), "saves": files.len(), "size": files.iter().map(|f| f.size).sum::<u64>() })
+        json!({ "id": id, "name": b.name, "playtime": b.playtime.values().sum::<u64>(), "installed": b.installed, "own": crate::own::is_id(id), "program": crate::own::copy_for(&b.programs, OS).map(|(_, c)| c.value.size), "program_from": crate::own::copy_for(&b.programs, OS).map(|(from, c)| if c.value.kind.is_empty() { from.clone() } else { c.value.kind.clone() }), "latest_save": b.show_save(|id| all.iter().find(|d| d.device.id == id).map(|d| d.device.name.clone())), "saves": files.len(), "size": files.iter().map(|f| f.size).sum::<u64>() })
     }).collect();
     let devices: Vec<Value> = all.iter().map(|d| json!({ "name": d.device.name, "os": d.device.os, "time": d.saved_at })).collect();
     Ok(json!({ "found": !all.is_empty(), "apps": apps, "devices": devices, "repos": m.repos.values().filter(|r| r.value.present).count() }))

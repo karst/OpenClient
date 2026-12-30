@@ -48,6 +48,10 @@ export type Box = {
   starting: boolean;
   /** Only for a program that you added yourself (kind "own"): its full path. null = not here yet, or it's a copy from the backup. */
   program: string | null; keeps_program: number | null;
+  /** The game itself is in OpenClient's folder. `moved_in`: and it's the original, not a copy from the backup. */
+  inside: boolean; moved_in: boolean; /** Its saves are in OpenClient's folder too, like those of a Flash game. */ saves_inside: boolean; program_kind: "" | "windows" | "flash";
+  /** The copy of the whole program in the backup that works on this computer. It can come from another system. */
+  copy_here: { from: string; by: string; size: number; kind: string; mine: boolean } | null;
   /** system -> the copy of the whole program in the backup. No device = it's gone. */
   programs: Record<string, { time: number; value: { device: string; by: string; size: number } }>;
   /** Where it goes on the main page. null = nobody knows, so we ask. */
@@ -67,6 +71,8 @@ export const fullName = (r: Pick<Repo, "host" | "owner" | "name" | "git_ref">) =
 /** Did you add this program yourself, from this computer? */
 export const isOwn = (b: Box) => b.kind === "own";
 export type ProgramInfo = { keeps: boolean; backup: boolean; size?: number; files?: number; folder?: string; problem?: string; copy?: { by: string; mine: boolean; size: number; time: number; there: boolean } };
+/** An unpacked disc. `installed`: where an installer puts a game, if that's a special place. */
+export type Disc = { folder: string; installed: string | null; programs: { path: string; setup: boolean }[] };
 /** A site that didn't let OpenClient search. */
 export type SiteProblem = { site: string; text: string };
 /** A project found on a Git site. `repo` is the whole link. */
@@ -94,7 +100,7 @@ export type State = { boxes: Box[]; collections: Collection[]; repos: Repo[]; os
 type SyncStatus = { time: number; error?: string; up?: number; down?: number; conflicts?: string[]; waiting?: number; lost?: string[]; skipped?: string[]; ask?: Ask[] };
 export type Item = { id: string; title: string; size: number; files: number; on: boolean | null };
 export type Ask = { box: string; name: string; item: Item };
-export type Backup = { found: boolean; repos?: number; apps?: { id: string; name: string; playtime: number; installed: boolean; latest_save?: LatestSave; /** A program that isn't from a Git site. */ own: boolean; /** Size of the copy for this system, if there is one. */ program: number | null; saves: number; size: number }[]; devices?: { name: string; os: string; time: number }[];
+export type Backup = { found: boolean; repos?: number; apps?: { id: string; name: string; playtime: number; installed: boolean; latest_save?: LatestSave; /** A program that isn't from a Git site. */ own: boolean; /** Size of the copy that works here, if there is one. */ program: number | null; program_from?: string | null; saves: number; size: number }[]; devices?: { name: string; os: string; time: number }[];
   /** Your own games in the backup, and per app what has to happen before they can come here. */
   games?: { box: string; path: string; size: number }[]; needs?: Record<string, { need: "" | "app" | "module" | "folder"; here: string[] }> };
 export type Preview =
@@ -138,6 +144,14 @@ export const api = {
   openSearch: (site: string, query: string) => invoke<void>("open_search", { site, query }),
   ownAdd: (path: string, name: string, shelf: ShelfId, saves: string | null) => invoke<string>("own_add", { path, name, shelf, saves }),
   ownLocate: (id: string, path: string) => invoke<void>("own_locate", { id, path }),
+  /** What belongs to a program? `broad`: its folder also holds other things. */
+  ownLook: (path: string) => invoke<{ kind: Box["program_kind"]; folder: string | null; broad: boolean }>("own_look", { path }),
+  /** Returns a remark if something is left for you to do. */
+  ownMoveIn: (id: string) => invoke<string | null>("own_move_in", { id }),
+  ownMoveOut: (id: string, folder: string) => invoke<string>("own_move_out", { id, folder }),
+  discOpen: (name: string, path: string) => invoke<Disc>("disc_open", { name, path }),
+  discRun: (name: string, program: string) => invoke<void>("disc_run", { name, program }),
+  discClose: (name: string) => invoke<void>("disc_close", { name }),
   programInfo: (id: string) => invoke<ProgramInfo>("program_info", { id }),
   folders: (id: string) => invoke<{ title: string; hint: string; path: string }[]>("folders", { id }),
   /** null = a folder of OpenClient itself. */
@@ -152,7 +166,8 @@ export const api = {
   add: (input: string, asset?: string, name?: string, shelf?: ShelfId) => invoke<void>("add_repo", { input, asset, name, shelf }),
   pickModule: (repo: string, id: string) => invoke<void>("pick_module", { repo, id }),
   unpickModule: (id: string) => invoke<void>("unpick_module", { id }),
-  removeRepo: (id: string) => invoke<void>("remove_repo", { id }),
+  /** `deleteGame`: also if the game itself is in OpenClient's folder. */
+  removeRepo: (id: string, deleteGame = false) => invoke<void>("remove_repo", { id, deleteGame }),
   check: (repo?: string) => invoke<string[]>("check_updates", { repo }),
   updateAll: () => invoke<string[]>("update_all"),
   install: (id: string, library?: string) => invoke<void>("install_box", { id, library }),

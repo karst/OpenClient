@@ -154,8 +154,16 @@ impl Core {
 
     /// Gives an app its own layout. Adds it to Steam if it isn't there yet.
     pub async fn own_layout(&self, id: &str, on: bool) -> R<()> {
+        if on { self.hand_to_steam(id).await?; }
+        self.db.edit(id, |b| b.own_layout = on)?;
+        self.changed();
+        Ok(())
+    }
+
+    /// Asks the Steam that's open to add this one. Only on Linux, see `by_file` for Windows.
+    pub async fn hand_to_steam(&self, id: &str) -> R<()> {
         let b = self.db.get(id)?;
-        if on && self.steam_entry(&b).is_none() {
+        if self.steam_entry(&b).is_none() {
             if entries().is_empty() && find::steam_folders().iter().all(|s| !s.is_dir()) { return Err("Steam isn't on this computer.".into()) }
             if by_file() { return Err("Add it to Steam first.".into()) }
             if OS != "linux" { return Err("This doesn't work on a Mac yet.".into()) }
@@ -168,8 +176,6 @@ impl Core {
             }
             if !there { return Err(format!("Steam didn't add {0}. In Desktop Mode, choose Games > Add a Non-Steam Game in Steam, add something with the name \"{0}\", and turn this on again.", b.name)) }
         }
-        self.db.edit(id, |b| b.own_layout = on)?;
-        self.changed();
         Ok(())
     }
 

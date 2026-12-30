@@ -62,7 +62,13 @@ Play time is kept per computer and then added up. That way, syncing twice never 
 
 A program that you added yourself is a box like any other, of kind `own`. Its `installed.executable` is the full path on this computer, and that path never goes in the backup. The list of repos in the backup has it as `local:<name>`, so the same name is the same app on all your computers. (`own.rs`)
 
-The switch for the whole program makes one zip per system, in `programs/<app>/`. It only goes one way: the computer where you switched it on writes it, the others can only download it. (`programs.rs`)
+The switch for the whole program makes one zip per system, in `programs/<app>/`. It only goes one way: the computer where you switched it on writes it, the others can only download it. (`programs.rs`) The zip says what kind of program it is, so Linux can also use one from Windows. (`copy_for` in `own.rs`)
+
+A save folder is remembered like `{documents}/My Game`. On Linux, a Windows game looks for that in the pretend Windows of Proton, so OpenClient puts the save there. (`saves_here` in `own.rs`)
+
+Moving a game into OpenClient's folder is one rename on the same drive. To another drive it's a copy, then every file is compared, and only then the original goes. (`moving.rs`)
+
+Flash games start through Ruffle, but the game stays the app that's running. (`flash.rs`) Disc images are read by OpenClient itself, block by block. (`disc.rs`)
 
 ### Picking modules
 

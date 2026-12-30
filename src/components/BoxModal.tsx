@@ -9,7 +9,7 @@ import { latestSave, playtime, when } from "../format";
 import { play } from "../sound";
 import { AppearanceTab } from "./Appearance";
 import { FoldersTab, InstallWhere } from "./Folders";
-import { copyOf, locate } from "./OwnApp";
+import { locate } from "./OwnApp";
 import { SettingsTab } from "./SettingsTab";
 import { AddToSteam } from "./AddToSteam";
 import { Bar, Btn, Confirm, Pad } from "./ui";
@@ -82,7 +82,7 @@ export function BoxModal({ box, start, onClose }: { box: Box; start: string; onC
     if (await attempt(api.openLayout(box.id).then(() => true))) toast(`Opening ${box.name} in Steam. Nothing to see? In Steam's library, open ${box.name} and press the controller icon.`);
     setAsking(false);
   };
-  const mine = isOwn(box), copy = mine && copyOf(box, data!.os), plays = !!box.source || !!box.shortcut || mine;
+  const mine = isOwn(box), copy = mine && box.copy_here, plays = !!box.source || !!box.shortcut || mine;
   const install = () => (data!.libraries.length > 1 ? setWhere(true) : attempt(api.install(box.id)));
   const primary: { label: string; kind: "main" | "play" | ""; run?: () => void } =
     box.busy ? { label: p?.stage ? `${p.stage}${p.stage === "Downloading" ? ` ${pct}%` : "..."}` : "Working...", kind: "" }

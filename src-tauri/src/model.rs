@@ -239,6 +239,8 @@ pub struct AppBox {
     pub shortcut: Option<Shortcut>,
     /// Only for your own programs, on this computer: the folder of the whole program, if you chose another one than usual.
     pub program_dir: Option<String>,
+    /// Only for your own programs, on this computer: you moved the original into OpenClient's folder, so it may be the only one. See moving.rs.
+    pub moved_in: bool,
     /// This computer keeps a copy of the whole program in the backup, since this moment. See programs.rs.
     pub keeps_program: Option<i64>,
     /// system -> the copy in the backup
@@ -258,6 +260,8 @@ pub struct ProgramCopy {
     pub sha: String,
     /// Changes when the program itself changes.
     pub print: String,
+    /// What it needs to start: "windows", "flash", or "" for the system it was made on. See `kind_of` in own.rs.
+    pub kind: String,
 }
 
 /// A file that a module downloaded. It can be downloaded again, so backups skip it.

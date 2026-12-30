@@ -15,9 +15,10 @@ use tauri::Emitter;
 const NOTE: &str = "openclient.json";
 const MOST: usize = 200_000;
 
-struct Piece { rel: String, size: u64, time: i64 }
+#[derive(PartialEq)]
+pub struct Piece { pub rel: String, pub size: u64, pub time: i64 }
 #[derive(Default)]
-struct Found { files: Vec<Piece>, links: BTreeMap<String, String>, size: u64 }
+pub struct Found { pub files: Vec<Piece>, pub links: BTreeMap<String, String>, pub size: u64 }
 
 /// Everything a zip can't remember by itself.
 #[derive(Default, Serialize, Deserialize)]
@@ -32,7 +33,7 @@ struct Note {
 }
 
 /// All files of a program. `only`: just this file or folder.
-fn scan(root: &Path, only: Option<&str>) -> R<Found> {
+pub fn scan(root: &Path, only: Option<&str>) -> R<Found> {
     fn walk(root: &Path, p: &Path, out: &mut Found) -> R<()> {
         let bad = |e: std::io::Error| format!("Can't read {}: {e}", p.display());
         let m = fs::symlink_metadata(p).map_err(bad)?;
@@ -138,10 +139,17 @@ fn unpack(from: &Path, to: &Path, step: &dyn Fn(u64, u64)) -> R<String> {
     Ok(note.program)
 }
 
-fn cloud_path(id: &str) -> String { format!("programs/{id}/{OS}.zip") }
+/// `from`: the system that made the copy.
+fn cloud_path(id: &str, from: &str) -> String { format!("programs/{id}/{from}.zip") }
 
 impl Core {
-    fn program_parts(&self, b: &AppBox) -> R<(PathBuf, Option<String>, String)> {
+    pub fn program_parts(&self, b: &AppBox) -> R<(PathBuf, Option<String>, String)> {
+        // Moved into OpenClient's folder: then everything in there belongs to it.
+        if let (true, Some(rel)) = (b.moved_in, b.installed.as_ref().and_then(|i| i.executable.clone())) {
+            let root = self.dir(&b.id).current();
+            if !root.join(&rel).exists() { return Err(format!("{} isn't in {} anymore.", b.name, root.display())) }
+            return Ok((root, None, rel))
+        }
         let p = b.own_program().ok_or("This only works for a program that you added from this computer.")?;
         Core::own_there(b)?;
         let (root, only) = b.own_parts().ok_or("Strange path.")?;
@@ -151,25 +159,30 @@ impl Core {
     }
 
     /// Is the copy really there, and whole?
-    fn program_saved(&self, id: &str, c: &ProgramCopy) -> bool {
-        if self.on_drive() { return self.drive.index().get(&cloud_path(id)).is_some_and(|e| e.size == c.size) }
-        self.backup_folder().is_some_and(|f| fs::metadata(Store::at(&f).0.join(cloud_path(id))).is_ok_and(|m| m.len() == c.size))
+    pub fn program_saved(&self, id: &str, from: &str, c: &ProgramCopy) -> bool {
+        if self.on_drive() { return self.drive.index().get(&cloud_path(id, from)).is_some_and(|e| e.size == c.size) }
+        self.backup_folder().is_some_and(|f| fs::metadata(Store::at(&f).0.join(cloud_path(id, from))).is_ok_and(|m| m.len() == c.size))
     }
 
     pub fn program_info(&self, b: &AppBox) -> Value {
-        let copy = b.programs.get(OS).filter(|c| !c.value.device.is_empty());
+        let copy = crate::own::copy_for(&b.programs, OS);
         let (mut v, found) = (json!({ "keeps": b.keeps_program.is_some(), "backup": self.backup_folder().is_some() && !b.no_backup }), self.program_parts(b).and_then(|(root, only, _)| Ok((scan(&root, only.as_deref())?, only.map_or(root.clone(), |o| root.join(o))))));
         match found { Ok((f, at)) => { v["size"] = json!(f.size); v["files"] = json!(f.files.len()); v["folder"] = json!(at); } Err(e) => v["problem"] = json!(e) }
-        if let Some(c) = copy { v["copy"] = json!({ "by": c.value.by, "mine": c.value.device == self.device, "size": c.value.size, "time": c.time, "there": self.program_saved(&b.id, &c.value) }); }
+        if let Some((from, c)) = copy { v["copy"] = json!({ "by": c.value.by, "mine": c.value.device == self.device, "size": c.value.size, "time": c.time, "there": self.program_saved(&b.id, from, &c.value) }); }
         v
     }
 
     /// For a program like Game/bin/game.exe: which folder is the whole game?
     pub fn program_folder(&self, id: &str, dir: &Path) -> R<()> {
-        let p = self.db.get(id)?.own_program().ok_or("This only works for a program that you added from this computer.")?;
+        let before = self.db.get(id)?;
+        let p = before.own_program().ok_or("This only works for a program that you added from this computer.")?;
         if !p.starts_with(dir) { return Err("The program isn't in that folder.".into()) }
         if crate::own::too_broad(dir) { return Err(format!("{} also holds other things. Choose the folder of just this program.", dir.display())) }
-        self.db.edit(id, |b| b.program_dir = Some(dir.to_string_lossy().into_owned()))?;
+        self.db.edit(id, |b| {
+            b.program_dir = Some(dir.to_string_lossy().into_owned());
+            // "{app}/saves" was seen from the old folder.
+            if let (Some(old), Some(new)) = (before.own_folder(), b.own_folder()) { crate::own::rebase(b, &old, &new); }
+        })?;
         self.changed();
         Ok(())
     }
@@ -195,8 +208,8 @@ impl Core {
         // Another computer made a newer one? Then that one isn't ours to remove.
         let theirs = b.programs.get(OS).is_some_and(|c| c.time > since && !c.value.device.is_empty() && c.value.device != self.device);
         if !theirs {
-            if self.on_drive() { self.drive.trash(&cloud_path(&b.id)).await?; } else if let Some(f) = self.backup_folder() {
-                let p = Store::at(&f).0.join(cloud_path(&b.id));
+            if self.on_drive() { self.drive.trash(&cloud_path(&b.id, OS)).await?; } else if let Some(f) = self.backup_folder() {
+                let p = Store::at(&f).0.join(cloud_path(&b.id, OS));
                 if p.is_file() { fs::remove_file(&p).map_err(|e| format!("Can't remove the copy: {e}"))?; }
             }
         }
@@ -226,7 +239,7 @@ impl Core {
                 let store = Store::at(&folder);
                 let cloud = me.on_drive();
                 if !cloud { store.prepare()?; }
-                let to = store.0.join(cloud_path(&id));
+                let to = store.0.join(cloud_path(&id, OS));
                 // Never looks like a finished copy, also not to your cloud app.
                 let half = if cloud { me.data.join("downloads").join(format!("{id}.program.tmp")) } else { to.with_extension("openclient-tmp") };
                 fs::create_dir_all(half.parent().ok_or("Strange path.")?).map_err(|e| e.to_string())?;
@@ -237,9 +250,9 @@ impl Core {
                     let (sha, size) = (installer::sha256_file(&half)?, fs::metadata(&half).map_err(|e| e.to_string())?.len());
                     // Switched off or removed while we were busy? Then don't put it there after all.
                     if me.db.get(&id)?.keeps_program.is_none() { return Ok(()) }
-                    if cloud { tauri::async_runtime::block_on(me.drive.upload(&cloud_path(&id), &half, &step))?; }
+                    if cloud { tauri::async_runtime::block_on(me.drive.upload(&cloud_path(&id, OS), &half, &step))?; }
                     else { fs::rename(&half, &to).map_err(|e| format!("Can't make the copy: {e}"))?; }
-                    let value = ProgramCopy { device: me.device.clone(), by: crate::sync::device_name(), size, sha, print: print.clone() };
+                    let value = ProgramCopy { device: me.device.clone(), by: crate::sync::device_name(), size, sha, print: print.clone(), kind: crate::own::kind_of(Path::new(&program)).into() };
                     me.db.edit(&id, |b| { let t = b.programs.get(OS).map_or(0, |c| c.time + 1); b.programs.insert(OS.into(), Timed { time: now().max(t), value }); })
                 })();
                 let _ = fs::remove_file(&half);
@@ -268,7 +281,7 @@ impl Core {
             let Ok((root, only, program)) = self.program_parts(&b) else { continue };
             let Ok(found) = scan(&root, only.as_deref()) else { continue };
             let print = print_of(&found, &program);
-            if copy.is_some_and(|c| c.value.print == print && self.program_saved(&b.id, &c.value)) || self.db.setting(&format!("program_failed:{}", b.id)).as_ref() == Some(&print) { continue }
+            if copy.is_some_and(|c| c.value.print == print && self.program_saved(&b.id, OS, &c.value)) || self.db.setting(&format!("program_failed:{}", b.id)).as_ref() == Some(&print) { continue }
             let _ = self.program_save(&b.id, true);
         }
     }
@@ -279,10 +292,13 @@ impl Core {
             let _busy = self.claim(id)?;
             let b = self.db.get(id)?;
             if !b.is_own() || b.installed.is_some() { return Err(format!("You already have {} here.", b.name)) }
-            let c = b.programs.get(OS).map(|c| c.value.clone()).filter(|c| !c.device.is_empty()).ok_or_else(|| format!("There is no copy of {} for this system in your backup.", b.name))?;
+            let (from_os, c) = crate::own::copy_for(&b.programs, OS).map(|(from, c)| (from.clone(), c.value.clone())).ok_or_else(|| format!("There is no copy of {} for this system in your backup.", b.name))?;
+            // This computer made that copy itself? Then it goes on keeping it, see own_free in moving.rs.
+            let ours = b.keeps_program.is_some() && c.device == self.device && from_os == OS;
             let folder = self.backup_folder().ok_or("Choose a place for your backup first, in the settings under Backup.")?;
-            if !self.program_saved(id, &c) { return Err(format!("The copy of {} isn't completely in your backup yet. Try again later.", b.name)) }
-            let lib = library.unwrap_or_else(|| self.default_library());
+            if !self.program_saved(id, &from_os, &c) { return Err(format!("The copy of {} isn't completely in your backup yet. Try again later.", b.name)) }
+            // Saves may be waiting in the folder that it already has. Then it stays there.
+            let lib = library.filter(|_| !self.dir(id).0.exists()).or_else(|| self.dir(id).0.exists().then(|| b.library.clone().unwrap_or_else(|| crate::library::MAIN.into()))).unwrap_or_else(|| self.default_library());
             crate::library::writable(&self.library_path(Some(&lib)))?;
             self.db.edit(id, |b| b.library = Some(lib))?;
             let (me, dir, name) = (self.clone(), self.dir(id), b.name.clone());
@@ -293,10 +309,10 @@ impl Core {
                 let (staging, half) = (dir.0.join("staging"), me.data.join("downloads").join(format!("{own}.program.zip")));
                 let r = (|| {
                     let from = if me.on_drive() {
-                        let e = me.drive.index().get(&cloud_path(&own)).cloned().ok_or("The copy isn't in your Google Drive anymore.")?;
+                        let e = me.drive.index().get(&cloud_path(&own, &from_os)).cloned().ok_or("The copy isn't in your Google Drive anymore.")?;
                         tauri::async_runtime::block_on(me.drive.download(&e, &half, &step))?;
                         half.clone()
-                    } else { Store::at(&folder).0.join(cloud_path(&own)) };
+                    } else { Store::at(&folder).0.join(cloud_path(&own, &from_os)) };
                     if installer::sha256_file(&from)? != c.sha { return Err("The copy in your backup is damaged or not complete yet.".to_string()) }
                     let _ = fs::remove_dir_all(&staging);
                     fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
@@ -312,8 +328,11 @@ impl Core {
             self.db.edit(id, |b| {
                 crate::own::fit_runner(b, Path::new(&program));
                 b.installed = Some(Installed { version: String::new(), asset: String::new(), sha256: String::new(), verified: false, executable: Some(program), develop: false });
-                b.trusted = false; // it comes from somewhere else, so ask once before it runs
+                b.moved_in = ours;
+                b.trusted = ours; // from somewhere else? Then ask once before it runs
             })?;
+            // The saves in this copy can be older than the ones we last saw here. Forget those, or an old save looks like a new change.
+            self.db.set_setting(&format!("saves:{id}"), "")?;
         }
         self.changed();
         self.sync(Some(id)).await.map(|_| ())

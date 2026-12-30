@@ -75,7 +75,7 @@ function Saves({ box }: { box: Box }) {
       <Row title="Back up saves" hint={data!.backup.folder ? "You choose what. New things are added by themselves, and large ones ask first" : "Starts once you choose a backup folder in the Gear menu"}>{!box.no_backup && <Btn onClick={() => setChoose(true)}>Choose what</Btn>}<Toggle label="Back up saves" on={!box.no_backup} onChange={(on) => attempt(api.edit(box.id, { no_backup: !on }))} /></Row>
       {!box.no_backup && (
         <Row title="Save folders" hint={box.save_folders.length || !isOwn(box) ? [...new Set(box.save_folders)].map((f) => <span key={f} className="block break-all">{f}</span>) : "None yet. Add the folder where it keeps its saves, or they won't be backed up"}>
-          {own.map(([name, where]) => <Btn key={name} onClick={() => remove(name)} title={where[os]}>Remove {name}{where[os] ? "" : " (not set on this computer)"}</Btn>)}
+          {own.map(([name, where]) => <Btn key={name} onClick={() => remove(name)} title={where[os]}>Remove {name}{where[os] || (os === "linux" && where.windows && box.program_kind === "windows") ? "" : " (not set on this computer)"}</Btn>)}
           <Btn onClick={add}>Add a folder</Btn>
         </Row>
       )}
@@ -149,7 +149,7 @@ export function SettingsTab({ box }: { box: Box }) {
     <SteamRow box={box} />
     <Layout box={box} />
   </>;
-  if (isOwn(box)) return <>{shelf}<OwnProgram box={box} />{runner}<Saves box={box} /><WholeProgram box={box} />{start}<Row title="Remove" hint="Takes it off your main page. A program that you added stays on your computer"><Btn disabled={box.running || box.busy} onClick={() => setAsk("remove")}>Remove</Btn></Row>{ask === "remove" && <RemoveRepo id={box.repo_id} title={box.name} mode="local" onClose={() => setAsk(null)} />}</>;
+  if (isOwn(box)) return <>{shelf}<OwnProgram box={box} />{runner}<Saves box={box} /><WholeProgram box={box} />{start}<Row title="Remove" hint={box.inside ? "Takes it off your main page. The game is in OpenClient's folder, so it asks what to do with it" : "Takes it off your main page. A program that you added stays on your computer"}><Btn disabled={box.running || box.busy} onClick={() => setAsk("remove")}>Remove</Btn></Row>{ask === "remove" && <RemoveRepo id={box.repo_id} title={box.name} mode="local" onClose={() => setAsk(null)} />}</>;
   if (!box.source) return <p className="text-dim">This box has nothing to install, so there is nothing to set up here.</p>;
   return (
     <>

@@ -154,9 +154,9 @@ export function RepoDrawer({ onClose, start }: { onClose: () => void; start: Gea
         {tab !== "repos" && <div className="pt-5">{tab === "modules" ? <ModulesTab data={data} /> : tab === "storage" ? <StorageTab data={data} /> : tab === "backup" ? <BackupTab data={data} /> : tab === "sound" ? <SoundTab data={data} /> : tab === "start" ? <StartMenuTab found={data.steam.found} /> : tab === "changelog" ? <ChangelogTab data={data} /> : <AppTab data={data} />}</div>}
         {tab === "repos" && <>
         <Section title="Add from a Git site"><AddRepo browse={setBrowse} /><Btn className="mt-3" onClick={() => setBrowse("")}>Search for apps and games</Btn></Section>
-        <Section title="Your own apps">
+        <Section title="Your own games and apps">
           <AddOwn data={data} />
-          {own.map((r) => <Row key={r.id} title={r.title} hint={<span className="break-all">{data.boxes.find((b) => b.id === r.id)?.program ?? (data.boxes.find((b) => b.id === r.id)?.installed ? "A copy from your backup" : "Not on this computer yet")}</span>}><Btn onClick={() => setRemove(r)}>Remove</Btn></Row>)}
+          {own.map((r) => <Row key={r.id} title={r.title} hint={<span className="break-all">{data.boxes.find((b) => b.id === r.id)?.program ?? (data.boxes.find((b) => b.id === r.id)?.installed ? (data.boxes.find((b) => b.id === r.id)!.moved_in ? "In OpenClient's folder" : "A copy from your backup") : "Not on this computer yet")}</span>}><Btn onClick={() => setRemove(r)}>Remove</Btn></Row>)}
         </Section>
 
         <Section title="Updates">
