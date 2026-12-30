@@ -282,7 +282,10 @@ pub struct SecretDef { pub title: String, pub header: String, pub hosts: Vec<Str
 /// A tile on the main page for something inside another app, like one Minecraft instance.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Shortcut { pub parent: String, /** What the module itself calls it. */ pub key: String, pub title: String, pub subtitle: String, pub args: Vec<String>,
+pub struct Shortcut { pub parent: String, /** What the module itself calls it. */ pub key: String, pub title: String, pub subtitle: String,
+    /** The series it belongs to, see collections.rs. Keep it in front of `args`: then `Timed::merge` prefers it over the same tile from an older OpenClient. */
+    #[serde(skip_serializing_if = "String::is_empty")] pub collection: String,
+    pub args: Vec<String>,
     /** What to look for on SteamGridDB. Empty = the same as the app itself. */ pub artwork: String }
 
 /// The "data" part of openclient-repo.json. {data} is the app's own data folder.

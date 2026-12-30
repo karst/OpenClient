@@ -148,6 +148,7 @@ When you change something that people notice, add a line under today's date. If 
 | `src-tauri/src/runner.rs` | Starting programs, Wine and Proton |
 | `src-tauri/src/library.rs` | Storage locations, and moving apps |
 | `src-tauri/src/shortcuts.rs` | Tiles that modules add |
+| `src-tauri/src/collections.rs` | Which games share one cover on the main page. `src/state/shelves.ts` draws them |
 | `src-tauri/src/shelves.rs` | Which shelf something goes on |
 | `src-tauri/src/twins.rs` | Merges two boxes of the same app |
 | `src-tauri/src/sync.rs` | Comparing and merging backups |

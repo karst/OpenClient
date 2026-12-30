@@ -52,7 +52,11 @@ export type Box = {
   programs: Record<string, { time: number; value: { device: string; by: string; size: number } }>;
   /** Where it goes on the main page. null = nobody knows, so we ask. */
   on_shelf: ShelfId | null;
+  /** The id of the collection it's in. */
+  collection: string | null;
 };
+/** One cover for several games, see src-tauri/src/collections.rs. `auto`: a module made it, and nobody changed it yet. `cover` null = made of the covers in it. */
+export type Collection = { id: string; name: string; shelf: ShelfId | null; cover: string | null; order: string[]; auto: boolean };
 /** Where an app is downloaded from, in plain words. */
 export const origin = (b: Box) => b.feed ? b.feed.hosts[0] : b.source ? place(b.source) : "this computer";
 /** "owner/repo" is on GitHub, other sites have a whole link: "https://codeberg.org/owner/repo". */
@@ -72,7 +76,7 @@ export type Repo = { id: string; /** null = GitHub */ host: string | null; owner
 export type Suggested = { repo: string; name: string; author: string; about: string; here: boolean };
 /** One line in the module browser. `id` is the box that it becomes. */
 export type Offered = { id: string; name: string; author: string; about: string; module: boolean; here: boolean };
-export type State = { boxes: Box[]; repos: Repo[]; os: string; keys: { sgdb: boolean; github: boolean }; checkOnStart: boolean; /** Show what you play in Discord. */ discord: boolean; /** Open links with a browser from a module, if there is one. */ links: boolean; lastCheck: number | null;
+export type State = { boxes: Box[]; collections: Collection[]; repos: Repo[]; os: string; keys: { sgdb: boolean; github: boolean }; checkOnStart: boolean; /** Show what you play in Discord. */ discord: boolean; /** Open links with a browser from a module, if there is one. */ links: boolean; lastCheck: number | null;
   syncing: SyncStep; backupLimit: number; backupKeys: boolean; containedChoice: boolean;
   /** Can OpenClient bring an open game back to the front on this system? */
   canResume: boolean; oldRules: { same: "ask" | "newest" | "mine"; folder: "ask" | "bin" | "delete" | "leave" };
@@ -196,6 +200,13 @@ export const api = {
   agreeOwnGames: () => invoke<void>("agree_own_games"),
   trust: (id: string) => invoke<void>("trust_box", { id }),
   removeShortcut: (id: string) => invoke<void>("remove_shortcut", { id }),
+  /** Finds or makes the collection with this name. Gives its id. */
+  collectionAdd: (name: string, games: string[]) => invoke<string>("collection_add", { name, games }),
+  /** null = loose on the shelf. */
+  collectionPlace: (games: string[], to: string | null) => invoke<void>("collection_place", { games, to }),
+  collectionChange: (id: string, patch: { name?: string; shelf?: ShelfId; order?: string[] }) => invoke<void>("collection_change", { id, patch }),
+  collectionCover: (id: string, from: { url?: string; path?: string }) => invoke<void>("collection_cover", { id, ...from }),
+  collectionRemove: (id: string) => invoke<void>("collection_remove", { id }),
   setTestBuilds: (on: boolean) => invoke<void>("set_test_builds", { on }),
   /** In your normal browser. */
   openLink: (url: string) => invoke<void>("open_link", { url }),

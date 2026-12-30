@@ -127,6 +127,7 @@ pub struct DeviceFile {
     pub saved_at: i64,
     pub repos: BTreeMap<String, Timed<RepoEntry>>,
     pub boxes: BTreeMap<String, BoxEntry>,
+    pub collections: crate::collections::Collections,
     /// API keys, only if you switched that on for this computer. `merge` leaves them out on purpose,
     /// so other computers never pass them on, and they're gone from the backup once you switch it off.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -138,6 +139,7 @@ pub fn merge(files: &[DeviceFile]) -> DeviceFile {
     let mut out = DeviceFile::default();
     for f in files {
         merge_map(&mut out.repos, &f.repos);
+        out.collections.merge(&f.collections);
         for (id, b) in &f.boxes {
             let o = out.boxes.entry(id.clone()).or_default();
             if o.name.is_empty() { o.name = b.name.clone(); }
@@ -316,7 +318,8 @@ impl Store {
     pub fn clean(&self, all: &[DeviceFile]) {
         let used: HashSet<&str> = all.iter().flat_map(|d| d.boxes.values())
             .flat_map(|b| b.files.values().filter_map(|f| f.value.sha.as_deref())
-                .chain(b.shared.value.art.values().filter_map(|a| a.strip_prefix("file:")?.split('.').next()))).collect();
+                .chain(b.shared.value.art.values().filter_map(|a| a.strip_prefix("file:")?.split('.').next())))
+            .chain(all.iter().flat_map(|d| d.collections.all.values()).filter_map(|c| c.value.cover.strip_prefix("file:"))).collect();
         if let Some(d) = &self.1 { return d.clean(&used, now() - KEEP_UNUSED.as_secs() as i64) }
         for d in fs::read_dir(self.0.join("files")).into_iter().flatten().flatten() {
             for f in fs::read_dir(d.path()).into_iter().flatten().flatten() {

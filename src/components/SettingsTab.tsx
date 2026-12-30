@@ -7,6 +7,7 @@ import { OldApp, OldSettings } from "./OldApp";
 import { pickFolder } from "./Folders";
 import { OwnProgram, WholeProgram } from "./OwnApp";
 import { RemoveRepo } from "./RemoveRepo";
+import { PickCollection } from "./Collection";
 import { PickShelf } from "./Shelf";
 import { Btn, Choice, Confirm, Dialog, fileName, Row, size, TextField, Toggle } from "./ui";
 
@@ -123,7 +124,7 @@ export function SettingsTab({ box }: { box: Box }) {
     if (lines.some((l) => l.indexOf("=") < 1)) return toast("Environment variables look like NAME=value, one per line.", true);
     save({ env: Object.fromEntries(lines.map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)])) });
   };
-  const shelf = <Row title="Shelf" hint="Where it stands on your main page"><PickShelf value={box.on_shelf} onPick={(shelf) => attempt(api.edit(box.id, { shelf }))} /></Row>;
+  const shelf = <><Row title="Shelf" hint="Where it stands on your main page"><PickShelf value={box.on_shelf} onPick={(shelf) => attempt(api.edit(box.id, { shelf }))} /></Row><PickCollection box={box} /></>;
   const friends = <Row title="Show friends that you play this" hint="In Discord. And in Steam, if Steam only starts it to show the name. When you play from Steam itself, Steam always shows something"><Toggle label="Show friends that you play this" on={!box.hide_playing} onChange={(on) => attempt(api.edit(box.id, { hide_playing: !on }))} /></Row>;
   if (box.shortcut) return <>
     {shelf}

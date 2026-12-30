@@ -71,6 +71,7 @@ impl Core {
             if let Err(e) = fs::rename(&from, &to) { self.db.delete_repo(&repo.id)?; return Err(format!("Can't keep {}: {e}. Is it still running?", m.name)) }
         }
         self.copy_art(m, &own)?;
+        self.collection_follows(&m.id, &own.id);
         self.log_repo(&repo, true);
         Ok(())
     }
@@ -129,6 +130,7 @@ impl Core {
         let old_art = self.art_dir(&own.id);
         self.copy_art(own, m)?;
         self.db.edit(&m.id, |b| take_over(own, b))?;
+        self.collection_follows(&own.id, &m.id);
         if let Some(r) = self.db.repos()?.iter().find(|r| r.id == own.repo_id) { self.log_repo(r, false); }
         self.db.delete_repo(&own.repo_id)?;
         let _ = fs::remove_dir_all(old_art);

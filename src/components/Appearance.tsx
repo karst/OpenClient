@@ -8,8 +8,9 @@ import { WhichOne } from "./WhichOne";
 const KINDS: [ArtKind, string, string][] = [["grid", "Cover", "aspect-[2/3]"], ["hero", "Banner", "aspect-[3/1]"], ["logo", "Logo", "aspect-[2/1]"], ["icon", "Icon", "aspect-square"]];
 const TINTS = [null, "#1f4e79", "#5b2a86", "#7a1f3d", "#8a4b12", "#1f6b45", "#3a4654"];
 
-function Picker({ box, kind, onClose }: { box: Box; kind: ArtKind; onClose: () => void }) {
-  const [query, setQuery] = useState(box.sgdb_name), [games, setGames] = useState<Game[]>([]), [game, setGame] = useState<number | null>(box.sgdb_id);
+/** Pictures from SteamGridDB. `game`: the one it is there, if we know. `onPick` gives false if it failed. */
+export function Picker({ name, game: known, kind, onPick, onClose }: { name: string; game: number | null; kind: ArtKind; onPick: (url: string, game: number) => Promise<boolean | undefined>; onClose: () => void }) {
+  const [query, setQuery] = useState(name), [games, setGames] = useState<Game[]>([]), [game, setGame] = useState<number | null>(known);
   const [images, setImages] = useState<Image[] | null>(null);
   const search = async () => { const g = await attempt(api.artSearch(query)); if (g) { setGames(g); if (g[0]) setGame(g[0].id); else setImages([]); } };
   useEffect(() => { if (game === null) search(); }, []);
@@ -32,7 +33,7 @@ function Picker({ box, kind, onClose }: { box: Box; kind: ArtKind; onClose: () =
       <div className={`grid gap-4 p-1 ${kind === "hero" ? "grid-cols-2" : "grid-cols-3 md:grid-cols-5"}`}>
         {images?.slice(0, 40).map((i) => (
           <button key={i.id} data-f type="button" aria-label={`${title} ${i.id}`} className={`${shape} overflow-hidden rounded bg-raised`}
-            onClick={async () => { if ((await attempt(api.artSet(box.id, kind, { url: i.url, game: game! }).then(() => true)))) onClose(); }}>
+            onClick={async () => { if (await onPick(i.url, game!)) onClose(); }}>
             <img src={i.thumb} alt="" loading="lazy" className={`size-full ${kind === "grid" || kind === "hero" ? "object-cover" : "object-contain"}`} />
           </button>
         ))}
@@ -76,7 +77,7 @@ export function AppearanceTab({ box }: { box: Box }) {
       <Row title="Card corners">{[[0, "Square"], [6, "Soft"], [18, "Round"]].map(([r, n]) => <Btn key={n} className={a.radius === r ? "text-accent" : ""} onClick={() => save({ radius: r as number })}>{n}</Btn>)}</Row>
       <Row title="Show badges on the card"><Toggle label="Show badges" on={a.show_badges} onChange={(show_badges) => save({ show_badges })} /></Row>
       {which && <WhichOne box={box} onClose={() => setWhich(false)} />}
-      {pick && <Picker box={box} kind={pick} onClose={() => setPick(null)} />}
+      {pick && <Picker name={box.sgdb_name} game={box.sgdb_id} kind={pick} onPick={(url, game) => attempt(api.artSet(box.id, pick, { url, game }).then(() => true))} onClose={() => setPick(null)} />}
     </>
   );
 }

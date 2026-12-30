@@ -18,7 +18,8 @@ import { ModuleHost } from "./modules/ModuleHost";
 import { OldApp } from "./components/OldApp";
 import { InstallWhere } from "./components/Folders";
 import { WhichOne } from "./components/WhichOne";
-import { onShelves } from "./state/shelves";
+import { CollectionView } from "./components/Collection";
+import { onShelves, tilesOf } from "./state/shelves";
 import { attempt, connect, set, toast, useStore } from "./state/store";
 
 const SORTS = ["Name", "Last played", "Recently added", "Most played"] as const;
@@ -43,6 +44,7 @@ export function App() {
   const mode = useInput();
   const [query, setQuery] = useState(""), [filter, setFilter] = useState<Filter>("ALL"), [sort, setSort] = useState(0);
   const [gear, setGear] = useState<GearTab | null>(null), [restore, setRestore] = useState(false), [openBox, setOpenBox] = useState<{ id: string; tab: string } | null>(null), [focused, setFocused] = useState<string | null>(null);
+  const [opened, setOpened] = useState<{ id: string; edit: boolean } | null>(null); // a collection
 
   const [leaving, setLeaving] = useState(false);
   const installing = data?.boxes.find((b) => b.id === install && !b.installed);
@@ -62,12 +64,16 @@ export function App() {
       .sort((a, b) => (sort === 1 ? (b.last_played ?? 0) - (a.last_played ?? 0) : sort === 2 ? b.added_at - a.added_at : sort === 3 ? b.played - a.played : 0) || a.name.localeCompare(b.name));
   }, [data, query, filter, sort]);
 
-  const shelves = useMemo(() => onShelves(boxes), [boxes]);
-  const first = boxes.some((b) => b.id === focused) ? focused! : shelves[0]?.boxes[0].id;
+  // Looking for something? Then you want to see the game itself, and not the collection it's in.
+  const loose = !!query.trim() || filter === "UPDATES" || filter === "FAVORITES";
+  const tiles = useMemo(() => tilesOf(boxes, data?.boxes ?? [], loose ? [] : data?.collections ?? [], sort === 0), [boxes, data, loose, sort]);
+  const shelves = useMemo(() => onShelves(tiles), [tiles]);
+  const first = tiles.some((t) => t.id === focused) ? focused! : shelves[0]?.boxes[0].id;
 
   if (!data) return null;
-  const current = data.boxes.find((b) => b.id === focused);
-  const open = (tab: string) => current && setOpenBox({ id: current.id, tab });
+  const current = data.boxes.find((b) => b.id === focused), group = tiles.find((t) => t.id === focused && t.collection);
+  const hero = (current ? [current] : group?.boxes ?? []).find((b) => b.artwork.hero)?.artwork.hero;
+  const open = (tab: string) => { if (group) setOpened({ id: group.id, edit: true }); else if (current) setOpenBox({ id: current.id, tab }); };
   const act = (a: Action) => {
     if (a === "menu") setGear("repos");
     else if (a === "filter" || a === "filterBack") setFilter((f) => FILTERS[(FILTERS.indexOf(f) + (a === "filter" ? 1 : -1) + FILTERS.length) % FILTERS.length]);
@@ -92,9 +98,10 @@ export function App() {
   // Artwork, one app at a time, once nothing else is open.
   const unclear = syncing || !data.keys.sgdb ? undefined : data.boxes.find((b) => b.ask_art && !standalone(b) && !later.includes(`art:${b.id}`));
   const shown = openBox && data.boxes.find((b) => b.id === openBox.id);
+  const collection = opened && data.collections.find((c) => c.id === opened.id), looking = shown || collection;
   return (
     <>
-      {current?.artwork.hero && <img src={fileUrl(current.artwork.hero)} alt="" className="absolute inset-x-0 top-0 h-3/5 w-full object-cover opacity-25 [mask-image:linear-gradient(#000,transparent)]" />}
+      {hero && <img src={fileUrl(hero)} alt="" className="absolute inset-x-0 top-0 h-3/5 w-full object-cover opacity-25 [mask-image:linear-gradient(#000,transparent)]" />}
       <Layer on={act} className="relative flex h-full flex-col">
         <TopBar {...{ query, setQuery, filter, setFilter }} openGear={setGear} />
         <main className="scroll flex-1 py-4">
@@ -108,14 +115,15 @@ export function App() {
               </div>
             </div>
           ) : boxes.length === 0 ? <p className="pt-16 text-center text-dim">{query ? `Nothing matches "${query}".` : "No boxes in this filter."}</p> : (
-            shelves.map((s) => <Shelf key={s.id} title={s.title} boxes={s.boxes} first={first} onFocus={setFocused} onOpen={(id) => setOpenBox({ id, tab: "overview" })} />)
+            shelves.map((s) => <Shelf key={s.id} title={s.title} tiles={s.boxes} first={first} onFocus={setFocused} onOpen={(id) => (data.boxes.some((b) => b.id === id) ? setOpenBox({ id, tab: "overview" }) : setOpened({ id, edit: false }))} />)
           )}
         </main>
-        <PromptBar mode={mode} back={query || filter !== "ALL" || gear || shown || restore ? "BACK" : "EXIT"} sort={SORTS[sort]} onAction={act} onSelect={() => (document.activeElement as HTMLElement | null)?.click()} />
+        <PromptBar mode={mode} back={query || filter !== "ALL" || gear || looking || restore ? "BACK" : "EXIT"} sort={SORTS[sort]} onAction={act} onSelect={() => (document.activeElement as HTMLElement | null)?.click()} />
       </Layer>
       {gear && <RepoDrawer start={gear} onClose={() => setGear(null)} />}
       {leaving && <Exit mode={mode} onClose={() => setLeaving(false)} />}
       {restore && <RestoreOrBrowse onClose={() => setRestore(false)} />}
+      {collection && <CollectionView key={collection.id} collection={collection} start={opened!.edit} onOpen={(id, tab) => setOpenBox({ id, tab })} onClose={() => setOpened(null)} />}
       {shown && <BoxModal key={shown.id} box={shown} start={openBox!.tab} onClose={() => setOpenBox(null)} />}
       {failed && (
         <Confirm title={`${failed.name} didn't start properly`} yes="Go back a version" onClose={() => set({ failed: null })} onYes={async () => { if (await attempt(api.rollback(failed.id).then(() => true))) toast("Went back to the previous version"); }}>
@@ -142,10 +150,10 @@ export function App() {
           </div>
         </Dialog>
       )}
-      {!!same.length && !gear && !restore && !shown && !ask && !data.containedChoice && !playing && <LikeElsewhere boxes={same} />}
-      {!!unsorted.length && !same.length && !gear && !restore && !shown && !ask && !data.containedChoice && !playing && <SortShelves boxes={unsorted} onClose={() => setLater((l) => [...l, ...unsorted.map((b) => b.id)])} />}
-      {had && (moving || (!same.length && !unsorted.length && !gear && !restore && !shown && !ask && !data.containedChoice && !playing && !installing && !leaving)) && <Had key={had.id} box={had} onOpen={setMoving} />}
-      {unclear && !had && !same.length && !unsorted.length && !gear && !restore && !shown && !ask && !data.containedChoice && !playing && !installing && !leaving && !question && !offer && !failed && <WhichOne key={unclear.id} box={unclear} later onClose={() => setLater((l) => [...l, `art:${unclear.id}`])} />}
+      {!!same.length && !gear && !restore && !looking && !ask && !data.containedChoice && !playing && <LikeElsewhere boxes={same} />}
+      {!!unsorted.length && !same.length && !gear && !restore && !looking && !ask && !data.containedChoice && !playing && <SortShelves boxes={unsorted} onClose={() => setLater((l) => [...l, ...unsorted.map((b) => b.id)])} />}
+      {had && (moving || (!same.length && !unsorted.length && !gear && !restore && !looking && !ask && !data.containedChoice && !playing && !installing && !leaving)) && <Had key={had.id} box={had} onOpen={setMoving} />}
+      {unclear && !had && !same.length && !unsorted.length && !gear && !restore && !looking && !ask && !data.containedChoice && !playing && !installing && !leaving && !question && !offer && !failed && <WhichOne key={unclear.id} box={unclear} later onClose={() => setLater((l) => [...l, `art:${unclear.id}`])} />}
       {installing && <InstallWhere box={installing} onClose={() => set({ install: null })} />}
       {question && (
         <Confirm title={question.title} yes={question.yes} onClose={() => question.answer(false)} onYes={() => question.answer(true)}>

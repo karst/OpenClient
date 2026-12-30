@@ -22,7 +22,7 @@ pub struct Total { up: usize, down: usize, conflicts: Vec<String>, waiting: usiz
 
 /// What still has to happen after the files are done, because it needs the internet.
 #[derive(Default)]
-struct Todo { add: Vec<(String, RepoEntry)>, pick: BTreeMap<String, Vec<String>>, art: Vec<(String, String, String)> }
+struct Todo { add: Vec<(String, RepoEntry)>, pick: BTreeMap<String, Vec<String>>, art: Vec<(String, String, String)>, /** collection -> its cover */ covers: Vec<(String, String)> }
 
 /// Turns a relative or "~/" path into a full one, and refuses folders that are far too broad.
 fn save_root(p: PathBuf) -> Option<PathBuf> {
@@ -271,6 +271,9 @@ impl Core {
                 .chain(b.shared.value.art.values().filter_map(|a| { let s = a.strip_prefix("file:")?.split('.').next()?.to_string(); let n = from.size(&s)?; Some((s, n)) }))) {
                 if !to.has(&sha, size) { from.hand_over(&sha, &to)?; }
             }
+            for sha in d.collections.all.values().filter_map(|c| c.value.cover.strip_prefix("file:")) {
+                if from.size(sha).is_some_and(|n| !to.has(sha, n)) { from.hand_over(sha, &to)?; }
+            }
             let name = format!("devices/{}.json", d.device.id);
             if index.get(&name).is_none() && !to.0.join(&name).exists() { to.write(&d)?; }
         }
@@ -292,6 +295,9 @@ impl Core {
             total.conflicts.extend(r.conflicts);
             for (id, kind, url) in todo.art {
                 if let Ok(x) = crate::steamgriddb::fetch(&self.http, &url).await { let _ = self.set_art(&id, &kind, &x, url); }
+            }
+            for (id, url) in todo.covers {
+                if let Ok(x) = crate::steamgriddb::fetch(&self.http, &url).await { let _ = self.save_cover(&id, &x, &url); }
             }
             let mut added = false;
             for (id, r) in todo.add {
@@ -379,7 +385,21 @@ impl Core {
             let exists = here.iter().any(|b| b.id == *id);
             match &e.shortcut.value {
                 Some(s) if !exists => if let Some(parent) = here.iter().find(|b| b.id == s.parent) { self.db.insert_box(&crate::shortcuts::tile(id, parent, s))?; },
+                // A newer version of the module can say that it's part of a series.
+                Some(s) if here.iter().any(|b| b.id == *id && b.shortcut.as_ref().is_some_and(|x| x.collection != s.collection)) => self.db.edit(id, |b| if let Some(x) = &mut b.shortcut { x.collection = s.collection.clone(); })?,
                 None if exists => self.db.delete_box(id)?,
+                _ => {}
+            }
+        }
+
+        // Collections, and their covers
+        m.collections = self.sync_collections(&m.collections)?;
+        for (id, c) in m.collections.all.iter().filter(|(_, c)| !c.value.gone && !c.value.cover.is_empty()) {
+            let (src, here) = (&c.value.cover, self.cover_file(id, &c.value.cover));
+            match (src.strip_prefix("file:"), here) {
+                (Some(sha), Some(p)) => if let Ok(d) = fs::read(p) { if installer::sha256(&d) == sha { store.save(sha, &d)?; } },
+                (Some(sha), None) => if let Some(d) = store.load(sha) { let _ = self.save_cover(id, &d, src); },
+                (None, None) => todo.covers.push((id.to_string(), src.to_string())),
                 _ => {}
             }
         }

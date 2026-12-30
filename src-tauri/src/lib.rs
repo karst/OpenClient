@@ -28,6 +28,7 @@ mod find;
 mod folders;
 mod games;
 mod shelves;
+mod collections;
 mod sites;
 mod shortcuts;
 mod notes;
@@ -1038,8 +1039,10 @@ fn get_state(c: St) -> R<Value> {
     let (busy, running, starting) = (c.busy.lock().unwrap().clone(), c.running.lock().unwrap().clone(), c.starting.lock().unwrap().clone());
     let copying = c.copying.lock().unwrap().clone();
     let (all, repos) = (c.db.boxes()?, c.db.repos()?);
+    let (grouped, collections) = c.shown_collections(&all);
     let boxes: R<Vec<Value>> = all.iter().map(|b| {
         let mut v = serde_json::to_value(b).map_err(|e| e.to_string())?;
+        v["collection"] = json!(grouped.of(b));
         v["on_shelf"] = json!(shelves::shelf_of(b, &all, &repos));
         let file = b.latest.as_ref().and_then(|l| repos::file_for(b, l)).map(|a| a.name.clone());
         if let Some(m) = &b.module {
@@ -1078,7 +1081,7 @@ fn get_state(c: St) -> R<Value> {
         Ok(v)
     }).collect();
     Ok(json!({
-        "boxes": boxes?, "repos": repos, "os": OS,
+        "boxes": boxes?, "collections": collections, "repos": repos, "os": OS,
         "keys": { "sgdb": c.key(SGDB_KEY).is_some(), "github": c.key(GITHUB_KEY).is_some() },
         "checkOnStart": c.auto_check(), "discord": c.in_discord(), "links": c.db.setting("links").as_deref() != Some("0"),
         "home": { "path": c.data, "usual": c.data == c.usual },
@@ -1140,6 +1143,26 @@ fn edit_box(c: St, id: String, patch: Patch) -> R<()> {
     c.sync_soon();
     Ok(())
 }
+
+// ---------------------------------------------------------------- commands: collections, see collections.rs
+
+/// Finds or makes the collection with this name, and puts these games in it.
+#[tauri::command]
+fn collection_add(c: St, name: String, games: Vec<String>) -> R<String> { let id = c.collection_add(&name, &games)?; c.changed(); c.sync_soon(); Ok(id) }
+
+/// `to`: None = loose on the shelf again.
+#[tauri::command]
+fn collection_place(c: St, games: Vec<String>, to: Option<String>) -> R<()> { c.collection_place(&games, to.as_deref())?; c.changed(); c.sync_soon(); Ok(()) }
+
+#[tauri::command]
+fn collection_change(c: St, id: String, patch: collections::Change) -> R<()> { c.collection_change(&id, patch)?; c.changed(); c.sync_soon(); Ok(()) }
+
+#[tauri::command]
+async fn collection_cover(c: St<'_>, id: String, url: Option<String>, path: Option<String>) -> R<()> { c.collection_cover(&id, url, path).await?; c.changed(); c.sync_soon(); Ok(()) }
+
+/// The games themselves stay.
+#[tauri::command]
+fn collection_remove(c: St, id: String) -> R<()> { c.collection_remove(&id)?; c.changed(); c.sync_soon(); Ok(()) }
 
 /// None on a computer without a battery.
 #[tauri::command]
@@ -1646,7 +1669,7 @@ async fn module_rpc(c: St<'_>, id: String, method: String, params: Value) -> R<V
         rpc::Reply::Value(v) => Ok(v),
         rpc::Reply::Fetch(url, body) => c.module_fetch(&b, m, &url, body.as_ref()).await,
         rpc::Reply::ImageUrl(url) => c.module_image(m, &url).await,
-        rpc::Reply::Info => Ok(json!({ "os": OS, "running": c.running.lock().unwrap().contains(&id), "installed": b.installed.is_some(), "installing": b.installed.is_none() && c.busy.lock().unwrap().contains(&id), "backup": c.backup_folder().is_some() && !b.no_backup, "packs": true, "copy": true, "roots": true, "make": true, "inside": true, "browse": true, "player": true, "finalName": true, "form": true, "drawers": true, "progress": true, "osEnv": true, "tools": !m.def.tools.is_empty(), "version": b.installed.as_ref().map(|i| i.version.clone()), "left": c.left_running(&id).map(|f| f.open()), "partners": b.module.iter().flat_map(|m| rpc::partners(&m.def, false)).map(|n| {
+        rpc::Reply::Info => Ok(json!({ "os": OS, "running": c.running.lock().unwrap().contains(&id), "installed": b.installed.is_some(), "installing": b.installed.is_none() && c.busy.lock().unwrap().contains(&id), "backup": c.backup_folder().is_some() && !b.no_backup, "packs": true, "copy": true, "roots": true, "make": true, "inside": true, "browse": true, "player": true, "finalName": true, "form": true, "drawers": true, "collections": true, "progress": true, "osEnv": true, "tools": !m.def.tools.is_empty(), "version": b.installed.as_ref().map(|i| i.version.clone()), "left": c.left_running(&id).map(|f| f.open()), "partners": b.module.iter().flat_map(|m| rpc::partners(&m.def, false)).map(|n| {
             let o = c.db.get(&format!("{}--{}", b.repo_id, repos::slug(&n))).ok();
             let running = o.as_ref().is_some_and(|o| c.running.lock().unwrap().contains(&o.id));
             let save = o.as_ref().and_then(|o| c.db.setting(&format!("latest_save:{}", o.id))).and_then(|s| serde_json::from_str::<Value>(&s).ok());
@@ -2403,7 +2426,7 @@ pub fn run() {
             install_box, update_all, rollback_box, uninstall_box, launch_box, resume_box, force_close, folders, open_folder, own_add, own_locate, program_info, program_folder, program_keep, program_save, program_get, choose_file, launch_options,
             art_choose, art_search, art_images, art_set, module_enable, module_rpc, get_ffmpeg, music, run_script,
             set_develop, before_look, before_scan, before_later, before_rules, before_move, before_settings, before_redo, before_reset, missing_home, missing_home_solve, move_home, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, cloud_want, cloud_game, cloud_games_folder, backup_set, backup_scan, backup_now, backup_forget_lost, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,
-            play_sound, set_sound, remove_shortcut, set_test_builds, set_in_steam, set_steam_layer, start_menu, set_start_menu, start_tiles, set_start11, restart_desktop, set_steam_names, set_discord, set_links, open_link, trust_box, module_delete, set_module_key, agree_own_games, app_check, app_update
+            play_sound, set_sound, remove_shortcut, collection_add, collection_place, collection_change, collection_cover, collection_remove, set_test_builds, set_in_steam, set_steam_layer, start_menu, set_start_menu, start_tiles, set_start11, restart_desktop, set_steam_names, set_discord, set_links, open_link, trust_box, module_delete, set_module_key, agree_own_games, app_check, app_update
         ])
         .run(tauri::generate_context!())
         .expect("OpenClient couldn't start");
