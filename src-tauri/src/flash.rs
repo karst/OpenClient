@@ -119,7 +119,7 @@ mod tests {
         fs::write(&game, "x").unwrap();
         let at = saves_of(&dir, &game).unwrap();
         assert!(at.starts_with(dir.join("flash/localhost")) && at.ends_with("My%20Games/a%20b.swf"), "{}", at.display());
-        assert!(!at.to_string_lossy()[3..].contains(':'), "no drive letter");
+        assert!(!at.strip_prefix(&dir).unwrap().to_string_lossy().contains(':'), "no drive letter");
         fs::create_dir_all(&at).unwrap();
         fs::write(at.join("save.sol"), "level 5").unwrap();
         let f = save_folders(&flash(&game), &BoxDir(dir.clone()));
