@@ -7,5 +7,5 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: 22, cache: npm }
       - run: npm ci && npm run build
-      - run: cargo test --locked -- disc:: flash:: moving:: own:: programs:: runner:: backup::
+      - run: 'cargo test --locked -- disc:: flash:: moving:: own:: programs:: runner:: backup:: tests'
         working-directory: src-tauri
