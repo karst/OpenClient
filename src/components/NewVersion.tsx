@@ -31,10 +31,9 @@ export function NewVersion({ box, onClose }: { box: Box; onClose: () => void }) 
       <p className="text-sm text-dim">Only use links from the maker. Anyone can put a file on MediaFire, and OpenClient can't see who did.</p>
       <div className="flex flex-wrap gap-3">
         <Btn kind="main" disabled={!text.trim() || busy} onClick={use}>{busy ? "Looking..." : "Use this link"}</Btn>
-        <Btn onClick={() => attempt(api.openProject(box.id))}>Open MediaFire</Btn>
         <Btn disabled={box.running || box.busy} onClick={pick}>Choose the zip</Btn>
       </div>
-      <p className="text-sm text-dim">Doesn't the download work? <b>Open MediaFire</b> opens the page of version {box.latest?.tag ?? "1"} in your browser. Download it there, and then use <b>Choose the zip</b>.</p>
+      <p className="text-sm text-dim">Your browser downloads the zip, because MediaFire doesn't let other programs in. OpenClient finds it in your Downloads folder. Is it somewhere else? Then use <b>Choose the zip</b>.</p>
     </Dialog>
   );
 }

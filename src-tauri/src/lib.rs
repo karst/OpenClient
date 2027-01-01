@@ -109,6 +109,8 @@ struct Core {
     running: Mutex<HashSet<String>>,
     /// Boxes that you just started, until we see the game. Then you can't start them a second time by accident.
     starting: Mutex<HashSet<String>>,
+    /// Your browser is downloading these, see pasted.rs.
+    waiting: Mutex<HashSet<String>>,
     /// The programs of every open game. The bool: you chose to force it to close.
     games_open: Mutex<HashMap<String, (Arc<Mutex<family::Family>>, bool)>>,
     offers: Mutex<HashMap<String, Offer>>,
@@ -423,8 +425,6 @@ impl Core {
             Some(h) => Some(h.to_string()),
             None => match &b.feed { Some(f) if !f.sums.is_empty() => self.github().feed_sum(f, &rel.tag).await?, _ => self.checksum_file(&rel, &asset.name).await },
         };
-        // A page for people, with the real link on it. That one only works for a while, so it isn't kept.
-        let from = match b.paste() { Some(p) => Asset { url: pasted::direct(&self.http, p, &asset.url).await?, ..asset.clone() }, None => asset.clone() };
         let last = Mutex::new(Instant::now() - Duration::from_secs(1));
         let stage = |s: &str, done: u64, total: u64| {
             // A few updates per second is plenty; thousands would slow the UI down.
@@ -436,7 +436,7 @@ impl Core {
         };
         let part = self.data.join("downloads").join(format!("{id}--{}--{}.part", repos::slug(&rel.tag), repos::slug(&asset.name)));
         let verified = hash.is_some();
-        let result = installer::install(&self.http, self.dir(id), part, &from, hash, &stage).await;
+        let result = installer::install(&self.http, self.dir(id), part, &asset, hash, &stage).await;
         let _ = self.app.emit("progress", json!({ "id": id, "stage": "", "done": 0, "total": 0 }));
         let sha256 = result.inspect_err(|e| self.log(id, e.clone()))?;
         let executable = self.executables(&b).into_iter().next();
@@ -458,9 +458,9 @@ impl Core {
     }
 
     /// The same as `install`, for a zip that you downloaded yourself. The zip stays where it is.
-    pub async fn install_zip(&self, id: &str, zip: &std::path::Path, name: String, version: String) -> R<()> {
+    pub async fn install_zip(&self, id: &str, zip: &std::path::Path, name: String, version: String, library: Option<String>) -> R<()> {
         let _busy = self.claim(id)?;
-        if self.db.get(id)?.installed.is_none() { let lib = self.default_library(); self.db.edit(id, |b| b.library = Some(lib))?; }
+        if self.db.get(id)?.installed.is_none() { let lib = library.unwrap_or_else(|| self.default_library()); self.db.edit(id, |b| b.library = Some(lib))?; }
         library::writable(&self.library_path(self.db.get(id)?.library.as_deref()))?;
         let _ = self.app.emit("progress", json!({ "id": id, "stage": "Unpacking", "done": 1, "total": 1 }));
         let (dir, from, n) = (self.dir(id), zip.to_path_buf(), name.clone());
@@ -512,6 +512,8 @@ impl Core {
     async fn update_many(&self, pick: impl Fn(&AppBox) -> bool) -> R<Vec<String>> {
         let mut problems = vec![];
         for b in self.db.boxes()?.into_iter().filter(|b| repos::has_update(b) && pick(b)) {
+            // This one needs your browser, and that never opens unasked.
+            if b.paste().is_some() { problems.push(format!("{}: open it and press Update, because your browser has to download this one.", b.name)); continue }
             if let Err(e) = self.install(&b.id, None).await { problems.push(format!("{}: {e}", b.name)); }
         }
         Ok(problems)
@@ -1109,6 +1111,7 @@ fn get_state(c: St) -> R<Value> {
         v["busy"] = json!(busy.contains(&b.id));
         v["running"] = json!(running.contains(&b.id));
         v["starting"] = json!(starting.contains(&b.id));
+        v["waiting"] = json!(c.waiting.lock().unwrap().contains(&b.id));
         v["touched"] = json!(c.touched.lock().unwrap().get(&b.id).copied().unwrap_or(0));
         v["latest_save"] = c.db.setting(&format!("latest_save:{}", b.id)).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
         v["copying"] = json!(copying.iter().filter(|(i, _)| *i == b.id).map(|(_, p)| p).collect::<Vec<_>>());
@@ -1432,6 +1435,7 @@ async fn check_updates(c: St<'_>, repo: Option<String>) -> R<Vec<String>> {
 #[tauri::command]
 async fn install_box(c: St<'_>, id: String, library: Option<String>) -> R<()> {
     let new = c.db.get(&id)?.installed.is_none();
+    if c.db.get(&id)?.paste().is_some() { return c.wait_for_zip(&id, library) }
     c.install(&id, library).await?;
     if new { let (me, id) = (c.inner().clone(), id.clone()); std::thread::spawn(move || me.look_before(&id)); }
     if new { c.sync(Some(&id)).await.map(|_| ()) } else { Ok(()) }
@@ -2398,7 +2402,7 @@ pub fn run() {
                 drive: Arc::new(drive::Drive::new(http.clone(), &data)), http,
                 app: h.clone(), db, device,
                 sounds: sounds::Sounds::start(), music: Default::default(), custom_sounds: Default::default(), app_update: Default::default(), syncing: Default::default(), sync_step: Mutex::new(json!(false)), quit_after: Default::default(), full: Default::default(), ends: Default::default(), touched: Default::default(), jobs: Default::default(), titles: Default::default(), discord: discord::Discord::start(), friends_see: Default::default(),
-                data, usual, keys: Default::default(), module_keys: Default::default(), old: Default::default(), copying: Default::default(), copy_turn: Default::default(), changes: Default::default(), busy: Default::default(), running: Default::default(), starting: Default::default(), games_open: Default::default(),
+                data, usual, keys: Default::default(), module_keys: Default::default(), old: Default::default(), copying: Default::default(), copy_turn: Default::default(), changes: Default::default(), busy: Default::default(), running: Default::default(), starting: Default::default(), waiting: Default::default(), games_open: Default::default(),
                 offers: Default::default(), checking: Default::default(), wake: Default::default(),
             });
             // First start: choose where apps go. Later starts: use what's in the settings.
@@ -2493,7 +2497,7 @@ pub fn run() {
             get_state, battery, screen_keyboard, edit_box, own_layout, open_layout, steam_has, add_to_steam, set_check_on_start, set_key, preview_repo, search_sites, open_search, open_page, release_notes, open_project, add_repo, remove_repo, pick_module, unpick_module, check_updates,
             install_box, update_all, rollback_box, uninstall_box, launch_box, resume_box, force_close, folders, open_folder, own_add, own_locate, own_look, own_move_in, own_move_out, disc_open, disc_run, disc_close, program_info, program_folder, program_keep, program_save, program_get, choose_file, launch_options,
             art_choose, art_search, art_images, art_set, module_enable, module_rpc, get_ffmpeg, music, run_script,
-            pasted::paste_link, pasted::paste_file, set_develop, before_look, before_scan, before_later, before_rules, before_move, before_settings, before_redo, before_reset, missing_home, missing_home_solve, move_home, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, cloud_want, cloud_game, cloud_games_folder, backup_set, backup_scan, backup_now, backup_forget_lost, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,
+            pasted::paste_link, pasted::paste_file, pasted::stop_waiting, set_develop, before_look, before_scan, before_later, before_rules, before_move, before_settings, before_redo, before_reset, missing_home, missing_home_solve, move_home, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, cloud_want, cloud_game, cloud_games_folder, backup_set, backup_scan, backup_now, backup_forget_lost, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,
             play_sound, set_sound, remove_shortcut, collection_add, collection_place, collection_change, collection_cover, collection_remove, set_test_builds, set_in_steam, set_steam_layer, start_menu, set_start_menu, start_tiles, set_start11, restart_desktop, set_steam_names, set_discord, set_links, open_link, trust_box, module_delete, set_module_key, agree_own_games, app_check, app_update
         ])
         .run(tauri::generate_context!())

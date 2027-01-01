@@ -5,7 +5,8 @@ Changed something that people notice? Add a line under today's date (year-month-
 
 ## 2027-01-01
 
-- Games that get a new MediaFire link for every version: press *New version* and paste the link. OpenClient reads the version from it, and then updates like for any other game. Already downloaded it in your browser? *Choose the zip* installs that one.
+- Games that get a new MediaFire link for every version: press *New version* and paste the link. OpenClient reads the version from it. Press *Update*: your browser opens MediaFire for the download, and OpenClient installs the zip from your Downloads folder as soon as it's complete.
+- Fixed: these games gave "error 403", because MediaFire only lets browsers in.
 - Pokémon Unbreakable Ties is in the modules list, and uses this.
 
 ## 2026-12-30

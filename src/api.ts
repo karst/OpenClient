@@ -46,6 +46,8 @@ export type Box = {
   changelog: string;
   /** You pressed Launch, and we don't see the game yet. */
   starting: boolean;
+  /** Your browser is downloading it, and OpenClient installs it as soon as it's complete. */
+  waiting: boolean;
   /** Only for a program that you added yourself (kind "own"): its full path. null = not here yet, or it's a copy from the backup. */
   program: string | null; keeps_program: number | null;
   /** The game itself is in OpenClient's folder. `moved_in`: and it's the original, not a copy from the backup. */
@@ -172,6 +174,7 @@ export const api = {
   updateAll: () => invoke<string[]>("update_all"),
   install: (id: string, library?: string) => invoke<void>("install_box", { id, library }),
   pasteLink: (id: string, text: string) => invoke<string>("paste_link", { id, text }),
+  stopWaiting: (id: string) => invoke<void>("stop_waiting", { id }),
   pasteFile: (id: string, path: string) => invoke<string>("paste_file", { id, path }),
   setDevelop: (id: string, on: boolean, repo?: string) => invoke<void>("set_develop", { id, on, repo }),
   move: (id: string, library: string) => invoke<void>("move_box", { id, library }),
