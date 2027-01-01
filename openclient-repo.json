@@ -1596,7 +1596,7 @@
       "author": "SSamurai_98",
       "summary": "A free fan game with its own region and story",
       "changelog": "unbreakable-ties/CHANGELOG.md",
-      "description": "A free fan game by SSamurai_98, set in the tropical Akebia region. Every version has a new MediaFire link, which the maker shares on X (@PkmnUnbreakTies). Press New version and paste it. Needs OpenClient build 106 or newer.",
+      "description": "A free fan game by SSamurai_98, set in the tropical Akebia region. Every version has a new MediaFire link, which the maker shares on X (@PkmnUnbreakTies). Press New version and paste it. Your browser downloads the zip, and OpenClient installs it. Needs OpenClient build 107 or newer.",
       "steamgriddb": {
         "game_name": "Pokémon Unbreakable Ties"
       },
