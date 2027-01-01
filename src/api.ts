@@ -22,7 +22,7 @@ export type SettingPick = { file: string; section: string; key: string };
 export type Diff = SettingPick & { title: string; now: string | null; other: string | null };
 export type LatestSave = { time: number; device: string | null } | null;
 export type Box = {
-  id: string; repo_id: string; kind: string; name: string; description: string; source: string | null; feed: { hosts: string[]; page: string; develop_url: string } | null; copying: string[];
+  id: string; repo_id: string; kind: string; name: string; description: string; source: string | null; feed: { hosts: string[]; page: string; develop_url: string; /** You paste the link of every new version. */ paste?: unknown } | null; copying: string[];
   sgdb_name: string; sgdb_id: number | null; /** You said that SteamGridDB doesn't have it. */ no_art: boolean; /** We don't know which one it is there, so we ask. */ ask_art: boolean;
   latest: { tag: string } | null; file: string | null; files: Asset[];
   installed: Installed | null; previous: Installed | null; skipped: string | null;
@@ -171,6 +171,8 @@ export const api = {
   check: (repo?: string) => invoke<string[]>("check_updates", { repo }),
   updateAll: () => invoke<string[]>("update_all"),
   install: (id: string, library?: string) => invoke<void>("install_box", { id, library }),
+  pasteLink: (id: string, text: string) => invoke<string>("paste_link", { id, text }),
+  pasteFile: (id: string, path: string) => invoke<string>("paste_file", { id, path }),
   setDevelop: (id: string, on: boolean, repo?: string) => invoke<void>("set_develop", { id, on, repo }),
   move: (id: string, library: string) => invoke<void>("move_box", { id, library }),
   missingHome: () => invoke<string | null>("missing_home"),

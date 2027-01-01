@@ -102,7 +102,9 @@ impl Core {
             let user = dir.0.join("proton-prefix/pfx/drive_c/users/steamuser");
             if user.is_dir() {
                 // A save folder that you chose yourself has its own place in the backup, which Windows also uses. Never the same file twice.
-                let chosen = b.save_dirs.values().filter_map(|d| crate::own::saves_here(b, d, &at, &dir.0)).filter_map(|p| Some(glob(&format!("{}/**", p.strip_prefix(&user).ok()?.to_string_lossy())))).collect::<Vec<_>>();
+                let chosen = b.save_dirs.values().filter_map(|d| crate::own::saves_here(b, d, &at, &dir.0))
+                    .chain(b.backup.folders.values().filter_map(|d| d.get(OS)).flat_map(|l| rpc::expand_all(l, &at)))
+                    .filter_map(|p| Some(glob(&format!("{}/**", p.strip_prefix(&user).ok()?.to_string_lossy())))).collect::<Vec<_>>();
                 let include = ["Documents/**", "Saved Games/**", "AppData/Roaming/**", "AppData/LocalLow/**"].map(glob).to_vec();
                 out.push(Folder { key: "proton".into(), root: user, include, exclude: [glob("AppData/Roaming/Microsoft/**"), glob("**/*.exe"), glob("**/*.dll")].into_iter().chain(chosen).collect(), only: None, items: vec![], by_hand: vec![], depth: 3 });
             }
@@ -683,7 +685,7 @@ fn repo_entry(r: &Repo, present: bool) -> RepoEntry {
 fn shared(b: &AppBox) -> Shared {
     Shared {
         favorite: b.favorite, prerelease: b.prerelease, develop_repo: b.develop_repo.clone(), auto_update: b.settings.auto_update, no_backup: b.no_backup, hide_playing: b.hide_playing, contained: b.contained, own_shelf: b.own_shelf.clone(),
-        appearance: b.appearance.clone(), sgdb_id: b.sgdb_id, no_art: b.no_art, art: b.art_src.clone(), save_dirs: b.save_dirs.clone(),
+        appearance: b.appearance.clone(), sgdb_id: b.sgdb_id, no_art: b.no_art, pasted: b.pasted.clone(), art: b.art_src.clone(), save_dirs: b.save_dirs.clone(),
         module_settings: b.module.as_ref().map(|m| m.settings.clone()).unwrap_or_default(),
     }
 }
@@ -700,6 +702,11 @@ fn apply_shared(b: &mut AppBox, s: &Shared) {
     b.appearance = s.appearance.clone();
     b.sgdb_id = s.sgdb_id;
     b.no_art = s.no_art;
+    // None can also come from an older OpenClient, which doesn't know about links.
+    if s.pasted.is_some() && s.pasted != b.pasted {
+        b.pasted = s.pasted.clone();
+        if let Some(r) = b.paste().and_then(|p| crate::pasted::newest(b, p).ok()) { b.latest = Some(r); }
+    }
     if s.sgdb_id.is_some() || s.no_art { b.ask_art = false; } // answered on another computer
     // Images that were cleared elsewhere. Ones without a known source (from older versions) stay.
     let was = std::mem::replace(&mut b.art_src, s.art.clone());

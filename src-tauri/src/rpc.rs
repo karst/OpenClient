@@ -65,8 +65,20 @@ pub fn partners(def: &ModuleDef, write: bool) -> std::collections::BTreeSet<Stri
         .flat_map(|(_, m)| m.get(OS).into_iter().flatten()).filter_map(|p| of_other(p)).map(|(id, ..)| id.to_string()).collect()
 }
 
+/// The title in Game.ini. Games made with RPG Maker call their save folder after it.
+fn game_title(app: &Path) -> Option<String> {
+    let b = std::fs::read(app.join("Game.ini")).ok()?;
+    // Older games don't write it in UTF-8. Every byte is one letter then.
+    let text = String::from_utf8(b).unwrap_or_else(|e| e.into_bytes().iter().map(|c| *c as char).collect());
+    let t = text.trim_start_matches('\u{feff}').lines().filter_map(|l| l.split_once('=')).find(|(k, _)| k.trim().eq_ignore_ascii_case("title"))?.1.trim().to_string();
+    (!t.is_empty() && !t.contains(['/', '\\', ':', '{', '%']) && !t.chars().all(|c| c == '.')).then_some(t)
+}
+
 /// "{data}", "~/x", "%APPDATA%/x", "{documents}/x" and "{app}/x" (this box's own installed folder) -> full path
+/// "{proton}/x" is in the pretend user folder that Proton gives this game, and "{title}" is the title in its Game.ini.
 pub fn expand(p: &str, at: &Place) -> Option<PathBuf> {
+    if p.contains("{title}") { return expand(&p.replace("{title}", &game_title(&at.app)?), at) }
+    if let Some(r) = p.strip_prefix("{proton}/") { return Some(at.app.parent()?.join("proton-prefix/pfx/drive_c/users/steamuser").join(r)) }
     if let Some(r) = p.strip_prefix("{app}/") { return Some(at.app.join(r)) }
     if let Some(n) = p.strip_prefix("{folder:").and_then(|p| p.strip_suffix('}')) { return at.folders.get(n).map(PathBuf::from) }
     if let Some((id, folder, rest)) = of_other(p) {
@@ -708,6 +720,19 @@ mod tests {
         let spawn = module(dir.to_str().unwrap(), &["process:spawn", "fs:data_read"]);
         let want = format!("{}/x.park", dir.display());
         assert_eq!(handle(&spawn, &root(), "process.launch", &json!({ "args": ["{data}/x.park", "{other}"] })).unwrap(), Reply::Spawn(vec![want, "{other}".into()]));
+    }
+
+    #[test]
+    fn saves_in_a_folder_with_the_title_of_the_game() {
+        let t = tempfile::tempdir().unwrap();
+        let at = Place { app: t.path().join("current"), ..Default::default() };
+        std::fs::create_dir_all(&at.app).unwrap();
+        let p = "{proton}/AppData/Roaming/{title}";
+        assert_eq!(expand(p, &at), None, "not installed");
+        for (ini, want) in [("[Game]\r\nLibrary=RGSS104E.dll\r\nTitle=Pokémon Ties\r\n".as_bytes(), Some("Pokémon Ties")), (b"[Game]\nTitle=Pok\xe9mon Ties", Some("Pokémon Ties")), (b"[Game]\nTitle=..", None), (b"[Game]\nTitle=a/../../b", None), (b"[Game]\nTitle={title}", None), (b"[Game]\nTitle=", None)] {
+            std::fs::write(at.app.join("Game.ini"), ini).unwrap();
+            assert_eq!(expand(p, &at), want.map(|w| t.path().join("proton-prefix/pfx/drive_c/users/steamuser/AppData/Roaming").join(w)));
+        }
     }
 
     #[test]

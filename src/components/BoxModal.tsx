@@ -12,6 +12,7 @@ import { FoldersTab, InstallWhere } from "./Folders";
 import { locate } from "./OwnApp";
 import { SettingsTab } from "./SettingsTab";
 import { AddToSteam } from "./AddToSteam";
+import { NewVersion } from "./NewVersion";
 import { Bar, Btn, Confirm, Pad } from "./ui";
 
 function Overview({ box }: { box: Box }) {
@@ -25,7 +26,7 @@ function Overview({ box }: { box: Box }) {
         <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5">
           <dt className="text-dim">Source</dt><dd>{origin(box)}</dd>
           <dt className="text-dim">Installed</dt><dd>{box.installed?.version ?? "No"}</dd>
-          <dt className="text-dim">Newest</dt><dd>{box.latest?.tag ?? "No releases found"}{box.prerelease && <span className="text-dim"> (develop versions are on)</span>}{box.skipped && box.skipped === box.latest?.tag && <span className="text-dim"> (skipped, because you went back from it)</span>}</dd>
+          <dt className="text-dim">Newest</dt><dd>{box.latest?.tag ?? "No releases found"}{box.prerelease && <span className="text-dim"> (develop versions are on)</span>}{box.skipped && box.skipped === box.latest?.tag && <span className="text-dim"> ({box.feed?.paste ? "skipped" : "skipped, because you went back from it"})</span>}</dd>
           {box.installed && <><dt className="text-dim">SHA-256</dt><dd className="text-sm break-all">{box.installed.sha256} <span className="text-dim">{box.installed.verified ? "(matches the published hash)" : "(the project publishes no hash to compare with)"}</span></dd></>}
         </dl>
       )}
@@ -75,7 +76,7 @@ export function BoxModal({ box, start, onClose }: { box: Box; start: string; onC
     setStarting(false);
     if (problems?.length) toast(problems.join(" "), true);
   };
-  const [asking, setAsking] = useState(false), [kill, setKill] = useState(false), [killing, setKilling] = useState(false), [steam, setSteam] = useState(false);
+  const [asking, setAsking] = useState(false), [kill, setKill] = useState(false), [killing, setKilling] = useState(false), [steam, setSteam] = useState(false), [fresh, setFresh] = useState(false);
   const buttons = async () => {
     if ((await attempt(api.steamHas(box.id))) === "no") return setSteam(true);
     setAsking(true); // the first time, Steam adds it to the library
@@ -122,6 +123,7 @@ export function BoxModal({ box, start, onClose }: { box: Box; start: string; onC
             {plays && (!inside || box.running || box.starting) && <Btn data-first kind={primary.kind} disabled={!primary.run} onClick={primary.run} className="min-w-44 !py-3 text-lg">{primary.label}</Btn>}
             {box.running && <Btn disabled={killing} onClick={() => setKill(true)} className="!py-3 text-bad">{killing ? "Closing..." : "Force close"}</Btn>}
             {box.has_update && !box.busy && !box.running && !box.starting && !inside && <Btn onClick={() => launch(false)}>Launch {box.installed!.version}</Btn>}
+            {!!box.feed?.paste && !box.busy && !inside && <Btn onClick={() => setFresh(true)}>New version</Btn>}
             {data!.controller && data!.steam.found && (box.installed || parent?.installed) && !inside && <Btn disabled={asking} onClick={buttons} title="Choose its buttons in Steam" className="flex items-center gap-2"><Pad />{asking ? "Asking Steam..." : "Controller"}</Btn>}
             {!inside && <Btn onClick={() => attempt(api.edit(box.id, { favorite: !box.favorite }))}>{box.favorite ? "★ Favorite" : "☆ Add to favorites"}</Btn>}
             {copy && !box.installed && !box.busy && <Btn onClick={() => locate(box, data!.os)}>It's already on this computer</Btn>}
@@ -153,6 +155,7 @@ export function BoxModal({ box, start, onClose }: { box: Box; start: string; onC
           {extra.filter((t) => `m:${t.id}` === here).map((t) => <Blocks key={t.id} box={owner} tile={tile} blocks={t.blocks} />)}
         </div>
       </Layer>
+      {fresh && <NewVersion box={box} onClose={() => setFresh(false)} />}
       {where && <InstallWhere box={box} onClose={() => setWhere(false)} />}
       {kill && box.running && (
         <Confirm title={`Force ${box.name} to close?`} yes="Force close" onClose={() => setKill(false)} onYes={async () => { setKilling(true); await attempt(api.forceClose(box.id)); setKilling(false); }}>

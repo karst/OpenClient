@@ -206,6 +206,15 @@
                   "type": "string",
                   "description": "The name of the field with the address, in every file"
                 },
+                "paste": {
+                  "type": "object",
+                  "description": "For a game that gets a new MediaFire link for every version: the user pastes it. OpenClient then doesn't read url; versions before build 106 do.",
+                  "required": ["file", "start"],
+                  "properties": {
+                    "file": { "type": "string", "description": "A regular expression for the name of the file, with _ for spaces. The last number in the name is the version" },
+                    "start": { "type": "string", "description": "The MediaFire link to begin with" }
+                  }
+                },
                 "links": {
                   "type": "object",
                   "description": "For a page that only tells the version: the address of the file per system, like \"windows_x86_64\". {version} becomes the newest version",

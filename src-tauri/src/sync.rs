@@ -72,6 +72,8 @@ pub struct Shared {
     pub appearance: Appearance,
     pub sgdb_id: Option<i64>,
     pub no_art: bool,
+    /// The link of the newest version, see pasted.rs.
+    pub pasted: Option<String>,
     /// kind -> "https://..." (downloaded again) or "file:<sha>.png" (your own image, which is backed up)
     pub art: BTreeMap<String, String>,
     pub module_settings: serde_json::Value,

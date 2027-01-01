@@ -3,6 +3,11 @@
 What changed in OpenClient, in plain words. You also see this list in the app: Settings > Changelog.
 Changed something that people notice? Add a line under today's date (year-month-day), one line per change.
 
+## 2027-01-01
+
+- Games that get a new MediaFire link for every version: press *New version* and paste the link. OpenClient reads the version from it, and then updates like for any other game. Already downloaded it in your browser? *Choose the zip* installs that one.
+- Pokémon Unbreakable Ties is in the modules list, and uses this.
+
 ## 2026-12-30
 
 - Collections: put games that belong together, like all parts of a series, behind one cover on your main page. Choose *Collection* in the settings of a game. *Edit* in the collection changes its name, shelf, cover, games and order. Your collections go to your other computers.

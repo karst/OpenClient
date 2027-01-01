@@ -218,6 +218,7 @@ impl GitHub<'_> {
 
     /// The version this box should have, depending on whether it follows develop versions.
     pub async fn newest(&self, b: &AppBox) -> R<Option<Release>> {
+        if let Some(p) = b.paste() { return crate::pasted::newest(b, p).map(Some) }
         if let Some(f) = &b.feed { return self.from_feed(f, b.prerelease).await.map(Some) }
         let Some(src) = &b.source else { return Ok(None) };
         if !b.prerelease || b.pinned_tag.is_some() { return self.release(src, b.pinned_tag.as_deref()).await }
@@ -349,6 +350,7 @@ pub fn parse_manifest(text: &str) -> R<Manifest> {
                     if !https(&f.url) || !(f.develop_url.is_empty() || https(&f.develop_url)) || !https(&f.page) || f.hosts.is_empty() || f.version.is_empty() || (f.links.is_empty() && (f.files.is_empty() || f.file_url.is_empty())) || f.links.values().any(|l| l.name.is_empty() || l.name.contains(['/', '\\']) || allowed(f, &fill(&l.url, "1")).is_none()) {
                         return Err("openclient-repo.json: \"feed\" needs https addresses, hosts, version, and files with file_url or links.".into());
                     }
+                    if let Some(p) = &f.paste { matcher(&p.file)?; crate::pasted::release(p, &p.start).map_err(|e| format!("openclient-repo.json: \"paste\" has a wrong link to start with. {e}"))?; }
                 }
                 _ => return Err(format!("openclient-repo.json: unknown source type \"{}\".", s.kind)),
             }
@@ -391,7 +393,7 @@ pub fn parse_manifest(text: &str) -> R<Manifest> {
     Ok(m)
 }
 
-fn matcher(pattern: &str) -> R<Regex> {
+pub fn matcher(pattern: &str) -> R<Regex> {
     RegexBuilder::new(pattern).case_insensitive(true).size_limit(1 << 20).build()
         .map_err(|_| format!("\"{pattern}\" is not a valid file pattern."))
 }
@@ -502,6 +504,8 @@ pub fn has_update(b: &AppBox) -> bool {
         // Rolling tags like "nightly" keep their name, so compare the file itself.
         return asset.digest.as_deref().and_then(|d| d.strip_prefix("sha256:")).is_some_and(|d| !d.eq_ignore_ascii_case(&i.sha256));
     }
+    // You pasted this one yourself, so it's what you want, whatever its number is.
+    if b.paste().is_some() { return true }
     // Switched back from develop to normal releases: offer the normal one, even if its number is lower.
     if i.develop && !b.prerelease { return true }
     // Plain text would say 1.10 < 1.9, so compare numbers whenever both tags are numbers.

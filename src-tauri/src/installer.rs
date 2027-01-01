@@ -45,6 +45,9 @@ pub async fn download(http: &Client, asset: &Asset, part: &Path, progress: &(dyn
         return Err("The unfinished download didn't fit any more, so it was removed. Try again.".into());
     }
     res = res.error_for_status().map_err(crate::repos::net)?;
+    if res.headers().get(header::CONTENT_TYPE).and_then(|t| t.to_str().ok()).is_some_and(|t| t.starts_with("text/html")) {
+        return Err("The site sent a web page instead of the file. Try again later.".into());
+    }
     let resumed = res.status() == StatusCode::PARTIAL_CONTENT;
     if !resumed {
         have = 0; // the server ignored our question and sends the whole file

@@ -1,0 +1,36 @@
+# Games with a new link for every version (Unbreakable Ties)
+
+**Why:** Karst wants Pokémon Unbreakable Ties in OpenClient. Its maker puts every version on MediaFire and shares the link on X. Each version has another link. (1 January 2027)
+
+**What Karst chose**
+- OpenClient downloads the game itself, with a progress bar.
+- He pastes the link of a new version. No list on GitHub, and no key for X.
+
+Everything else here is our call and can still change.
+Base: `own-games` (build 105). Branch: `unbreakable-ties`.
+
+## Goals
+1. An entry in the module list, on the Games shelf, that starts with version 0.2.
+2. *New version*: paste a link, and OpenClient reads the version from the name of the file. Then it's a normal update: download, unpack, swap, and keep the version before it.
+3. Starts by itself with Proton on Linux.
+4. Saves in the backup, in the same place for Windows and Linux.
+
+## Not in this version
+- Finding new versions by itself. X asks for an account with a paid key, and on 1 January 2027 the maker's Pastebin and Bluesky didn't have the new versions.
+- A Mac version.
+- Seeing that the maker replaced a file but kept the number.
+
+## How
+- `feed.paste` in a side repo: `file` (what the file must be called) and `start` (the first link). `pasted.rs` reads links. Only MediaFire, and links of t.co, because that's what you get when you copy one on X.
+- The link you pasted always wins over `start`. It goes to your other computers.
+- MediaFire's page is only opened after *Install* or *Update* (or with automatic updates on), for one file. If the link isn't on the page in the normal way, we stop, and never work around that. You can then download it in your browser and use *Choose the zip*.
+- `{title}` in a folder is the title in the game's own `Game.ini`, and `{proton}` the pretend user folder of Proton. Games made with RPG Maker name their save folder after that title.
+- Older versions of OpenClient read `url` instead, which says that they're too old.
+
+## Approaches
+1. **A small addition to apps from a website (chosen).** Updates, going back and saves already work there.
+2. **A module.** Modules can't install programs, on purpose, and download at most 300 MB.
+3. **Add it as an own game.** Works today, but every version is then work by hand.
+
+## Not checked yet
+The real zip: its size was seen on MediaFire's page, but Claude's server can't reach that site. So the program's name, `Game.ini` and the save folder follow how games with Pokémon Essentials normally work.

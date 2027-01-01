@@ -164,6 +164,8 @@ pub struct AppBox {
     pub source: Option<String>,
     /// Where the project publishes its versions, if that isn't GitHub.
     pub feed: Option<Feed>,
+    /// The link of the newest version, if this app needs you to paste it. See pasted.rs.
+    pub pasted: Option<String>,
     /// Folders that you chose yourself, on this computer: name -> path.
     pub folders: BTreeMap<String, String>,
     /// Release tag to stay on. None = follow the newest release.
@@ -592,6 +594,17 @@ pub struct Feed {
     pub links: BTreeMap<String, Link>,
     /// A list with the SHA-256 of every file of that version.
     pub sums: String,
+    /// Every version has its own link, and you paste it. See pasted.rs.
+    pub paste: Option<Paste>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Paste {
+    /// A pattern for the name of the file, with _ for spaces. Anything else is refused.
+    pub file: String,
+    /// The link to begin with.
+    pub start: String,
 }
 
 /// "{version}" in here becomes the newest version.

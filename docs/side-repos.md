@@ -229,6 +229,25 @@ Does the page only tell the version? Then give the address per system yourself. 
 - With `sums`, OpenClient checks the download with that list, and installs nothing if it doesn't match
 - Older versions of OpenClient need `files` and `file_url`, and can't install such an app yet
 
+### A new link for every version
+
+Does the maker share a new MediaFire link for every version? Then add `paste` to `feed`. The user gets a *New version* button to paste the link, and after that it's a normal update:
+
+```json
+"feed": { "url": "https://raw.githubusercontent.com/you/repo/HEAD/my-game/too-old.json", "hosts": ["www.mediafire.com"], "page": "https://my-game.example", "version": "version", "files": "files", "file_url": "url",
+          "paste": { "file": "^My_Game.*\\.zip$", "start": "https://www.mediafire.com/file/abc123/My_Game_1.0.zip/file" } }
+```
+
+- `file` is a pattern for the name of the file, with `_` for spaces. Other files are refused. The last number in the name is the version
+- `start` is the link to begin with. Only use links that the maker shared
+- Versions of OpenClient before build 106 read `url` instead. Let that page say so, like `{ "version": "Needs a newer OpenClient", "files": [] }`
+
+Windows games often keep their saves in a folder with their own name. In `backup.folders`, `{title}` is the title in the `Game.ini` of an RPG Maker game, and `{proton}` the user folder that Proton gives the game on Linux:
+
+```json
+"folders": { "saves": { "windows": ["%APPDATA%/{title}"], "linux": ["{proton}/AppData/Roaming/{title}"] } }
+```
+
 ## A folder that the user chooses, and their own games
 
 List it in `paths` as `"games": { "windows": ["{folder:games}"], "linux": ["{folder:games}"] }`. Then `ui.pickFolder { name: "games", title }` lets the user choose it (`start` is the folder where the window opens), and it works like any other path.

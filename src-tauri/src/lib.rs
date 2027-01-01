@@ -17,6 +17,7 @@ mod model;
 mod music;
 mod modnet;
 mod own;
+mod pasted;
 mod moving;
 mod flash;
 mod disc;
@@ -422,6 +423,8 @@ impl Core {
             Some(h) => Some(h.to_string()),
             None => match &b.feed { Some(f) if !f.sums.is_empty() => self.github().feed_sum(f, &rel.tag).await?, _ => self.checksum_file(&rel, &asset.name).await },
         };
+        // A page for people, with the real link on it. That one only works for a while, so it isn't kept.
+        let from = match b.paste() { Some(p) => Asset { url: pasted::direct(&self.http, p, &asset.url).await?, ..asset.clone() }, None => asset.clone() };
         let last = Mutex::new(Instant::now() - Duration::from_secs(1));
         let stage = |s: &str, done: u64, total: u64| {
             // A few updates per second is plenty; thousands would slow the UI down.
@@ -433,7 +436,7 @@ impl Core {
         };
         let part = self.data.join("downloads").join(format!("{id}--{}--{}.part", repos::slug(&rel.tag), repos::slug(&asset.name)));
         let verified = hash.is_some();
-        let result = installer::install(&self.http, self.dir(id), part, &asset, hash, &stage).await;
+        let result = installer::install(&self.http, self.dir(id), part, &from, hash, &stage).await;
         let _ = self.app.emit("progress", json!({ "id": id, "stage": "", "done": 0, "total": 0 }));
         let sha256 = result.inspect_err(|e| self.log(id, e.clone()))?;
         let executable = self.executables(&b).into_iter().next();
@@ -445,7 +448,35 @@ impl Core {
             b.skipped = None;
             b.latest = Some(rel);
             b.checked_at = Some(now());
+            self.fit_installed(b);
         })
+    }
+
+    /// A Windows game on Linux needs Proton. Take the best one, unless you chose something yourself.
+    fn fit_installed(&self, b: &mut AppBox) {
+        if let Some(p) = b.installed.as_ref().and_then(|i| i.executable.clone()).filter(|_| b.paste().is_some()) { own::fit_runner(b, std::path::Path::new(&p)); }
+    }
+
+    /// The same as `install`, for a zip that you downloaded yourself. The zip stays where it is.
+    pub async fn install_zip(&self, id: &str, zip: &std::path::Path, name: String, version: String) -> R<()> {
+        let _busy = self.claim(id)?;
+        if self.db.get(id)?.installed.is_none() { let lib = self.default_library(); self.db.edit(id, |b| b.library = Some(lib))?; }
+        library::writable(&self.library_path(self.db.get(id)?.library.as_deref()))?;
+        let _ = self.app.emit("progress", json!({ "id": id, "stage": "Unpacking", "done": 1, "total": 1 }));
+        let (dir, from, n) = (self.dir(id), zip.to_path_buf(), name.clone());
+        let done = tokio::task::spawn_blocking(move || { let h = installer::sha256_file(&from)?; dir.install(&from, &n)?; Ok::<_, String>(h) }).await.map_err(|e| e.to_string()).and_then(|r| r);
+        let _ = self.app.emit("progress", json!({ "id": id, "stage": "", "done": 0, "total": 0 }));
+        let sha256 = done.inspect_err(|e| self.log(id, e.clone()))?;
+        let executable = self.executables(&self.db.get(id)?).into_iter().next();
+        self.log(id, format!("Installed {version} from a file of yours"));
+        self.db.edit(id, |b| {
+            b.previous = b.installed.replace(Installed { version: version.clone(), asset: name, sha256, verified: false, executable, develop: false });
+            // It's the version that you have now, so don't offer another one until you paste a link.
+            b.skipped = b.latest.as_ref().map(|l| l.tag.clone()).filter(|t| *t != version);
+            self.fit_installed(b);
+        })?;
+        self.changed();
+        Ok(())
     }
 
     /// Programs inside an installed app, best guess first.
@@ -1268,6 +1299,7 @@ async fn release_notes(c: St<'_>, id: String) -> R<Vec<notes::Note>> { notes::of
 #[tauri::command]
 fn open_project(c: St, id: String) -> R<()> {
     let b = c.db.get(&id)?;
+    if let Some(l) = b.latest.as_ref().filter(|l| b.paste().is_some() && l.page.starts_with("https://")) { return c.open_web(&l.page) }
     if let Some(f) = b.feed.as_ref().filter(|f| f.page.starts_with("https://")) { return c.open_web(&f.page) }
     open_page(c, b.source.ok_or("This app has no page.")?)
 }
@@ -2461,7 +2493,7 @@ pub fn run() {
             get_state, battery, screen_keyboard, edit_box, own_layout, open_layout, steam_has, add_to_steam, set_check_on_start, set_key, preview_repo, search_sites, open_search, open_page, release_notes, open_project, add_repo, remove_repo, pick_module, unpick_module, check_updates,
             install_box, update_all, rollback_box, uninstall_box, launch_box, resume_box, force_close, folders, open_folder, own_add, own_locate, own_look, own_move_in, own_move_out, disc_open, disc_run, disc_close, program_info, program_folder, program_keep, program_save, program_get, choose_file, launch_options,
             art_choose, art_search, art_images, art_set, module_enable, module_rpc, get_ffmpeg, music, run_script,
-            set_develop, before_look, before_scan, before_later, before_rules, before_move, before_settings, before_redo, before_reset, missing_home, missing_home_solve, move_home, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, cloud_want, cloud_game, cloud_games_folder, backup_set, backup_scan, backup_now, backup_forget_lost, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,
+            pasted::paste_link, pasted::paste_file, set_develop, before_look, before_scan, before_later, before_rules, before_move, before_settings, before_redo, before_reset, missing_home, missing_home_solve, move_home, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, cloud_want, cloud_game, cloud_games_folder, backup_set, backup_scan, backup_now, backup_forget_lost, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,
             play_sound, set_sound, remove_shortcut, collection_add, collection_place, collection_change, collection_cover, collection_remove, set_test_builds, set_in_steam, set_steam_layer, start_menu, set_start_menu, start_tiles, set_start11, restart_desktop, set_steam_names, set_discord, set_links, open_link, trust_box, module_delete, set_module_key, agree_own_games, app_check, app_update
         ])
         .run(tauri::generate_context!())
