@@ -1589,6 +1589,69 @@
       }
     },
     {
+      "id": "unbreakable-ties",
+      "kind": "app",
+      "shelf": "games",
+      "name": "Pokémon Unbreakable Ties",
+      "author": "SSamurai_98",
+      "summary": "A free fan game with its own region and story",
+      "changelog": "unbreakable-ties/CHANGELOG.md",
+      "description": "A free fan game by SSamurai_98, set in the tropical Akebia region. Every version has a new MediaFire link, which the maker shares on X (@PkmnUnbreakTies). Press New version and paste it. Needs OpenClient build 106 or newer.",
+      "steamgriddb": {
+        "game_name": "Pokémon Unbreakable Ties"
+      },
+      "source": {
+        "type": "web_release",
+        "repo": "PkmnUnbreakTies/unbreakable-ties",
+        "asset_match": {
+          "windows_x86_64": "\\.zip$",
+          "windows_aarch64": "\\.zip$",
+          "linux_x86_64": "\\.zip$",
+          "macos": "^not-for-a-mac$"
+        },
+        "feed": {
+          "url": "https://raw.githubusercontent.com/karst/OpenClient/modules/unbreakable-ties/too-old.json",
+          "hosts": [
+            "www.mediafire.com"
+          ],
+          "page": "https://x.com/PkmnUnbreakTies",
+          "version": "version",
+          "files": "files",
+          "file_url": "url",
+          "paste": {
+            "file": "^Pok(e|é)mon_Unbreakable_Ties.*\\.zip$",
+            "start": "https://www.mediafire.com/file/ar98pfbvf5pjat3/Pokemon_Unbreakable_Ties_New_Version_0.2.zip/file"
+          }
+        }
+      },
+      "backup": {
+        "folders": {
+          "roaming": {
+            "windows": [
+              "%APPDATA%/{title}"
+            ],
+            "linux": [
+              "{proton}/AppData/Roaming/{title}"
+            ]
+          },
+          "saved-games": {
+            "windows": [
+              "~/Saved Games/{title}"
+            ],
+            "linux": [
+              "{proton}/Saved Games/{title}"
+            ]
+          }
+        },
+        "exclude": [
+          "**/*.log"
+        ]
+      },
+      "data": {
+        "alone": true
+      }
+    },
+    {
       "id": "retro-sounds",
       "kind": "module",
       "name": "Retro sounds",
