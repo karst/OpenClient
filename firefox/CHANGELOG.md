@@ -1,5 +1,9 @@
 # Firefox module
 
+## 2027-01-02
+
+- New: for a game that OpenClient is waiting for, like Pokémon Unbreakable Ties, Firefox closes by itself after you press *Download*. OpenClient goes on with the download and shows how far it is. Other downloads stay the same. Needs OpenClient build 108 or newer.
+
 ## 2026-12-27
 
 - New: *Paste* on the keyboard on the screen, or press ⧉ (the View button). For example for the 2FA code that Bitwarden copies.

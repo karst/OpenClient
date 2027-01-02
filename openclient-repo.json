@@ -1558,6 +1558,18 @@
         "entry": "firefox/index.js",
         "launch": "play",
         "links": "link",
+        "download": {
+          "args": [
+            "--wait-for-browser",
+            "--headless",
+            "--no-remote",
+            "--profile",
+            "{profile}"
+          ],
+          "files": {
+            "user.js": "user_pref(\"browser.download.folderList\", 2);\nuser_pref(\"browser.download.dir\", \"{to}\");\nuser_pref(\"browser.download.useDownloadDir\", true);\nuser_pref(\"browser.download.always_ask_before_handling_new_types\", false);\nuser_pref(\"browser.download.start_downloads_in_tmp_dir\", false);\nuser_pref(\"browser.helperApps.neverAsk.saveToDisk\", \"application/zip,application/x-zip-compressed,application/octet-stream,application/x-download,application/force-download,binary/octet-stream\");\nuser_pref(\"browser.startup.page\", 0);\nuser_pref(\"browser.startup.homepage_override.mstone\", \"ignore\");\nuser_pref(\"browser.shell.checkDefaultBrowser\", false);\nuser_pref(\"browser.aboutwelcome.enabled\", false);\nuser_pref(\"datareporting.policy.dataSubmissionEnabled\", false);\nuser_pref(\"app.update.enabled\", false);\n"
+          }
+        },
         "folders": [
           {
             "title": "Your websites",
@@ -1596,7 +1608,7 @@
       "author": "SSamurai_98",
       "summary": "A free fan game with its own region and story",
       "changelog": "unbreakable-ties/CHANGELOG.md",
-      "description": "A free fan game by SSamurai_98, set in the tropical Akebia region. Every version has a new MediaFire link, which the maker shares on X (@PkmnUnbreakTies). Press New version and paste it. Your browser downloads the zip, and OpenClient installs it. Needs OpenClient build 107 or newer.",
+      "description": "A free fan game by SSamurai_98, set in the tropical Akebia region. Every version has a new MediaFire link, which the maker shares on X (@PkmnUnbreakTies). Press New version and paste it. Press Install or Update, and then Download on the page that opens. OpenClient does the rest. Needs OpenClient build 107 or newer.",
       "steamgriddb": {
         "game_name": "Pokémon Unbreakable Ties"
       },

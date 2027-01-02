@@ -23,9 +23,34 @@ async function load(extension, file, name) {
   return Cu.evalInSandbox(name, loaded.box);
 }
 
+/** OpenClient waits for one file, and you start its download here. Then OpenClient goes on with it, and Firefox can close.
+ *  See handover.rs in OpenClient. Every other download stays a normal one. */
+async function handOver() {
+  const { Downloads } = ChromeUtils.importESModule("resource://gre/modules/Downloads.sys.mjs");
+  const at = (name) => PathUtils.join(PathUtils.parent(PathUtils.profileDir), "OpenClient", name);
+  let busy = false;
+  const others = new WeakSet(); // a download that we looked at already, and that isn't the one
+  const look = async (d) => {
+    // Something has to come in first. Then we know that the site really gives the file.
+    if (busy || others.has(d) || !d.currentBytes || d.succeeded || d.stopped) return;
+    const ask = await IOUtils.readJSON(at("download.json")).catch(() => null), url = d.source.url;
+    if (busy || !ask?.start || !ask.key || Date.now() - ask.at > 3 * 3600e3 || !url.startsWith(ask.start) || !url.includes(`/${ask.key}/`)) { others.add(d); return; }
+    busy = true;
+    const total = d.hasProgress || d.totalBytes ? d.totalBytes : 0, file = d.target.path;
+    await d.finalize(true); // stops it, and removes what's there already
+    await (await Downloads.getList(Downloads.ALL)).remove(d);
+    if (!d.succeeded) await IOUtils.remove(file, { ignoreAbsent: true });
+    await IOUtils.writeJSON(at("download-found.json"), { url, total, at: ask.at }, { tmpPath: at("download-found.json.tmp") });
+    Services.startup.quit(Ci.nsIAppStartup.eForceQuit);
+  };
+  const safe = (d) => void look(d).catch((e) => { busy = false; Cu.reportError(e); });
+  await (await Downloads.getList(Downloads.ALL)).addView({ onDownloadAdded: safe, onDownloadChanged: safe });
+}
+
 this.pad = class extends ExtensionAPI {
   onStartup() {
     const { extension } = this;
+    handOver().catch(Cu.reportError);
     // Firefox keeps extensions away from Mozilla's own websites, because its store can add and remove extensions. That
     // stays so for the others, but ours has to listen to your controller there. This right is only for our extension.
     const hosts = Services.prefs.getStringPref("extensions.webextensions.restrictedDomains", "").split(",").filter(Boolean);

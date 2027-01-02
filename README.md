@@ -11,7 +11,7 @@ Then pick the ones you want. OpenClient first shows what each module wants to do
 | **Ryubing** | Shows the Switch games in folders that you choose, starts them, and puts them on the main page. Keeps a copy of every save and mod in your backup, per game. Brings saves, mods, some settings and game folders over from Ryujinx, Yuzu, Suyu, Eden, Citron and Sudachi, which are only read. |
 | **PokeV-Recomp** | Turns your own copy of Pokémon Scarlet or Violet into a PC program. Finds your game, update, DLC and mods in the Ryubing module, and uses the same save, with one backup for both. Needs OpenClient build 73 or newer. |
 | **Firefox** | A browser that works completely with a controller, and tiles that open one website on the whole screen, like Netflix or your own Jellyfin server. Needs OpenClient build 91 or newer. |
-| **Pokémon Unbreakable Ties** | A free fan game by SSamurai_98. Every version has a new MediaFire link: paste it, download the zip in your browser, and OpenClient installs it by itself. No code, only an entry in the list. Needs OpenClient build 107 or newer. |
+| **Pokémon Unbreakable Ties** | A free fan game by SSamurai_98. Every version has a new MediaFire link: paste it, press *Download* on the page that opens, and OpenClient does the rest. No code, only an entry in the list. Needs OpenClient build 107 or newer. |
 | **Retro sounds** | Replaces the menu sounds. An example of a module without code. |
 
 ## No code from other projects
