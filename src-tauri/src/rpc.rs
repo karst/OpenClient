@@ -142,6 +142,7 @@ pub fn explain(def: &ModuleDef, at: &Place) -> Vec<Value> {
         json!({ "id": p, "title": title, "details": details })
     }).chain((!hosts.is_empty()).then(|| json!({ "id": "net", "title": "Use the internet, but only these sites", "details": [hosts.join(", ")] })))
       .chain(def.secrets.values().map(|s| json!({ "id": s.title, "title": format!("Use your {}, if you fill one in", s.title), "details": [format!("Only for {}. The module itself can't read it", s.hosts.join(", "))] })))
+      .chain((!def.download.args.is_empty()).then(|| json!({ "id": "download", "title": "Finish a download that you started, without showing its window", "details": [] })))
       .chain((!def.tools.is_empty()).then(|| json!({ "id": "tools", "title": "Use the helper programs of this app", "details": def.tools.values().map(|t| t.title.clone()).collect::<Vec<_>>() })))
       .chain((!def.sounds.is_empty()).then(|| json!({ "id": "sounds", "title": "Replace menu sounds", "details": [def.sounds.keys().cloned().collect::<Vec<_>>().join(", ")] }))).collect()
 }

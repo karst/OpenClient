@@ -509,6 +509,15 @@
           "type": "string",
           "description": "For a browser. OpenClient sends every link that you open to the module with this action, with the address as value."
         },
+        "download": {
+          "type": "object",
+          "description": "For a browser: how it downloads one file without a window, in a folder of OpenClient. Only used after the user started that download in the browser.",
+          "required": ["args"],
+          "properties": {
+            "args": { "type": "array", "items": { "type": "string" }, "description": "Used instead of data.args. {profile} is an empty folder for this download. The address comes last" },
+            "files": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Files for that folder: name to text. {to} between quotes becomes the folder for the download" }
+          }
+        },
         "permissions": {
           "type": "array",
           "items": {

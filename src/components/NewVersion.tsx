@@ -33,7 +33,7 @@ export function NewVersion({ box, onClose }: { box: Box; onClose: () => void }) 
         <Btn kind="main" disabled={!text.trim() || busy} onClick={use}>{busy ? "Looking..." : "Use this link"}</Btn>
         <Btn disabled={box.running || box.busy} onClick={pick}>Choose the zip</Btn>
       </div>
-      <p className="text-sm text-dim">Your browser downloads the zip, because MediaFire doesn't let other programs in. OpenClient finds it in your Downloads folder. Is it somewhere else? Then use <b>Choose the zip</b>.</p>
+      <p className="text-sm text-dim">MediaFire only lets browsers in, so you press Download there. OpenClient does the rest. Did you download it already, to another folder than Downloads? Then use <b>Choose the zip</b>.</p>
     </Dialog>
   );
 }

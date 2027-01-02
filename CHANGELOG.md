@@ -3,6 +3,11 @@
 What changed in OpenClient, in plain words. You also see this list in the app: Settings > Changelog.
 Changed something that people notice? Add a line under today's date (year-month-day), one line per change.
 
+## 2027-01-02
+
+- Pokémon Unbreakable Ties, and other games from MediaFire: press *Download* in OpenClient's own Firefox, and it closes by itself. The download goes on in OpenClient, with the progress on your main page too. You don't have to keep a browser open anymore.
+- The zip goes in a folder of OpenClient and is gone after installing. Nothing stays in your Downloads folder.
+
 ## 2027-01-01
 
 - Games that get a new MediaFire link for every version: press *New version* and paste the link. OpenClient reads the version from it. Press *Update*: your browser opens MediaFire for the download, and OpenClient installs the zip from your Downloads folder as soon as it's complete.

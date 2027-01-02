@@ -485,6 +485,9 @@ pub struct ModuleDef {
     /// For a browser: OpenClient sends the address of a link to the module with this action, instead of using your normal browser.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub links: String,
+    /// For a browser: how it downloads something without a window. See handover.rs.
+    #[serde(skip_serializing_if = "DownloadDef::is_empty")]
+    pub download: DownloadDef,
     /// Folders for the Folders tab, with a name that people understand. `root` is one of `paths`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub folders: Vec<FolderDef>,
@@ -492,6 +495,16 @@ pub struct ModuleDef {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub tools: BTreeMap<String, ToolDef>,
 }
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DownloadDef {
+    /// Instead of `data.args`. "{profile}" is an empty folder for this download. The address comes last.
+    pub args: Vec<String>,
+    /// Files for that folder: name -> text. "{to}" between quotes is the folder for the download.
+    pub files: BTreeMap<String, String>,
+}
+impl DownloadDef { fn is_empty(&self) -> bool { self.args.is_empty() && self.files.is_empty() } }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

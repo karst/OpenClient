@@ -231,7 +231,7 @@ Does the page only tell the version? Then give the address per system yourself. 
 
 ### A new link for every version
 
-Does the maker share a new MediaFire link for every version? Then add `paste` to `feed`. The user gets a *New version* button to paste the link. MediaFire only lets browsers in, so *Update* opens the page there, and OpenClient installs the zip from the Downloads folder when it's complete:
+Does the maker share a new MediaFire link for every version? Then add `paste` to `feed`. The user gets a *New version* button to paste the link. MediaFire only lets browsers in, so *Update* opens the page there. In the browser of a module with `module.download`, like Firefox in the `modules` list, the browser closes after the user starts the download, and OpenClient shows the progress. With another browser, OpenClient takes the zip from the Downloads folder when it's complete:
 
 ```json
 "feed": { "url": "https://raw.githubusercontent.com/you/repo/HEAD/my-game/too-old.json", "hosts": ["www.mediafire.com"], "page": "https://my-game.example", "version": "version", "files": "files", "file_url": "url",

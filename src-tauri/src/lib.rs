@@ -17,6 +17,7 @@ mod model;
 mod music;
 mod modnet;
 mod own;
+mod handover;
 mod pasted;
 mod moving;
 mod flash;
@@ -111,6 +112,8 @@ struct Core {
     starting: Mutex<HashSet<String>>,
     /// Your browser is downloading these, see pasted.rs.
     waiting: Mutex<HashSet<String>>,
+    /// The download went wrong without a window, so the next time the browser stays open.
+    keep_browser: Mutex<HashSet<String>>,
     /// The programs of every open game. The bool: you chose to force it to close.
     games_open: Mutex<HashMap<String, (Arc<Mutex<family::Family>>, bool)>>,
     offers: Mutex<HashMap<String, Offer>>,
@@ -2402,7 +2405,7 @@ pub fn run() {
                 drive: Arc::new(drive::Drive::new(http.clone(), &data)), http,
                 app: h.clone(), db, device,
                 sounds: sounds::Sounds::start(), music: Default::default(), custom_sounds: Default::default(), app_update: Default::default(), syncing: Default::default(), sync_step: Mutex::new(json!(false)), quit_after: Default::default(), full: Default::default(), ends: Default::default(), touched: Default::default(), jobs: Default::default(), titles: Default::default(), discord: discord::Discord::start(), friends_see: Default::default(),
-                data, usual, keys: Default::default(), module_keys: Default::default(), old: Default::default(), copying: Default::default(), copy_turn: Default::default(), changes: Default::default(), busy: Default::default(), running: Default::default(), starting: Default::default(), waiting: Default::default(), games_open: Default::default(),
+                data, usual, keys: Default::default(), module_keys: Default::default(), old: Default::default(), copying: Default::default(), copy_turn: Default::default(), changes: Default::default(), busy: Default::default(), running: Default::default(), starting: Default::default(), waiting: Default::default(), keep_browser: Default::default(), games_open: Default::default(),
                 offers: Default::default(), checking: Default::default(), wake: Default::default(),
             });
             // First start: choose where apps go. Later starts: use what's in the settings.
@@ -2444,6 +2447,7 @@ pub fn run() {
             }
             core.join_twins();
             app.manage(core.clone());
+            handover::clean(&core);
 
             if core.steam_layer() { if let Some(w) = app.get_webview_window("main") { overlay::start(&w); } }
             gamepad::start(h, Some(&core.data));
@@ -2500,8 +2504,9 @@ pub fn run() {
             pasted::paste_link, pasted::paste_file, pasted::stop_waiting, set_develop, before_look, before_scan, before_later, before_rules, before_move, before_settings, before_redo, before_reset, missing_home, missing_home_solve, move_home, library_add, library_default, library_remove, move_box, cloud_folders, cloud_apps, cloud_page, cloud_install, contained_choice, backup_items, backup_choose, backup_limit, backup_inspect, cloud_want, cloud_game, cloud_games_folder, backup_set, backup_scan, backup_now, backup_forget_lost, backup_keys, modules_like_elsewhere, google_sign_in, google_cancel, google_sign_out,
             play_sound, set_sound, remove_shortcut, collection_add, collection_place, collection_change, collection_cover, collection_remove, set_test_builds, set_in_steam, set_steam_layer, start_menu, set_start_menu, start_tiles, set_start11, restart_desktop, set_steam_names, set_discord, set_links, open_link, trust_box, module_delete, set_module_key, agree_own_games, app_check, app_update
         ])
-        .run(tauri::generate_context!())
-        .expect("OpenClient couldn't start");
+        .build(tauri::generate_context!())
+        .expect("OpenClient couldn't start")
+        .run(|_, e| if let tauri::RunEvent::Exit = e { handover::stop_all(); });
 }
 
 #[cfg(test)]

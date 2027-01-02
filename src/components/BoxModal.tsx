@@ -90,7 +90,7 @@ export function BoxModal({ box, start, onClose }: { box: Box; start: string; onC
     : box.starting ? { label: "Starting...", kind: "" }
     : box.running && p?.stage ? { label: "Working...", kind: "" }
     : box.running ? (data!.canResume ? { label: "Resume", kind: "play", run: () => attempt(api.resume(box.id)) } : { label: "Running", kind: "" })
-    : box.waiting ? { label: "Waiting for your browser...", kind: "" }
+    : box.waiting ? { label: p?.stage === "Downloading" ? "Downloading..." : "Waiting for your browser...", kind: "" }
     : starting ? { label: box.installed || box.shortcut ? "Starting..." : "Checking...", kind: "" }
     : box.shortcut ? (parent?.installed ? { label: "Launch", kind: "play", run: () => launch(false) } : parent?.busy ? { label: `Installing ${parent.name}...`, kind: "" } : { label: `Install ${parent?.name ?? "its app"}`, kind: "main", run: () => { if (parent) set({ install: parent.id }); } })
     : mine && !box.installed ? (copy ? { label: "Get it from your backup", kind: "main", run: () => attempt(api.programGet(box.id)) } : { label: "Choose the program", kind: "main", run: () => void locate(box, data!.os) })
@@ -124,7 +124,7 @@ export function BoxModal({ box, start, onClose }: { box: Box; start: string; onC
             {plays && (!inside || box.running || box.starting) && <Btn data-first kind={primary.kind} disabled={!primary.run} onClick={primary.run} className="min-w-44 !py-3 text-lg">{primary.label}</Btn>}
             {box.running && <Btn disabled={killing} onClick={() => setKill(true)} className="!py-3 text-bad">{killing ? "Closing..." : "Force close"}</Btn>}
             {box.has_update && !box.busy && !box.running && !box.starting && !inside && <Btn onClick={() => launch(false)}>Launch {box.installed!.version}</Btn>}
-            {box.waiting && !box.busy && <Btn onClick={() => attempt(api.stopWaiting(box.id))}>Stop waiting</Btn>}
+            {box.waiting && !box.busy && <Btn onClick={() => attempt(api.stopWaiting(box.id))}>{p?.stage ? "Stop the download" : "Stop waiting"}</Btn>}
             {!!box.feed?.paste && !box.busy && !inside && <Btn onClick={() => setFresh(true)}>New version</Btn>}
             {data!.controller && data!.steam.found && (box.installed || parent?.installed) && !inside && <Btn disabled={asking} onClick={buttons} title="Choose its buttons in Steam" className="flex items-center gap-2"><Pad />{asking ? "Asking Steam..." : "Controller"}</Btn>}
             {!inside && <Btn onClick={() => attempt(api.edit(box.id, { favorite: !box.favorite }))}>{box.favorite ? "★ Favorite" : "☆ Add to favorites"}</Btn>}
@@ -138,7 +138,7 @@ export function BoxModal({ box, start, onClose }: { box: Box; start: string; onC
             )}
             <Btn className={plays && !inside ? "" : "ml-auto"} onClick={onClose}>Close</Btn>
           </div>
-          {box.waiting && !p?.stage && <p className="relative max-w-prose">Press <b>Download</b> on the MediaFire page that just opened. OpenClient installs version {box.latest?.tag} by itself when the download is ready, if it's in your Downloads folder. You can close this window, but keep OpenClient open.</p>}
+          {box.waiting && !p?.stage && <p className="relative max-w-prose">Press <b>Download</b> on the MediaFire page that just opened. With OpenClient's own Firefox, the browser closes then, and you see here how far it is. Another browser has to stay open until the download is ready. Keep OpenClient open too: it installs version {box.latest?.tag} by itself.</p>}
           {p?.stage
             ? <div className="relative"><Bar p={p} more={box.copying.length > 1 ? `, and ${box.copying.length - 1} more after this` : ""} /></div>
             : <div className="relative h-1 rounded bg-line/60" />}

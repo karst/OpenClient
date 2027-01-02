@@ -1,10 +1,11 @@
 //! Games that get a new download link for every version, shared in a post. You paste that link here.
 //! The version is in the name of the file. Only for MediaFire, because every site hides its download in another way.
 
-use crate::{model::*, repos::{self, net}, Core, St, R};
+use crate::{handover, model::*, repos::{self, net}, Core, St, R};
 use regex::Regex;
 use reqwest::Url;
 use std::{fs, path::{Path, PathBuf}, sync::Arc, time::{Duration, Instant}};
+use serde_json::json;
 use tauri::Emitter;
 
 impl AppBox { pub fn paste(&self) -> Option<&Paste> { self.feed.as_ref()?.paste.as_ref() } }
@@ -90,7 +91,7 @@ impl Core {
         Ok(())
     }
 
-    /// MediaFire only lets browsers in. So yours downloads the zip, and we take it from there as soon as it's complete.
+    /// MediaFire only lets browsers in. So you press Download there, and we take the zip as soon as it's complete.
     pub fn wait_for_zip(self: &Arc<Self>, id: &str, library: Option<String>) -> R<()> {
         let b = self.db.get(id)?;
         if self.running.lock().unwrap().contains(id) { return Err("Close the app first, it's still running.".into()) }
@@ -99,26 +100,65 @@ impl Core {
         self.changed();
         let (me, id) = (self.clone(), id.to_string());
         tauri::async_runtime::spawn(async move {
-            let (since, mut opened, mut result) = (Instant::now(), false, Ok(()));
-            // Stopped, or you pasted another link in the meantime? Then this one is over.
-            while me.waiting.lock().unwrap().contains(&id) && me.db.get(&id).is_ok_and(|b| b.latest.as_ref().is_some_and(|l| l.tag == rel.tag)) {
-                let (q, tag) = (p.clone(), rel.tag.clone());
-                let found = tokio::task::spawn_blocking(move || downloaded(&q, &downloads()?, &tag)).await.ok().flatten();
-                if let Some(f) = found {
-                    me.waiting.lock().unwrap().remove(&id);
-                    let name = zip_name(&p, &f).map(|x| x.1).unwrap_or_default();
-                    result = me.zip_in(&id, &f, name, rel.tag.clone(), library.clone()).await;
-                    break;
-                }
-                // Only now: you may have had it already.
-                if !opened { opened = true; if let Err(e) = me.open_web(&rel.page) { result = Err(e); break } }
-                if since.elapsed() > PATIENCE { result = Err("The download didn't come. Press the button again, or use \"Choose the zip\".".into()); break }
-                tokio::time::sleep(Duration::from_secs(2)).await;
-            }
+            let work = handover::work_dir(&me, &id);
+            let result = me.zip_from_browser(&id, &p, &rel, &work, library).await;
             me.waiting.lock().unwrap().remove(&id);
+            let _ = me.app.emit("progress", json!({ "id": id, "stage": "", "done": 0, "total": 0 }));
+            // Windows can hold on to a file for a moment after its program stopped.
+            for _ in 0..10 { if fs::remove_dir_all(&work).is_ok() || !work.exists() { break } tokio::time::sleep(Duration::from_millis(300)).await; }
             if let Err(e) = result { me.log(&id, e.clone()); let _ = me.app.emit("problem", e); }
             me.changed();
         });
+        Ok(())
+    }
+
+    async fn zip_from_browser(self: &Arc<Self>, id: &str, p: &Paste, rel: &Release, work: &Path, library: Option<String>) -> R<()> {
+        let (since, into, home) = (Instant::now(), work.join("file"), downloads());
+        let look = |dir: Option<PathBuf>| { let (p, tag) = (p.clone(), rel.tag.clone()); async move { tokio::task::spawn_blocking(move || downloaded(&p, &dir?, &tag)).await.ok().flatten() } };
+        // You may have it already. That zip is yours, so it stays.
+        if let Some(f) = look(home.clone()).await { return self.take_zip(id, p, &f, rel, library).await }
+        let key = Url::parse(&rel.page).ok().and_then(|u| u.path_segments()?.nth(1).map(String::from)).unwrap_or_default();
+        let ask = if self.keep_browser.lock().unwrap().contains(id) { None } else { self.ask_browser(&key) };
+        self.open_web(&rel.page)?;
+        let mut behind: Option<handover::Behind> = None;
+        // Stopped, or you pasted another link in the meantime? Then this one is over.
+        while self.waiting.lock().unwrap().contains(id) && self.db.get(id).is_ok_and(|b| b.latest.as_ref().is_some_and(|l| l.tag == rel.tag)) {
+            if let Some(b) = behind.as_mut() {
+                if let Some(f) = look(Some(into.clone())).await {
+                    drop(behind.take()); // closes that browser, so the file is free
+                    self.log(id, "The download is ready");
+                    return self.take_zip(id, p, &f, rel, library).await;
+                }
+                match b.look() {
+                    Some((done, total)) => { let _ = self.app.emit("progress", json!({ "id": id, "stage": "Downloading", "done": done, "total": total })); }
+                    None => {
+                        self.keep_browser.lock().unwrap().insert(id.into());
+                        return Err("The download stopped. Press the button again. This time the browser stays open: leave it open until the download is ready.".into());
+                    }
+                }
+            } else {
+                // Another browser, or a version of ours that can't pass it on. It wasn't there before, so clean it up.
+                if let Some(f) = look(home.clone()).await {
+                    self.take_zip(id, p, &f, rel, library).await?;
+                    let _ = fs::remove_file(&f);
+                    return Ok(());
+                }
+                if let Some((a, f)) = ask.as_ref().and_then(|a| Some((a, a.found()?))) {
+                    self.log(id, "You started the download, so the browser can close. It goes on here");
+                    behind = Some(self.go_on_behind(a, &f, work)?);
+                    self.changed();
+                } else if since.elapsed() > PATIENCE { return Err("The download didn't come. Press the button again, or use \"Choose the zip\".".into()) }
+            }
+            tokio::time::sleep(Duration::from_millis(if behind.is_some() { 500 } else { 1000 })).await;
+        }
+        Ok(())
+    }
+
+    async fn take_zip(self: &Arc<Self>, id: &str, p: &Paste, f: &Path, rel: &Release, library: Option<String>) -> R<()> {
+        self.waiting.lock().unwrap().remove(id);
+        let name = zip_name(p, f).map(|x| x.1).unwrap_or_default();
+        self.zip_in(id, f, name, rel.tag.clone(), library).await?;
+        self.keep_browser.lock().unwrap().remove(id);
         Ok(())
     }
 }

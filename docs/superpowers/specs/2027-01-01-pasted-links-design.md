@@ -27,6 +27,18 @@ Base: `own-games` (build 105). Branch: `unbreakable-ties`.
 - `{title}` in a folder is the title in the game's own `Game.ini`, and `{proton}` the pretend user folder of Proton. Games made with RPG Maker name their save folder after that title.
 - Older versions of OpenClient read `url` instead, which says that they're too old.
 
+## Going on without the window (2 January 2027, asked by Karst)
+He pressed *Download*, closed Firefox, and that stopped the download. He wants: the browser closes by itself, the progress shows in OpenClient, the file goes in a folder of ours, and nothing is left behind.
+
+- `handover.rs` writes `OpenClient/download.json` in the folder of our Firefox: the file that we wait for. The extension (`handOver` in `api.js`) sees when the user starts exactly that download, stops it there, writes the address in `download-found.json`, and closes Firefox.
+- OpenClient then starts the same Firefox with `--headless` and an empty profile (`module.download` in the side repo), with that address. It saves in `downloads/<app>--browser/file`. The size of that file is the progress.
+- So the user can use Firefox in the meantime, and Steam sees that it's closed.
+- Does nothing come in for 90 seconds? Then it stops and says so, and the next time the browser stays open (`keep_browser`).
+- It's a real Firefox and says so. The user still presses *Download* and does every check of the site; nothing here does that for them.
+- Another browser can't do this. Then the Downloads folder is watched, like before. A zip that came in while we waited is removed after installing; one that was there already stays.
+
+Not chosen: downloading the address with OpenClient itself (MediaFire may refuse that too, and we don't pretend to be a browser), and hiding the window of the same Firefox (then you can't use Firefox until it's done, and Steam thinks that a game is running).
+
 ## Approaches
 1. **A small addition to apps from a website (chosen).** Updates, going back and saves already work there.
 2. **A module.** Modules can't install programs, on purpose, and download at most 300 MB.
